@@ -1,2 +1,2 @@
-Couldn't load your connectors: Failed to load connectors: ProxyError. Their tools are unavailable in this session.
-Error: 403 Forbidden (agent proxy: no rule or network setting allows this host)
+Couldn't load your connectors: Failed to load connectors (HTTP 401). Their tools are unavailable in this session.
+Error: Invalid API key (from env var MISTRAL_API_KEY). Please check your API key and try again.

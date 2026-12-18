@@ -1,11 +1,11 @@
 {
-  "outcome": "infrastructure_failure",
+  "outcome": "config_error",
   "stop_reason": null,
   "error": {
-    "message": "403 Forbidden (agent proxy: no rule or network setting allows this host)",
-    "code": "backend_error"
+    "message": "Invalid API key (from env var MISTRAL_API_KEY). Please check your API key and try again.",
+    "code": "invalid_api_key"
   },
-  "session_id": "241fe634-9b92-4d3b-a972-e6c902ffc444",
+  "session_id": "3d81bf3d-1286-4dec-b7c5-f4c889f05c35",
   "usage": {
     "input_tokens": 0,
     "output_tokens": 0,
@@ -254,7 +254,7 @@
       "timeout_seconds": 2.0
     },
     "session_logging": {
-      "save_dir": "/tmp/.tmpdcDr9D/home/.vibe/logs/session",
+      "save_dir": "/tmp/.tmpT6mIbG/home/.vibe/logs/session",
       "session_prefix": "session",
       "enabled": true,
       "generate_titles": true
@@ -267,20 +267,20 @@
   },
   "warnings": [
     {
-      "message": "Couldn't load your connectors: Failed to load connectors: ProxyError. Their tools are unavailable in this session.",
+      "message": "Couldn't load your connectors: Failed to load connectors (HTTP 401). Their tools are unavailable in this session.",
       "source": "integrations_unavailable"
     }
   ],
   "schema_version": 1,
   "vibe_version": "3.2.7",
   "journal_dir": "session",
-  "started_at": "2026-12-18T22:06:26.191650Z",
-  "ended_at": "2026-12-18T22:06:31.452334Z",
+  "started_at": "2026-12-18T22:41:26.262117Z",
+  "ended_at": "2026-12-18T22:41:35.727484Z",
   "limits": {
     "max_turns": 40,
     "max_price": 0.5,
     "max_tokens": null,
     "time_limit_s": null
   },
-  "exit_code": 2
+  "exit_code": 1
 }

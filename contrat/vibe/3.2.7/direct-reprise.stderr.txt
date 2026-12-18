@@ -1,2 +1,0 @@
-Couldn't load your connectors: Failed to load connectors (HTTP 401). Their tools are unavailable in this session.
-Error: Invalid API key (from MISTRAL_API_KEY in $VIBE_HOME/.env). Please check your API key and try again.

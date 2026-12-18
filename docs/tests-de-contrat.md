@@ -39,7 +39,7 @@ Avec `--record DIR`, chaque scénario laisse dans `DIR/<fournisseur>/<version>/`
 - `<scénario>.stderr.txt` et `<scénario>.args.json` : la sortie d'erreur et la commande exacte ;
 - `<scénario>.expect.json` : l'instantané de ce que l'adaptateur en a tiré.
 
-Copiés dans `runner/fixtures/`, ces fichiers sont rejoués par `cargo test` (`contract::tests::replays_recorded_streams`) : toute modification d'un adaptateur qui change sa lecture d'un flux réel fait échouer la compilation des tests. Les enregistrements actuels sont ceux du banc hors ligne (voir `runner/fixtures/RAPPORT-hors-ligne.md`) ; les enregistrements en direct sont à ajouter depuis une machine qui a les comptes.
+Enregistrés directement dans `runner/fixtures/` (`--record runner/fixtures`) ou copiés ensuite, ces fichiers sont rejoués par `cargo test` (`contract::tests::replays_recorded_streams`) : toute modification d'un adaptateur qui change sa lecture d'un flux réel fait échouer la compilation des tests. Les enregistrements actuels sont ceux du banc hors ligne (voir `runner/fixtures/RAPPORT-hors-ligne.md`) ; les enregistrements en direct sont à ajouter depuis une machine qui a les comptes.
 
 ## Versions minimales
 
@@ -56,6 +56,7 @@ Chaque adaptateur déclare la plus ancienne version du CLI validée par le banc 
 
 - **Claude Code 2.1.346** : les 15 vérifications passent. Usage **par exécution** confirmé (sortie 439 jetons au premier tour, 20 au second), donc l'adaptateur est juste. En lecture seule, le modèle a tenté `Bash` et le mode `dontAsk` l'a refusé. L'annulation s'arrête proprement en 6,6 s ; Claude y rapporte un coût (0,046 $) mais aucun jeton. Flux dans `runner/fixtures/claude/2.1.346/`, rapport dans `runner/fixtures/RAPPORT-direct-2026-12-18.md`.
 - **Mistral Vibe 2.25.4** : version antérieure à la 3.x, sans `--prompt-file`, `--session-id`, `--thinking`, `--system-prompt-file` ni `--output-dir`. Le banc l'a signalé dès le contrôle hors ligne. Ces enregistrements ne sont pas gardés ; la sonde refuse désormais cette version.
+- **Mistral Vibe 3.2.7** (après mise à jour) : contrôle hors ligne réussi sur un vrai réseau (clé invalide refusée en HTTP 401, enregistrements dans `runner/fixtures/vibe/3.2.7/`). Scénarios en direct **non concluants** : la clé de `~/.vibe/.env` a été refusée (`invalid_api_key`, sortie 1) avant tout appel au modèle. À relancer après `vibe --setup`.
 - Codex et Antigravity : absents de la machine.
 
 ## Constats du 2026-12-18 (banc hors ligne)
@@ -75,10 +76,10 @@ Depuis PowerShell, dans le clone du dépôt, avec les CLI installés et connect�
 
 ```powershell
 cargo build --release -p stt-runner
-.\target\release\stt-runner.exe contract --live --record contrat
+.\target\release\stt-runner.exe contract --live --record runner\fixtures
 ```
 
-Le banc écrit `contrat\RAPPORT.md` et les flux bruts. Le runner trouve seul les CLI installés par npm (`codex.cmd`) ; pour en imposer un, indiquer son chemin dans `%APPDATA%\stt-runner\config.toml` (`[clis] codex = "C:\\…\\codex.cmd"`). Sous Windows, l'annulation arrête le CLI sans signal propre : le scénario « annulation » vérifie alors seulement l'arrêt, et la reprise d'une session interrompue est à constater.
+Le banc écrit `runner\fixtures\RAPPORT.md` et les flux bruts, rangés par CLI et par version : il n'y a plus qu'à valider le commit. Si le premier tour d'un CLI échoue (clé refusée, modèle inconnu), le banc ne lance pas les scénarios suivants. Le runner trouve seul les CLI installés par npm (`codex.cmd`) ; pour en imposer un, indiquer son chemin dans `%APPDATA%\stt-runner\config.toml` (`[clis] codex = "C:\\…\\codex.cmd"`). Sous Windows, l'annulation arrête le CLI sans signal propre : le scénario « annulation » vérifie alors seulement l'arrêt, et la reprise d'une session interrompue est à constater.
 
 ## Mettre à jour un adaptateur après une nouvelle version de CLI
 

@@ -110,6 +110,9 @@ async fn run_one(adapter: &dyn Adapter, binary: &str, r: &RunStart, workdir: &Pa
 }
 
 fn write_expect(prefix: &Path, provider: &str, version: &str, scenario: &str, mode: &str, o: &Outcome, text_contains: Vec<String>) {
+    // L'instantané décrit ce qui a été observé : un texte attendu mais absent n'y figure pas.
+    let text = o.acc.final_text.clone().unwrap_or_else(|| o.acc.text.clone());
+    let text_contains = text_contains.into_iter().filter(|t| text.contains(t.as_str())).collect();
     let e = Expect {
         provider: provider.into(),
         cli_version: version.into(),
@@ -210,6 +213,11 @@ pub async fn live(adapter: &dyn Adapter, binary: &str, version: &str, args: &Con
     checks.push(check("persona : usage", Some(o1.acc.usage.input > 0 && o1.acc.usage.output > 0), format!("entrée {} (cache {}), sortie {} (réflexion {}), coût {:?}", o1.acc.usage.input, o1.acc.usage.cached_input, o1.acc.usage.output, o1.acc.usage.reasoning, o1.acc.cost_usd)));
     if let Some(pre) = rec("direct-persona") {
         write_expect(&pre, p, version, "direct-persona", "direct", &o1, vec![MARKER.into()]);
+    }
+    // Premier tour en échec (clé refusée, modèle inconnu…) : les scénarios suivants échoueraient pareil.
+    if o1.status != "done" {
+        checks.push(check("scénarios suivants", None, "non lancés : corriger d'abord l'échec du premier tour"));
+        return checks;
     }
 
     // 2. Reprise : mémoire, persona conservée, nature de l'usage.

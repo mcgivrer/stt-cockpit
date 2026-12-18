@@ -3,12 +3,12 @@
   "cli_version": "3.2.7",
   "scenario": "hors-ligne-premier-tour",
   "mode": "hors ligne",
-  "exit_code": 2,
+  "exit_code": 1,
   "status": "error",
-  "initial_session_id": "241fe634-9b92-4d3b-a972-e6c902ffc444",
-  "session_id": "241fe634-9b92-4d3b-a972-e6c902ffc444",
+  "initial_session_id": "3d81bf3d-1286-4dec-b7c5-f4c889f05c35",
+  "session_id": "3d81bf3d-1286-4dec-b7c5-f4c889f05c35",
   "text_contains": [],
-  "error_contains": "403 Forbidden (agent proxy: no rule or network setting allow",
+  "error_contains": "Invalid API key (from env var MISTRAL_API_KEY). Please check",
   "usage_nonzero": false,
   "usage_cumulative": false
 }
