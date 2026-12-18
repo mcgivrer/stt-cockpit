@@ -61,10 +61,6 @@ impl Adapter for Vibe {
     fn stop_signal(&self) -> StopSignal {
         StopSignal::Term
     }
-    fn contract_model(&self) -> Option<&'static str> {
-        // Modèle d'Oscar et modèle par défaut de Vibe 3.x : le banc ne dépend pas du modèle actif de la machine.
-        Some("mistral-large-4-0")
-    }
     fn min_version(&self) -> Option<&'static str> {
         Some("3.2.7") // banc de contrat : voir docs/tests-de-contrat.md
     }

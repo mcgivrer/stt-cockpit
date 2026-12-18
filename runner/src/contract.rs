@@ -204,7 +204,16 @@ pub async fn live(adapter: &dyn Adapter, binary: &str, version: &str, args: &Con
     let r1 = req("l1", p, model.clone(), "read-only", "low", None,
         &format!("Retiens le mot de code {CODEWORD}. Sans utiliser d'outil, écris un paragraphe d'environ 120 mots sur les phares."), usd);
     let o1 = run_one(adapter, binary, &r1, &work, None, rec("direct-persona"), long, None).await;
-    checks.push(check("persona : exécution", Some(o1.status == "done"), o1.acc.error.clone().unwrap_or_else(|| format!("{} ms", o1.wall_ms))));
+    let shown = model.clone().unwrap_or_else(|| "modèle actif de la machine".into());
+    let detail1 = match o1.acc.error.clone() {
+        // Les modèles accessibles dépendent de l'abonnement du compte de la machine.
+        Some(e) if e.contains("plan upgrade") || e.contains("higher_plan") => {
+            format!("{e} — modèle {shown} non couvert par l'abonnement de cette machine : relancer avec --model <modèle accessible>")
+        }
+        Some(e) => e,
+        None => format!("{} ms, modèle {shown}", o1.wall_ms),
+    };
+    checks.push(check("persona : exécution", Some(o1.status == "done"), detail1));
     let t1 = o1.acc.final_text.clone().unwrap_or_else(|| o1.acc.text.clone());
     checks.push(check("persona : prompt système appliqué", Some(t1.contains(MARKER)), format!("marqueur {MARKER} {}", if t1.contains(MARKER) { "présent" } else { "absent" })));
     // Une session choisie par le runner n'est confirmée que si le CLI a réellement tourné.
@@ -312,7 +321,8 @@ pub async fn run(clis: &HashMap<String, String>, args: ContractArgs) -> Result<b
             continue;
         }
         let version = version_slug(probe.version.as_deref().unwrap_or(""));
-        println!("\n{p} {version} ({bin})");
+        let model = args.model.clone().or_else(|| adapter.contract_model().map(String::from)).unwrap_or_else(|| "modèle actif de la machine".into());
+        println!("\n{p} {version} ({bin}) — modèle des scénarios en direct : {model}");
         let dir = args.record.as_ref().map(|d| d.join(p).join(&version));
         if let Some(d) = &dir {
             std::fs::create_dir_all(d)?;
@@ -321,7 +331,7 @@ pub async fn run(clis: &HashMap<String, String>, args: ContractArgs) -> Result<b
         if args.live {
             checks.extend(live(adapter.as_ref(), bin, &version, &args, dir.as_deref()).await);
         }
-        report.push_str(&format!("## {p} {version}\n\n| Vérification | Verdict | Détail |\n|---|---|---|\n"));
+        report.push_str(&format!("## {p} {version}\n\nModèle des scénarios en direct : {model}.\n\n| Vérification | Verdict | Détail |\n|---|---|---|\n"));
         for c in &checks {
             let mark = match c.ok {
                 Some(true) => "ok",
