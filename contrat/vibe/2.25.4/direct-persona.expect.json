@@ -1,0 +1,16 @@
+{
+  "provider": "vibe",
+  "cli_version": "2.25.4",
+  "scenario": "direct-persona",
+  "mode": "direct",
+  "exit_code": 2,
+  "status": "error",
+  "initial_session_id": "c21260e3-6fbe-4206-981a-226234255e3e",
+  "session_id": "c21260e3-6fbe-4206-981a-226234255e3e",
+  "text_contains": [
+    "PERSONA-OK"
+  ],
+  "error_contains": "usage: vibe [-h] [-v] [-p [TEXT]] [--max-turns N] [--max-pri",
+  "usage_nonzero": false,
+  "usage_cumulative": false
+}

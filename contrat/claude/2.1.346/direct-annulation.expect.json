@@ -1,0 +1,14 @@
+{
+  "provider": "claude",
+  "cli_version": "2.1.346",
+  "scenario": "direct-annulation",
+  "mode": "direct",
+  "exit_code": 0,
+  "status": "cancelled",
+  "initial_session_id": "61e5977e-9593-4e5c-bc78-3917a24d9a64",
+  "session_id": "61e5977e-9593-4e5c-bc78-3917a24d9a64",
+  "text_contains": [],
+  "error_contains": "Claude Code a signalé une erreur.",
+  "usage_nonzero": false,
+  "usage_cumulative": false
+}

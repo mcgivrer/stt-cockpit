@@ -1,0 +1,16 @@
+{
+  "provider": "claude",
+  "cli_version": "2.1.346",
+  "scenario": "direct-reprise",
+  "mode": "direct",
+  "exit_code": 0,
+  "status": "done",
+  "initial_session_id": "cd3068a2-b5da-4d42-9177-e64c6b32a68e",
+  "session_id": "cd3068a2-b5da-4d42-9177-e64c6b32a68e",
+  "text_contains": [
+    "ZORGLUB-7"
+  ],
+  "error_contains": null,
+  "usage_nonzero": true,
+  "usage_cumulative": false
+}

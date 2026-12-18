@@ -1,0 +1,14 @@
+{
+  "provider": "claude",
+  "cli_version": "2.1.346",
+  "scenario": "hors-ligne-premier-tour",
+  "mode": "hors ligne",
+  "exit_code": 1,
+  "status": "error",
+  "initial_session_id": "56919c8a-f8bc-4f58-8242-6f74cbef29db",
+  "session_id": "56919c8a-f8bc-4f58-8242-6f74cbef29db",
+  "text_contains": [],
+  "error_contains": "Invalid API key · Fix external API key",
+  "usage_nonzero": false,
+  "usage_cumulative": false
+}

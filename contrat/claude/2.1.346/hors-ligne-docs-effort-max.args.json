@@ -1,0 +1,19 @@
+{
+  "args": [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--session-id",
+    "ea0a4181-70ad-4c11-83bb-8639a7298d32",
+    "--append-system-prompt-file",
+    "/tmp/stt-prompt-c3.md",
+    "--effort",
+    "max",
+    "--max-budget-usd",
+    "0.5",
+    "--permission-mode",
+    "acceptEdits"
+  ],
+  "program": "claude"
+}

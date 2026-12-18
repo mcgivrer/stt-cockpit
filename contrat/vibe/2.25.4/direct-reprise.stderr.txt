@@ -1,0 +1,9 @@
+usage: vibe [-h] [-v] [-p [TEXT]] [--max-turns N] [--max-price DOLLARS]
+            [--max-tokens N] [--enabled-tools TOOL] [--disabled-tools TOOL]
+            [--output {text,json,streaming}] [--agent NAME]
+            [--experimental-harness | --legacy-harness] [--smart-approve]
+            [--auto-approve] [--setup] [--check-upgrade] [--workdir DIR]
+            [--worktree [NAME]] [--add-dir DIR] [--trust]
+            [-c | --resume [SESSION_ID]]
+            [PROMPT]
+vibe: error: unrecognized arguments: --prompt-file --system-prompt-file /tmp/stt-vibe-l2/persona.md --output-dir /tmp/stt-vibe-l2/out

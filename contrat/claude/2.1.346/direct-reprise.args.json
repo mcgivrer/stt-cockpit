@@ -1,0 +1,19 @@
+{
+  "args": [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--resume",
+    "cd3068a2-b5da-4d42-9177-e64c6b32a68e",
+    "--effort",
+    "low",
+    "--max-budget-usd",
+    "0.5",
+    "--disallowedTools",
+    "Edit,Write,NotebookEdit",
+    "--permission-mode",
+    "dontAsk"
+  ],
+  "program": "claude"
+}
