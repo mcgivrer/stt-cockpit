@@ -51,7 +51,7 @@ Chaque adaptateur déclare la plus ancienne version du CLI validée par le banc 
 |---|---|---|
 | Claude Code | 2.1.346 (en direct) | `claude update` |
 | Codex | 0.179.0 (hors ligne seulement) | `npm install -g @openai/codex` |
-| Mistral Vibe | 3.2.7 (hors ligne seulement) | `vibe --check-upgrade` ou `uv tool upgrade mistral-vibe` |
+| Mistral Vibe | 3.2.7 (en direct, `mistral-5-0-nano`) | `vibe --check-upgrade` ou `uv tool upgrade mistral-vibe` |
 | Antigravity | aucun | — |
 
 ## Résultats en direct du 2026-12-18 (machine de Frédéric)
@@ -59,6 +59,7 @@ Chaque adaptateur déclare la plus ancienne version du CLI validée par le banc 
 - **Claude Code 2.1.346** : les 15 vérifications passent. Usage **par exécution** confirmé (sortie 439 jetons au premier tour, 20 au second), donc l'adaptateur est juste. En lecture seule, le modèle a tenté `Bash` et le mode `dontAsk` l'a refusé. L'annulation s'arrête proprement en 6,6 s ; Claude y rapporte un coût (0,046 $) mais aucun jeton. Flux dans `runner/fixtures/claude/2.1.346/`, rapport dans `runner/fixtures/RAPPORT-direct-2026-12-18.md`.
 - **Mistral Vibe 2.25.4** : version antérieure à la 3.x, sans `--prompt-file`, `--session-id`, `--thinking`, `--system-prompt-file` ni `--output-dir`. Le banc l'a signalé dès le contrôle hors ligne. Ces enregistrements ne sont pas gardés ; la sonde refuse désormais cette version.
 - **Mistral Vibe 3.2.7** (après mise à jour) : contrôle hors ligne réussi sur un vrai réseau (clé invalide refusée en HTTP 401, enregistrements dans `runner/fixtures/vibe/3.2.7/`). Premier passage en direct bloqué par la clé de `~/.vibe/.env` (`invalid_api_key`). Second passage, avec une clé valide, sur le modèle actif de la machine (`devstral-small`) : l'API refuse `--thinking low` (`reasoning_effort low is not supported for this model, supported values: none, high`), alors que la configuration locale de Vibe annonce `off, low, medium, high, max`. Les niveaux de réflexion dépendent donc du modèle, et la liste de Vibe ne fait pas foi. L'adaptateur n'impose plus que `high`, présent chez tous les modèles du catalogue, pour un effort élevé, et laisse le réglage du modèle sinon. Le scénario « écriture » tourne en effort élevé pour vérifier `--thinking high`. Troisième passage, sur `mistral-large-4-0` : refusé par l'abonnement (« Mistral Large 4 requires a plan upgrade »). L'export de Vibe indique pour chaque modèle s'il faut un abonnement supérieur (`requires: {kind: higher_plan}`) ; sur ce compte, seuls `mistral-5-0-nano`, `mistral-medium-3.5`, `devstral-small` et le modèle local sont accessibles. Les modèles disponibles sont donc propres à chaque machine.
+- **Mistral Vibe 3.2.7 sur `mistral-5-0-nano`** (modèle d'Oscar) : les 15 vérifications passent. Persona appliquée et conservée à la reprise ; usage **par exécution** (sortie 317 puis 141 jetons), comme l'adaptateur le déclare. L'entrée inclut le cache (12 993 dont 12 288 en cache). Coût 0 $ : le modèle est couvert par l'abonnement. En lecture seule, le modèle a tenté `file_system.write_file` et Vibe l'a refusé (« denied by approval policy ») : l'outil reste visible, mais son appel est refusé. L'annulation s'arrête proprement en 7,4 s (sortie 3, `terminated`), sans jeton compté.
 - Codex et Antigravity : absents de la machine.
 
 ## Constats du 2026-12-18 (banc hors ligne)

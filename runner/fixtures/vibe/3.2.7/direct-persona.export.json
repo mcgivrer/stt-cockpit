@@ -650,7 +650,7 @@
       "timeout_seconds": 2.0
     },
     "session_logging": {
-      "save_dir": "/home/frederic/.vibe/logs/session",
+      "save_dir": "/home/utilisateur/.vibe/logs/session",
       "session_prefix": "session",
       "enabled": true,
       "generate_titles": true

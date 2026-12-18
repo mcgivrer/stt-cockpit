@@ -97,6 +97,8 @@ vibe:   # Mistral Vibe — contrat relevé sur la 3.2.7 (stt-runner contract, so
     read-only: { enabled_tools: [read_file, todo] }
     docs-only: { enabled_tools: [read_file, write_file, edit, todo] }
     write: { enabled_tools: [read_file, write_file, edit, bash, todo] }
+    # Constat en direct : un outil hors liste reste proposé au modèle, mais son appel est refusé (tool_denied) ; les noms
+    # complets sont espacés (file_system.write_file), les noms courts ci-dessus les désignent bien.
   structured: aucun drapeau documenté ; le prompt impose le schéma, le cockpit revalide la sortie
   stream: une ligne JSON par entrée d'historique terminée (message, reasoning, effect), sessionId dans chaque ligne
   session_id: preassigned
