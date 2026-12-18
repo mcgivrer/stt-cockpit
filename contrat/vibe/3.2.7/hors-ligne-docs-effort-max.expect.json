@@ -1,0 +1,14 @@
+{
+  "provider": "vibe",
+  "cli_version": "3.2.7",
+  "scenario": "hors-ligne-docs-effort-max",
+  "mode": "hors ligne",
+  "exit_code": 1,
+  "status": "error",
+  "initial_session_id": "619737a0-ddec-48f4-9530-6699b6a780e1",
+  "session_id": "619737a0-ddec-48f4-9530-6699b6a780e1",
+  "text_contains": [],
+  "error_contains": "Invalid API key (from env var MISTRAL_API_KEY). Please check",
+  "usage_nonzero": false,
+  "usage_cumulative": false
+}

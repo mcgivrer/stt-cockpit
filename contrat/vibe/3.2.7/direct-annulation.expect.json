@@ -1,0 +1,14 @@
+{
+  "provider": "vibe",
+  "cli_version": "3.2.7",
+  "scenario": "direct-annulation",
+  "mode": "direct",
+  "exit_code": 1,
+  "status": "error",
+  "initial_session_id": "bebf0931-8c99-44dd-9831-9ccf4fa8d81a",
+  "session_id": "bebf0931-8c99-44dd-9831-9ccf4fa8d81a",
+  "text_contains": [],
+  "error_contains": "Invalid API key (from MISTRAL_API_KEY in $VIBE_HOME/.env). P",
+  "usage_nonzero": false,
+  "usage_cumulative": false
+}

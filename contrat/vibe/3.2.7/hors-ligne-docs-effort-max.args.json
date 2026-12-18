@@ -1,0 +1,33 @@
+{
+  "args": [
+    "--prompt-file",
+    "/tmp/stt-vibe-c3/prompt.md",
+    "--output",
+    "streaming",
+    "--workdir",
+    "/tmp/.tmpT6mIbG/work",
+    "--trust",
+    "--session-id",
+    "619737a0-ddec-48f4-9530-6699b6a780e1",
+    "--thinking",
+    "high",
+    "--system-prompt-file",
+    "/tmp/stt-vibe-c3/persona.md",
+    "--max-turns",
+    "40",
+    "--max-price",
+    "0.5",
+    "--auto-approve",
+    "--enabled-tools",
+    "read_file",
+    "--enabled-tools",
+    "write_file",
+    "--enabled-tools",
+    "edit",
+    "--enabled-tools",
+    "todo",
+    "--output-dir",
+    "/tmp/stt-vibe-c3/out"
+  ],
+  "program": "vibe"
+}
