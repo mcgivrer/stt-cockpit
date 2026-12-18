@@ -3,12 +3,14 @@
   "cli_version": "3.2.7",
   "scenario": "direct-persona",
   "mode": "direct",
-  "exit_code": 2,
-  "status": "error",
-  "initial_session_id": "48f2e784-9ec1-4186-98ba-e05728205a40",
-  "session_id": "48f2e784-9ec1-4186-98ba-e05728205a40",
-  "text_contains": [],
-  "error_contains": "turn/start failed: [forbidden] Mistral Large 4 requires a pl",
-  "usage_nonzero": false,
+  "exit_code": 0,
+  "status": "done",
+  "initial_session_id": "3f4fb778-91a6-4c82-993a-11a537fffe6f",
+  "session_id": "3f4fb778-91a6-4c82-993a-11a537fffe6f",
+  "text_contains": [
+    "PERSONA-OK"
+  ],
+  "error_contains": null,
+  "usage_nonzero": true,
   "usage_cumulative": false
 }

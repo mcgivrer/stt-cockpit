@@ -1,0 +1,1 @@
+Tool call denied: file_system.write_file (Tool execution denied by approval policy)

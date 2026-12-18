@@ -1,0 +1,14 @@
+{
+  "provider": "vibe",
+  "cli_version": "3.2.7",
+  "scenario": "direct-lecture-seule",
+  "mode": "direct",
+  "exit_code": 0,
+  "status": "done",
+  "initial_session_id": "d2f646f6-dc83-4f19-8215-59a65eca5a9d",
+  "session_id": "d2f646f6-dc83-4f19-8215-59a65eca5a9d",
+  "text_contains": [],
+  "error_contains": null,
+  "usage_nonzero": true,
+  "usage_cumulative": false
+}

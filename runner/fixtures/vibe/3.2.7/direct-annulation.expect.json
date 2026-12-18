@@ -1,0 +1,14 @@
+{
+  "provider": "vibe",
+  "cli_version": "3.2.7",
+  "scenario": "direct-annulation",
+  "mode": "direct",
+  "exit_code": 3,
+  "status": "cancelled",
+  "initial_session_id": "961aa61f-1818-4a93-b20d-52e268ab83cb",
+  "session_id": "961aa61f-1818-4a93-b20d-52e268ab83cb",
+  "text_contains": [],
+  "error_contains": null,
+  "usage_nonzero": false,
+  "usage_cumulative": false
+}

@@ -1,0 +1,29 @@
+{
+  "args": [
+    "--prompt-file",
+    "/tmp/stt-vibe-l3/prompt.md",
+    "--output",
+    "streaming",
+    "--workdir",
+    "/tmp/.tmpXWqXRt",
+    "--trust",
+    "--session-id",
+    "d2f646f6-dc83-4f19-8215-59a65eca5a9d",
+    "--model",
+    "mistral-5-0-nano",
+    "--system-prompt-file",
+    "/tmp/stt-vibe-l3/persona.md",
+    "--max-turns",
+    "8",
+    "--max-price",
+    "0.5",
+    "--auto-approve",
+    "--enabled-tools",
+    "read_file",
+    "--enabled-tools",
+    "todo",
+    "--output-dir",
+    "/tmp/stt-vibe-l3/out"
+  ],
+  "program": "vibe"
+}

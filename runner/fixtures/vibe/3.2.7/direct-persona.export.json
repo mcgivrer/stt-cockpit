@@ -1,21 +1,18 @@
 {
-  "outcome": "infrastructure_failure",
+  "outcome": "finished",
   "stop_reason": null,
-  "error": {
-    "message": "turn/start failed: [forbidden] Mistral Large 4 requires a plan upgrade",
-    "code": null
-  },
-  "session_id": "48f2e784-9ec1-4186-98ba-e05728205a40",
+  "error": null,
+  "session_id": "3f4fb778-91a6-4c82-993a-11a537fffe6f",
   "usage": {
-    "input_tokens": 0,
-    "output_tokens": 0,
+    "input_tokens": 6353,
+    "output_tokens": 317,
     "cached_input_tokens": 0,
-    "total_tokens": 0
+    "total_tokens": 6670
   },
   "cost_usd": 0.0,
-  "steps": null,
+  "steps": 1,
   "config": {
-    "active_model": "mistral-large-4-0",
+    "active_model": "mistral-5-0-nano",
     "catalog_model_aliases": {
       "mistral-large-4-0": [
         "mistral-large-4"
@@ -381,9 +378,9 @@
         "denylist": [],
         "sensitive_patterns": [],
         "max_timeout": 120,
-        "max_content_bytes": 512000,
         "default_timeout": 30,
         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "max_content_bytes": 512000,
         "timeout_seconds": 30,
         "allowlist_extra": []
       },
@@ -666,14 +663,14 @@
   },
   "schema_version": 1,
   "vibe_version": "3.2.7",
-  "journal_dir": null,
-  "started_at": "2026-12-18T22:54:25.354982Z",
-  "ended_at": "2026-12-18T22:54:29.300260Z",
+  "journal_dir": "session",
+  "started_at": "2026-12-18T23:01:46.320491Z",
+  "ended_at": "2026-12-18T23:01:53.052686Z",
   "limits": {
     "max_turns": 8,
     "max_price": 0.5,
     "max_tokens": null,
     "time_limit_s": null
   },
-  "exit_code": 2
+  "exit_code": 0
 }

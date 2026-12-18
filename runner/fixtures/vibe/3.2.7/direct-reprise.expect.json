@@ -1,0 +1,16 @@
+{
+  "provider": "vibe",
+  "cli_version": "3.2.7",
+  "scenario": "direct-reprise",
+  "mode": "direct",
+  "exit_code": 0,
+  "status": "done",
+  "initial_session_id": "3f4fb778-91a6-4c82-993a-11a537fffe6f",
+  "session_id": "3f4fb778-91a6-4c82-993a-11a537fffe6f",
+  "text_contains": [
+    "ZORGLUB-7"
+  ],
+  "error_contains": null,
+  "usage_nonzero": true,
+  "usage_cumulative": false
+}
