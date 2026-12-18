@@ -105,7 +105,7 @@ vibe:   # Mistral Vibe — contrat relevé sur la 3.2.7 (stt-runner contract, so
     cumulative_on_resume: false        # « usage, cost and steps count this run only, also on a resumed session »
   exit_codes: { 0: fini, 1: usage ou config, 2: infrastructure, 3: plafond atteint (tours, prix, jetons, délai) }
   auth: MISTRAL_API_KEY dans l'environnement du runner, ou ~/.vibe/.env
-  models: le modèle par défaut est mistral-large-4-0 ; les autres alias dépendent de la configuration de la machine (devstral-2 n'existe plus)
+  models: propres à chaque machine (configuration, catalogue Mistral, abonnement du compte). L'export indique requires.kind = higher_plan pour un modèle non couvert. devstral-2 n'existe plus. Oscar utilise mistral-5-0-nano (accessible sans abonnement supérieur).
   stop_signals: [SIGTERM]            # arrêt propre : export écrit, session reprenable
 
 ollama:   # lot 6

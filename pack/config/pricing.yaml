@@ -11,5 +11,7 @@ models:
   claude/sonnet:  { input: null, cached_input: null, cache_write: null, output: null }
   codex/gpt-5.6:  { input: null, cached_input: null, cache_write: null, output: null }
   agy/default:    { input: null, cached_input: null, cache_write: null, output: null }
-  # Prix de la configuration par défaut de Vibe 3.2.7 (vibe_schema.py) : Vibe calcule lui-même cost_usd avec ces valeurs.
-  vibe/mistral-large-4-0: { input: 0.7, cached_input: 0.07, cache_write: null, output: 2.1 }
+  # Vibe calcule lui-même cost_usd avec les prix de sa configuration. Sur un compte dont l'abonnement couvre le modèle,
+  # le catalogue de Mistral le déclare à 0 : le coût lu est alors nul et --max-price ne joue pas (le plafond de tours reste).
+  vibe/mistral-5-0-nano: { input: null, cached_input: null, cache_write: null, output: null }   # 0 sur le compte de Frédéric (abonnement)
+  vibe/mistral-large-4-0: { input: 0.7, cached_input: 0.07, cache_write: null, output: 2.1 }  # défaut de Vibe 3.2.7 ; abonnement supérieur requis

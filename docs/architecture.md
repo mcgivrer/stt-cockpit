@@ -10,6 +10,8 @@ Le cockpit orchestre des agents répartis sur plusieurs machines. Le serveur ne 
 
 **Affinité de session** : une session de CLI vit sur le disque de la machine qui l'a créée. Le serveur note cette machine avec la session (`persona_sessions.machine_uuid`). Le tour suivant y retourne ; si elle est occupée, il attend qu'elle se libère. Si elle a disparu ou n'est plus éligible, le tour part sur une autre machine avec une nouvelle session : le CLI perd le contexte, mais le fil du cockpit garde l'historique.
 
+**Modèles par machine (limite connue)** : les modèles accessibles dépendent du compte de chaque machine (abonnement, catalogue du fournisseur). Le répartiteur ne le sait pas encore : une demande peut partir sur une machine dont le compte ne couvre pas le modèle de la persona, et échouer (« requires a plan upgrade »). Lot prévu : le runner annonce les modèles accessibles (lus dans l'export de Vibe), le serveur en tient compte et repasse la demande à une autre machine en cas de refus.
+
 **Sessions** : une session fournisseur est conservée par (persona, utilisateur, version de la fiche, fournisseur). Une nouvelle version de la fiche ouvre une nouvelle session, car le prompt système n'est lu qu'au premier tour.
 
 ## Protocole v1 (WebSocket `/ws/runner`, JSON)

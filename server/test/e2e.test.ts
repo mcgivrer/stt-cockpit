@@ -98,7 +98,7 @@ describe('serveur STT Cockpit', () => {
     assert.equal(json.personas.length, 8);
     const oscar = json.personas.find((p: any) => p.id === 'oscar');
     assert.equal(oscar.provider, 'vibe');
-    assert.equal(oscar.model, 'mistral-large-4-0');
+    assert.equal(oscar.model, 'mistral-5-0-nano');
   });
 
   it("accepte les origines Tauri et refuse les autres (CORS)", async () => {
