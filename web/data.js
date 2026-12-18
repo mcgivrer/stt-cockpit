@@ -639,7 +639,7 @@ window.STT_DATA = {
 "ux"
 ],
 "engine": "vibe",
-"model": "devstral-2",
+"model": "mistral-large-4-0",
 "effort": "medium",
 "min": "low",
 "max": "high",

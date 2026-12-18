@@ -5,4 +5,5 @@
 - Vérifier avant de rendre la main : `npm test` (racine), `cd server && npx tsc --noEmit`, `cargo test`.
 - Le protocole serveur/runner est écrit deux fois : `server/src/protocol.ts` et `runner/src/protocol.rs`. Toute modification touche les deux et `PROTOCOL_VERSION`.
 - Un nouveau harness = un adaptateur dans `runner/src/adapters/`, un bloc dans `pack/config/providers.yaml`, l'enum `provider` des schémas du pack et `server/src/protocol.ts`.
+- Toute modification d'adaptateur passe par `stt-runner contract` (voir `docs/tests-de-contrat.md`) ; les flux réels enregistrés vont dans `runner/fixtures/`.
 - `desktop/` n'est pas dans le workspace Cargo racine (dépend de WebKitGTK).

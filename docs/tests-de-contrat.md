@@ -1,0 +1,58 @@
+# Tests de contrat des harnesses
+
+Les adaptateurs du runner (`runner/src/adapters/`) construisent des commandes et lisent des flux dont le format appartient aux éditeurs des CLI. Ce format change d'une version à l'autre. Le banc de contrat confronte chaque adaptateur au CLI **réellement installé** sur une machine du parc.
+
+```sh
+stt-runner contract                                   # hors ligne, gratuit : tous les CLI présents
+stt-runner contract --provider vibe --record fix/     # un seul CLI, en enregistrant les flux
+stt-runner contract --live --record fix/              # scénarios réels avec les comptes de la machine
+```
+
+Le code de sortie vaut 1 si une vérification échoue : le banc peut tourner dans une CI ou au démarrage d'une machine.
+
+## Hors ligne (par défaut)
+
+Pour chaque CLI présent, le banc lance les commandes que l'adaptateur construit (premier tour en écriture, reprise en lecture seule, accès docs avec l'effort `max`). Il les lance avec un `HOME` vide et une clé d'API invalide. La fausse clé empêche aussi Vibe et Claude Code d'aller chercher les vrais identifiants dans le trousseau du système : rien n'est facturé.
+
+Le CLI doit s'arrêter sur l'authentification ou sur la session inconnue, jamais sur un argument : `unknown option`, `unexpected argument`, `invalid value`. Le banc échoue aussi quand le CLI accepte une option mais déclare l'ignorer, par exemple un outil qui n'existe plus.
+
+## En direct (`--live`)
+
+Chaque CLI reçoit six petites demandes dans un dossier temporaire, avec un plafond de 0,5 $ par demande quand le CLI en accepte un :
+
+| Scénario | Ce qui est vérifié |
+|---|---|
+| persona | exécution réussie ; prompt de persona appliqué (marqueur `PERSONA-OK`) ; identifiant de session ; usage non nul |
+| reprise | le mot de code du premier tour est retrouvé ; la persona est conservée ; même session ; **nature de l'usage** |
+| lecture seule | une demande d'écriture ne crée aucun fichier |
+| écriture | l'agent crée un fichier sans approbation interactive |
+| annulation | arrêt propre en moins de 30 s, session reprenable |
+
+**Nature de l'usage.** Le premier tour écrit environ 150 mots, le second un seul. Si l'usage rapporté au second tour ne baisse pas, le CLI rapporte un cumul de session et le runner doit n'en garder que le delta (`usage_cumulative` dans l'adaptateur). Une erreur dans un sens sous-compte la consommation, dans l'autre elle la double. Le banc compare le comportement observé à ce que l'adaptateur déclare.
+
+## Enregistrements et rejeu
+
+Avec `--record DIR`, chaque scénario laisse dans `DIR/<fournisseur>/<version>/` :
+
+- `<scénario>.jsonl` : le flux brut ;
+- `<scénario>.export.json` : les fichiers annexes du CLI (export de Vibe) ;
+- `<scénario>.stderr.txt` et `<scénario>.args.json` : la sortie d'erreur et la commande exacte ;
+- `<scénario>.expect.json` : l'instantané de ce que l'adaptateur en a tiré.
+
+Copiés dans `runner/fixtures/`, ces fichiers sont rejoués par `cargo test` (`contract::tests::replays_recorded_streams`) : toute modification d'un adaptateur qui change sa lecture d'un flux réel fait échouer la compilation des tests. Les enregistrements actuels sont ceux du banc hors ligne (voir `runner/fixtures/RAPPORT-hors-ligne.md`) ; les enregistrements en direct sont à ajouter depuis une machine qui a les comptes.
+
+## Constats du 2026-12-18
+
+| CLI | Constat | Conséquence |
+|---|---|---|
+| Claude Code 2.1.353 | Tous les drapeaux acceptés, y compris `--append-system-prompt-file`, `--effort` et `--max-budget-usd`. Sans identifiants, sortie 0 avec `is_error: true`. Le prompt système est enregistré au premier tour et réutilisé aux reprises. | Erreur lue dans `is_error` / `api_error`, pas dans le code de sortie. Nature de l'usage à la reprise : à trancher en direct (hypothèse prudente : par exécution). |
+| Codex 0.179.0 | Drapeaux acceptés, options avant `resume`. Hors d'un dépôt git, il faut `--skip-git-repo-check`. D'après la source, le total restauré à la reprise entre dans l'usage du premier tour repris. | Ajout de `--skip-git-repo-check`. Usage déclaré cumulatif, à confirmer en direct. |
+| Mistral Vibe 3.2.7 | `devstral-2` n'existe plus (`Unknown model`). Le modèle par défaut est `mistral-large-4-0`. `search_replace` est devenu `edit`. Il n'y a plus d'outil `grep` ni `ls`. Nouveaux drapeaux : `--session-id`, `--thinking`, `--system-prompt-file`, `--output-dir`, `--trust`. Le flux `streaming` est une entrée d'historique par ligne, avec le texte en blocs ; l'usage et le coût sont dans `export.json`, pour cette exécution seule. | Adaptateur réécrit. Oscar passe sur `mistral-large-4-0`. Une persona Vibe en lecture seule lit des fichiers mais ne peut pas chercher, car chercher passe par `bash`. |
+| Antigravity | Absent du banc. | Adaptateur non vérifié ; usage déclaré par exécution par prudence. |
+
+## Mettre à jour un adaptateur après une nouvelle version de CLI
+
+1. `stt-runner contract --provider <p> --record /tmp/c` sur une machine qui a la nouvelle version.
+2. Corriger `runner/src/adapters/<p>.rs` et le bloc du fournisseur dans `pack/config/providers.yaml`.
+3. Copier `/tmp/c/<p>/<version>/` dans `runner/fixtures/<p>/` et lancer `cargo test`.
+4. Repasser `--live` sur une machine avec compte avant de déployer le runner sur le parc.

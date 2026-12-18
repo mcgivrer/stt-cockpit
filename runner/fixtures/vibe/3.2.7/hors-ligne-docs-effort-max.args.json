@@ -1,0 +1,33 @@
+{
+  "args": [
+    "--prompt",
+    "Dis bonjour.",
+    "--output",
+    "streaming",
+    "--workdir",
+    "/tmp/.tmpMpzMd4/work",
+    "--trust",
+    "--session-id",
+    "9c60eeb2-b0e5-4565-b574-b5aa51727fba",
+    "--thinking",
+    "high",
+    "--system-prompt-file",
+    "/tmp/stt-vibe-c3/persona.md",
+    "--max-turns",
+    "40",
+    "--max-price",
+    "0.5",
+    "--auto-approve",
+    "--enabled-tools",
+    "read_file",
+    "--enabled-tools",
+    "write_file",
+    "--enabled-tools",
+    "edit",
+    "--enabled-tools",
+    "todo",
+    "--output-dir",
+    "/tmp/stt-vibe-c3/out"
+  ],
+  "program": "vibe"
+}

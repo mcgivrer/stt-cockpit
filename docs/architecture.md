@@ -8,6 +8,8 @@ Le cockpit orchestre des agents répartis sur plusieurs machines. Le serveur ne 
 
 **Répartition** (`server/src/runs.ts`) : machine en ligne, harness `ok`, créneau libre, règles de réservation et de placement (étiquettes, machine imposée) ; à égalité, la moins chargée. Sans machine éligible, la demande reste en file et repart dès qu'un runner se connecte. Si un runner tombe en cours de run, la demande est remise en file.
 
+**Affinité de session** : une session de CLI vit sur le disque de la machine qui l'a créée. Le serveur note cette machine avec la session (`persona_sessions.machine_uuid`). Le tour suivant y retourne ; si elle est occupée, il attend qu'elle se libère. Si elle a disparu ou n'est plus éligible, le tour part sur une autre machine avec une nouvelle session : le CLI perd le contexte, mais le fil du cockpit garde l'historique.
+
 **Sessions** : une session fournisseur est conservée par (persona, utilisateur, version de la fiche, fournisseur). Une nouvelle version de la fiche ouvre une nouvelle session, car le prompt système n'est lu qu'au premier tour.
 
 ## Protocole v1 (WebSocket `/ws/runner`, JSON)
@@ -30,6 +32,6 @@ REST sous `/api/v1` et WebSocket `/ws/client?token=…` (événements `message.c
 | claude | `claude -p --output-format stream-json` | `--append-system-prompt-file` | `--effort` |
 | codex | `codex exec --json` | préambule du premier tour | `model_reasoning_effort` |
 | agy | `agy -p … --output-format stream-json` | préambule du premier tour | `--effort` |
-| vibe | `vibe --prompt … --output streaming` | préambule du premier tour | plafond `--max-turns` / `--max-price` |
+| vibe | `vibe --prompt … --output streaming` | `--system-prompt-file` | `--thinking` (nouvelle session) |
 
-Le format du flux de Mistral Vibe (identifiant de session, usage) reste à fixer par des tests de contrat contre le vrai CLI ; l'analyseur actuel est volontairement tolérant.
+Le banc `stt-runner contract` vérifie ces commandes sur les CLI installés (voir `docs/tests-de-contrat.md`). Le runner garde, sur disque, le cumul d'usage de chaque session, pour les CLI qui rapportent un total à la reprise.

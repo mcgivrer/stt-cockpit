@@ -5,7 +5,7 @@ aliases: [ux]
 role: expert UX
 version: 1
 provider: vibe
-model: devstral-2
+model: mistral-large-4-0
 effort: medium
 effort_bounds: [low, high]
 access: docs-only

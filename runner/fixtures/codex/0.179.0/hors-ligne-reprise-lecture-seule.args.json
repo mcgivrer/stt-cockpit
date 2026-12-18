@@ -1,0 +1,17 @@
+{
+  "args": [
+    "exec",
+    "--json",
+    "-C",
+    "/tmp/.tmplb7ELK/work",
+    "--sandbox",
+    "read-only",
+    "--skip-git-repo-check",
+    "-c",
+    "model_reasoning_effort=low",
+    "resume",
+    "3f0c1a8e-2b7d-4c55-9e61-0a1b2c3d4e5f",
+    "Encore."
+  ],
+  "program": "codex"
+}

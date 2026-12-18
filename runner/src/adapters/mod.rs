@@ -1,5 +1,6 @@
 //! Adaptateurs de CLI agentiques. Chaque adaptateur sait construire la commande headless d'un CLI et lire son flux de sortie.
-//! Les drapeaux suivent `pack/config/providers.yaml` ; les tests de contrat (dossier `fixtures/`) les revérifient à chaque version de CLI.
+//! Les drapeaux suivent `pack/config/providers.yaml`. `stt-runner contract` les confronte au CLI installé, et les flux réels qu'il
+//! enregistre (`runner/fixtures/`) sont rejoués par `cargo test`.
 
 mod agy;
 mod claude;
@@ -20,8 +21,10 @@ pub struct Invocation {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
     pub cwd: PathBuf,
-    /// Fichiers temporaires à supprimer après l'exécution (prompt système de Claude Code, par exemple).
+    /// Fichiers ou dossiers temporaires à supprimer après l'exécution (prompt système, export de Vibe…).
     pub temp_files: Vec<PathBuf>,
+    /// Fichiers produits par le CLI à côté du flux (export de Vibe) : `finish` les lit, le banc de contrat les enregistre.
+    pub artifacts: Vec<PathBuf>,
     /// Identifiant de session connu avant le lancement (Claude Code l'impose, les autres le découvrent dans le flux).
     pub session_id: Option<String>,
 }
@@ -45,9 +48,18 @@ pub struct Acc {
     pub error: Option<String>,
     /// Vrai quand l'usage rapporté cumule toute la session : le runner n'en remonte que le delta.
     pub usage_cumulative: bool,
+    /// Avertissements du CLI (options ignorées, configuration incomplète).
+    pub warnings: Vec<String>,
 }
 
 pub type Event = (&'static str, serde_json::Value);
+
+/// Signal d'arrêt propre : le CLI sort en gardant sa session, pour qu'on puisse la reprendre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StopSignal {
+    Int,
+    Term,
+}
 
 pub trait Adapter: Send + Sync {
     fn provider(&self) -> &'static str;
@@ -59,6 +71,15 @@ pub trait Adapter: Send + Sync {
     fn parse_line(&self, line: &str, acc: &mut Acc) -> Vec<Event>;
     fn version_args(&self) -> Vec<&'static str> {
         vec!["--version"]
+    }
+    /// Après la fin du processus : lit les fichiers annexes (`inv.artifacts`) et interprète le code de sortie.
+    fn finish(&self, _inv: &Invocation, _exit_code: Option<i32>, _acc: &mut Acc) {}
+    fn stop_signal(&self) -> StopSignal {
+        StopSignal::Int
+    }
+    /// Variables d'environnement qui portent les identifiants : le contrôle hors ligne les retire.
+    fn credential_env(&self) -> &'static [&'static str] {
+        &[]
     }
 }
 

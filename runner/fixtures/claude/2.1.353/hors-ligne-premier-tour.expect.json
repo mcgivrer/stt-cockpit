@@ -1,0 +1,14 @@
+{
+  "provider": "claude",
+  "cli_version": "2.1.353",
+  "scenario": "hors-ligne-premier-tour",
+  "mode": "hors ligne",
+  "exit_code": 1,
+  "status": "error",
+  "initial_session_id": "c2167817-d11a-4cb1-a42f-f0f282e08b09",
+  "session_id": "c2167817-d11a-4cb1-a42f-f0f282e08b09",
+  "text_contains": [],
+  "error_contains": "Authentication error · This may be a temporary network issue",
+  "usage_nonzero": false,
+  "usage_cumulative": false
+}

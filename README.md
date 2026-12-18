@@ -15,7 +15,7 @@ Harnesses pris en charge : **Claude Code**, **Codex**, **Antigravity (agy)**, **
 | Dossier | Rôle | État |
 |---|---|---|
 | `server/` | API REST, WebSocket clients et runners, SQLite, répartiteur | fonctionnel, testé |
-| `runner/` | Agent Rust d'une machine, adaptateurs par CLI | fonctionnel, testé (adaptateur factice) |
+| `runner/` | Agent Rust d'une machine, adaptateurs par CLI, banc de contrat | fonctionnel ; contrat hors ligne validé sur Claude Code, Codex, Vibe |
 | `desktop/` | Application Tauri 2 : client d'un serveur distant ou local | écrite, **non compilée** (voir ci-dessous) |
 | `pack/` | Personas, prompts, schémas, config des fournisseurs | repris de la spécification |
 | `web/` | Prototype d'interface (données simulées) | à brancher sur l'API |
@@ -27,12 +27,21 @@ Prérequis : Node ≥ 22.18, Rust stable.
 
 ```sh
 npm install
-npm test                               # serveur : 7 tests de bout en bout (dont le runner Rust si compilé)
+npm test                               # serveur : 8 tests de bout en bout (runner Rust compris s'il est compilé)
 npm run server                         # http://127.0.0.1:7420 ; premier lancement : créer l'admin (POST /api/v1/setup)
 
 cargo build -p stt-runner
-cargo test                             # 17 tests : construction des commandes et lecture des flux
+cargo test                             # 21 tests : commandes, lecture des flux, rejeu des flux réels enregistrés
 ```
+
+Vérifier que les CLI installés sur une machine respectent toujours le contrat des adaptateurs :
+
+```sh
+stt-runner contract              # hors ligne, gratuit
+stt-runner contract --live       # scénarios réels avec les comptes de la machine (quelques centimes)
+```
+
+Voir `docs/tests-de-contrat.md`.
 
 Ajouter une machine : dans le cockpit, créer un jeton d'enrôlement (`POST /api/v1/machines/enrollments`, rôle admin), puis sur la machine :
 

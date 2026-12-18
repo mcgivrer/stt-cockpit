@@ -1,5 +1,7 @@
-//! Claude Code : `claude -p --output-format stream-json --verbose`.
+//! Claude Code (contrat relevé sur la 2.1.353) : `claude -p --output-format stream-json --verbose`.
 //! Le runner choisit l'UUID de session au premier tour (`--session-id`) et reprend avec `--resume`.
+//! Le prompt système est enregistré au premier tour et réutilisé tel quel aux reprises (`--system-prompt-snapshot`, actif par défaut).
+//! Sans identifiants, le CLI sort avec le code 0 et un `result` en `is_error: true` (`api_error: "no_credential"`).
 
 use super::{json_line, u64_at, Acc, Adapter, BuildCtx, Event, Invocation};
 use crate::protocol::RunStart;
@@ -10,6 +12,9 @@ pub struct Claude;
 impl Adapter for Claude {
     fn provider(&self) -> &'static str {
         "claude"
+    }
+    fn credential_env(&self) -> &'static [&'static str] {
+        &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
     }
     fn default_binary(&self) -> &'static str {
         "claude"
@@ -93,11 +98,17 @@ impl Adapter for Claude {
                     acc.usage.cached_input = cache_read;
                     acc.usage.cache_write = cache_write;
                     acc.usage.output = u64_at(u, "output_tokens");
+                    // La réflexion est déjà comptée dans output_tokens.
+                    acc.usage.reasoning = u.pointer("/output_tokens_details/thinking_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
                 }
-                // Sur une reprise, Claude rapporte le coût de toute la conversation.
-                acc.usage_cumulative = true;
+                // Usage de cette invocation (hypothèse prudente : au pire on surcompte). Le scénario « reprise » du contrat tranche.
+                acc.usage_cumulative = false;
                 if v.get("is_error").and_then(|x| x.as_bool()).unwrap_or(false) {
-                    acc.error = Some(acc.final_text.clone().unwrap_or_else(|| "Claude Code a signalé une erreur.".into()));
+                    let msg = acc.final_text.clone().unwrap_or_else(|| "Claude Code a signalé une erreur.".into());
+                    acc.error = Some(match v.get("api_error").and_then(|x| x.as_str()) {
+                        Some(code) => format!("{msg} ({code})"),
+                        None => msg,
+                    });
                 }
             }
             _ => {}
@@ -149,6 +160,6 @@ mod tests {
         );
         assert_eq!(acc.final_text.as_deref(), Some("Fini"));
         assert_eq!((acc.usage.input, acc.usage.cached_input, acc.usage.cache_write, acc.usage.output), (115, 100, 5, 7));
-        assert!(acc.usage_cumulative && acc.error.is_none());
+        assert!(!acc.usage_cumulative && acc.error.is_none());
     }
 }

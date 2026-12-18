@@ -1,0 +1,14 @@
+{
+  "provider": "codex",
+  "cli_version": "0.179.0",
+  "scenario": "hors-ligne-premier-tour",
+  "mode": "hors ligne",
+  "exit_code": 1,
+  "status": "error",
+  "initial_session_id": null,
+  "session_id": null,
+  "text_contains": [],
+  "error_contains": "WARNING: proceeding, even though we could not create PATH al",
+  "usage_nonzero": false,
+  "usage_cumulative": false
+}

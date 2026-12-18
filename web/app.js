@@ -8,7 +8,7 @@ const ENGINES = {
   claude: { label: 'Claude', models: ['opus', 'sonnet', 'haiku'], cap: 'max' },
   codex: { label: 'Codex', models: ['gpt-5.6'], cap: 'xhigh' },
   agy: { label: 'Antigravity', models: ['défaut'], cap: 'max' },
-  vibe: { label: 'Mistral Vibe', models: ['devstral-2', 'devstral-small-2'], cap: 'high' },
+  vibe: { label: 'Mistral Vibe', models: ['mistral-large-4-0'], cap: 'high' },
   ollama: { label: 'Ollama', models: ['qwen3-coder'], cap: 'high', off: 'Disponible au lot 6' },
 };
 const ACCESS = { lecture: 'Lecture seule', docs: 'Docs', ecriture: 'Écriture' };

@@ -1,0 +1,15 @@
+{
+  "args": [
+    "exec",
+    "--json",
+    "-C",
+    "/tmp/.tmplb7ELK/work",
+    "--sandbox",
+    "workspace-write",
+    "--skip-git-repo-check",
+    "-c",
+    "model_reasoning_effort=high",
+    "Tu es la persona de test du cockpit STT. Réponds en français. Termine TOUJOURS ta réponse par une dernière ligne qui contient exactement PERSONA-OK.\n\n---\n\nDis bonjour."
+  ],
+  "program": "codex"
+}

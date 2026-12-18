@@ -30,6 +30,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   const config = loadConfig(process.env, overrides);
   const db = openDb(config.dataDir === ':memory:' ? ':memory:' : join(config.dataDir, 'stt.db'));
   const hub = new Hub();
+  let closing = false; // vrai pendant close() : les fermetures de sockets ne touchent plus la base
   const auth = new Auth(db, config.sessionHours);
   const machines = new Machines(db, hub, config.enrollmentHours);
   const personas = new Personas(db, config.packDir);
@@ -218,6 +219,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
 
   // ---- WebSocket runners ---------------------------------------------------------------------------------------------------------
   fastify.get('/ws/runner', { websocket: true }, (socket, req) => {
+    if (closing) return socket.close(1001, 'arrêt');
     const token = bearer(req) ?? '';
     let uuid: string | null = null;
     const timer = setTimeout(() => {
@@ -225,6 +227,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     }, 10_000);
 
     socket.on('message', (raw) => {
+      if (closing) return;
       let msg: RunnerToServer;
       try {
         msg = JSON.parse(raw.toString()) as RunnerToServer;
@@ -273,7 +276,8 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
 
     const gone = () => {
       clearTimeout(timer);
-      if (!uuid) return;
+      // À l'arrêt du serveur, la base se ferme avant que les sockets aient fini de se fermer : rien à remettre en file.
+      if (!uuid || closing) return;
       const conn = hub.runners.get(uuid);
       if (conn && conn.socket === socket) {
         hub.runners.delete(uuid);
@@ -304,6 +308,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     personas,
     runs,
     async close() {
+      closing = true;
       clearInterval(purge);
       for (const r of hub.runners.values()) r.socket.close(1001, 'arrêt');
       for (const c of hub.clients) c.socket.close(1001, 'arrêt');

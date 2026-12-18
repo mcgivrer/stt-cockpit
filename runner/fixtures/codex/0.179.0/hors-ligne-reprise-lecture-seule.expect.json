@@ -1,0 +1,14 @@
+{
+  "provider": "codex",
+  "cli_version": "0.179.0",
+  "scenario": "hors-ligne-reprise-lecture-seule",
+  "mode": "hors ligne",
+  "exit_code": 1,
+  "status": "error",
+  "initial_session_id": "3f0c1a8e-2b7d-4c55-9e61-0a1b2c3d4e5f",
+  "session_id": "3f0c1a8e-2b7d-4c55-9e61-0a1b2c3d4e5f",
+  "text_contains": [],
+  "error_contains": "WARNING: proceeding, even though we could not create PATH al",
+  "usage_nonzero": false,
+  "usage_cumulative": false
+}

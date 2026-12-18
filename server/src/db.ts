@@ -105,6 +105,10 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (persona_id, user_id, version, provider)
   );
   `,
+  // 2 : une session de CLI vit sur le disque de la machine qui l'a créée. On la note pour y renvoyer les tours suivants.
+  `
+  ALTER TABLE persona_sessions ADD COLUMN machine_uuid TEXT;
+  `,
 ];
 
 export function openDb(file: string): Db {

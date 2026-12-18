@@ -1,0 +1,14 @@
+{
+  "provider": "claude",
+  "cli_version": "2.1.353",
+  "scenario": "hors-ligne-reprise-lecture-seule",
+  "mode": "hors ligne",
+  "exit_code": 1,
+  "status": "error",
+  "initial_session_id": "3f0c1a8e-2b7d-4c55-9e61-0a1b2c3d4e5f",
+  "session_id": "3f0c1a8e-2b7d-4c55-9e61-0a1b2c3d4e5f",
+  "text_contains": [],
+  "error_contains": "Claude Code a signalé une erreur.",
+  "usage_nonzero": false,
+  "usage_cumulative": false
+}

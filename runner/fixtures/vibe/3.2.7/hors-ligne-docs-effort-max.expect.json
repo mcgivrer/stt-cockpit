@@ -1,0 +1,14 @@
+{
+  "provider": "vibe",
+  "cli_version": "3.2.7",
+  "scenario": "hors-ligne-docs-effort-max",
+  "mode": "hors ligne",
+  "exit_code": 2,
+  "status": "error",
+  "initial_session_id": "9c60eeb2-b0e5-4565-b574-b5aa51727fba",
+  "session_id": "9c60eeb2-b0e5-4565-b574-b5aa51727fba",
+  "text_contains": [],
+  "error_contains": "403 Forbidden (agent proxy: no rule or network setting allow",
+  "usage_nonzero": false,
+  "usage_cumulative": false
+}

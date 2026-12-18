@@ -161,23 +161,27 @@ export class Runs {
 
   // ---- placement ----------------------------------------------------------------------------------------------------
 
-  // Machine éligible : en ligne, harness du fournisseur opérationnel, slot libre, réservation et placement respectés.
-  // On prend la moins chargée ; à égalité, celle de l'utilisateur.
+  // Machine éligible : en ligne, harness du fournisseur opérationnel, réservation et placement respectés (créneau libre à part).
+  private eligible(conn: RunnerConn, run: RunRow, persona: Persona): boolean {
+    if (conn.socket.readyState !== 1) return false;
+    const h = conn.harnesses.find((x) => x.provider === run.provider);
+    if (!h || !h.ok) return false;
+    const row = this.machines.get(conn.uuid);
+    if (!row) return false;
+    if (row.reserved && row.owner_id !== run.user_id) return false;
+    const pl = persona.placement ?? {};
+    if (pl.machine && pl.machine !== conn.uuid) return false;
+    if (pl.labels?.length && !pl.labels.every((l) => row.labels.includes(l))) return false;
+    return true;
+  }
+
+  private hasSlot(conn: RunnerConn): boolean {
+    return conn.running.size < this.slotsOf(conn);
+  }
+
+  // Parmi les machines éligibles avec un créneau libre : la moins chargée ; à égalité, celle de l'utilisateur.
   private pickMachine(run: RunRow, persona: Persona): RunnerConn | null {
-    const candidates: RunnerConn[] = [];
-    for (const conn of this.hub.runners.values()) {
-      if (conn.socket.readyState !== 1) continue;
-      const h = conn.harnesses.find((x) => x.provider === run.provider);
-      if (!h || !h.ok) continue;
-      if (conn.running.size >= this.slotsOf(conn)) continue;
-      const row = this.machines.get(conn.uuid);
-      if (!row) continue;
-      if (row.reserved && row.owner_id !== run.user_id) continue;
-      const pl = persona.placement ?? {};
-      if (pl.machine && pl.machine !== conn.uuid) continue;
-      if (pl.labels?.length && !pl.labels.every((l) => row.labels.includes(l))) continue;
-      candidates.push(conn);
-    }
+    const candidates = [...this.hub.runners.values()].filter((c) => this.eligible(c, run, persona) && this.hasSlot(c));
     candidates.sort((a, b) => {
       const la = a.running.size / this.slotsOf(a);
       const lb = b.running.size / this.slotsOf(b);
@@ -187,6 +191,26 @@ export class Runs {
       return oa - ob;
     });
     return candidates[0] ?? null;
+  }
+
+  // Choix de la machine et de la session à reprendre.
+  // - La machine qui détient la session est éligible : on y va, ou on attend qu'elle se libère.
+  // - Elle a disparu ou n'est plus éligible : nouvelle session sur une autre machine (le contexte du fil est perdu pour le CLI).
+  private placement(run: RunRow, persona: Persona): { conn: RunnerConn; sessionId: string | null } | 'wait' | null {
+    const session = this.db
+      .prepare('SELECT session_id, machine_uuid FROM persona_sessions WHERE persona_id = ? AND user_id = ? AND version = ? AND provider = ?')
+      .get(persona.id, run.user_id, persona.version, run.provider) as { session_id: string; machine_uuid: string | null } | undefined;
+    if (session?.machine_uuid) {
+      const home = this.hub.runners.get(session.machine_uuid);
+      if (home && this.eligible(home, run, persona)) {
+        return this.hasSlot(home) ? { conn: home, sessionId: session.session_id } : 'wait';
+      }
+    }
+    const conn = this.pickMachine(run, persona);
+    if (!conn) return null;
+    // Session d'avant la migration 2 (machine inconnue) : reprise tentée là où l'on va.
+    const sessionId = session && !session.machine_uuid ? session.session_id : null;
+    return { conn, sessionId };
   }
 
   private slotsOf(conn: RunnerConn): number {
@@ -201,11 +225,9 @@ export class Runs {
       this.fail(run, 'Persona introuvable.');
       return false;
     }
-    const conn = this.pickMachine(run, persona);
-    if (!conn) return false;
-    const session = this.db
-      .prepare('SELECT session_id FROM persona_sessions WHERE persona_id = ? AND user_id = ? AND version = ? AND provider = ?')
-      .get(persona.id, run.user_id, persona.version, run.provider) as { session_id: string } | undefined;
+    const place = this.placement(run, persona);
+    if (!place || place === 'wait') return false;
+    const { conn, sessionId } = place;
     const sent = this.hub.sendRunner(conn.uuid, {
       type: 'run.start',
       run_id: run.id,
@@ -215,7 +237,7 @@ export class Runs {
       effort: run.effort,
       access: persona.access,
       paths: persona.paths,
-      session_id: session?.session_id ?? null,
+      session_id: sessionId,
       system_prompt: this.personas.systemPrompt(persona),
       prompt: run.prompt,
       max_usd: persona.budget?.usd_equiv_per_task ?? null,
@@ -263,10 +285,10 @@ export class Runs {
     if (msg.session_id && persona) {
       this.db
         .prepare(
-          `INSERT INTO persona_sessions (persona_id, user_id, version, provider, session_id) VALUES (?,?,?,?,?)
-           ON CONFLICT(persona_id, user_id, version, provider) DO UPDATE SET session_id = excluded.session_id`,
+          `INSERT INTO persona_sessions (persona_id, user_id, version, provider, session_id, machine_uuid) VALUES (?,?,?,?,?,?)
+           ON CONFLICT(persona_id, user_id, version, provider) DO UPDATE SET session_id = excluded.session_id, machine_uuid = excluded.machine_uuid`,
         )
-        .run(persona.id, run.user_id, persona.version, run.provider, msg.session_id);
+        .run(persona.id, run.user_id, persona.version, run.provider, msg.session_id, uuid);
     }
     const owner = this.threadOf(run.thread_id)?.user_id ?? run.user_id;
     const body = msg.status === 'done' ? msg.text : msg.status === 'cancelled' ? 'Exécution interrompue.' : `Échec : ${msg.error ?? 'erreur inconnue'}`;

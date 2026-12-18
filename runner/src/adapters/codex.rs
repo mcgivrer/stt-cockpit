@@ -1,4 +1,7 @@
-//! Codex : `codex exec --json`. Les options se placent avant `resume`, qui reprend le répertoire et la sandbox de la session.
+//! Codex (contrat relevé sur la 0.179, source `openai/codex`, `codex-rs/exec/src/exec_events.rs`) : `codex exec --json`.
+//! Les options se placent avant `resume`. `--skip-git-repo-check` : le répertoire de travail n'est pas toujours un dépôt git.
+//! Usage : `turn.completed` porte le delta du total du fil vu par ce processus ; à la reprise, le total restauré depuis le
+//! journal y entre aussi, donc l'usage d'un tour repris est cumulatif (à confirmer par le scénario « reprise » du contrat).
 
 use super::{json_line, u64_at, with_preamble, Acc, Adapter, BuildCtx, Event, Invocation};
 use crate::protocol::RunStart;
@@ -10,6 +13,9 @@ impl Adapter for Codex {
     fn provider(&self) -> &'static str {
         "codex"
     }
+    fn credential_env(&self) -> &'static [&'static str] {
+        &["OPENAI_API_KEY", "CODEX_API_KEY"]
+    }
     fn default_binary(&self) -> &'static str {
         "codex"
     }
@@ -19,7 +25,7 @@ impl Adapter for Codex {
         let a = &mut inv.args;
         a.extend(["exec", "--json"].map(String::from));
         let sandbox = if req.access == "read-only" { "read-only" } else { "workspace-write" };
-        a.extend(["-C".into(), ctx.workdir.to_string_lossy().into_owned(), "--sandbox".into(), sandbox.into()]);
+        a.extend(["-C".into(), ctx.workdir.to_string_lossy().into_owned(), "--sandbox".into(), sandbox.into(), "--skip-git-repo-check".into()]);
         if let Some(m) = &req.model {
             a.extend(["-m".into(), m.clone()]);
         }
@@ -50,13 +56,21 @@ impl Adapter for Codex {
                             acc.text.push_str("\n\n");
                         }
                         acc.text.push_str(t);
+                        // La réponse finale est la dernière hors commentaire de progression.
+                        if item.get("phase").and_then(|x| x.as_str()) != Some("commentary") {
+                            acc.final_text = Some(t.to_string());
+                        }
                         out.push(("text", json!(t)));
+                    }
+                    Some("error") => {
+                        out.push(("status", json!({"stage": "warning", "message": item.get("message")})));
                     }
                     Some("command_execution") | Some("file_change") | Some("mcp_tool_call") => out.push(("tool", item)),
                     _ => {}
                 }
             }
             Some("turn.completed") => {
+                acc.usage_cumulative = true;
                 if let Some(u) = v.get("usage") {
                     // Chez OpenAI, le cache et le raisonnement sont déjà inclus dans l'entrée et la sortie, et l'usage est celui du tour.
                     acc.usage.input += u64_at(u, "input_tokens");
@@ -89,6 +103,7 @@ mod tests {
         let resume = inv.args.iter().position(|a| a == "resume").unwrap();
         let sandbox = inv.args.iter().position(|a| a == "--sandbox").unwrap();
         assert!(sandbox < resume);
+        assert!(inv.args.contains(&"--skip-git-repo-check".to_string()));
         assert!(inv.args.contains(&"model_reasoning_effort=xhigh".to_string()));
         // Au tour suivant, le prompt de persona n'est pas répété.
         assert_eq!(inv.args.last().unwrap(), "fais le test");
@@ -109,6 +124,6 @@ mod tests {
         assert_eq!(acc.session_id.as_deref(), Some("t9"));
         assert_eq!(acc.text, "Fait.");
         assert_eq!((acc.usage.input, acc.usage.cached_input, acc.usage.output, acc.usage.reasoning), (50, 20, 9, 3));
-        assert!(!acc.usage_cumulative);
+        assert!(acc.usage_cumulative);
     }
 }

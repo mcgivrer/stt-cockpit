@@ -3,8 +3,10 @@
 
 mod adapters;
 mod config;
+mod contract;
 mod exec;
 mod protocol;
+mod state;
 
 use anyhow::{bail, Context, Result};
 use clap::Parser;
@@ -21,6 +23,8 @@ use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
 #[derive(Parser)]
 #[command(name = "stt-runner", version, about = "Runner du cockpit STT")]
 struct Cli {
+    #[command(subcommand)]
+    cmd: Option<Cmd>,
     /// Fichier de configuration (défaut : ~/.config/stt-runner/config.toml).
     #[arg(long, env = "STT_RUNNER_CONFIG")]
     config: Option<PathBuf>,
@@ -41,11 +45,43 @@ struct Cli {
     probe: bool,
 }
 
+#[derive(clap::Subcommand)]
+enum Cmd {
+    /// Confronte les adaptateurs aux CLI installés (hors ligne par défaut ; --live pour les scénarios réels).
+    Contract {
+        /// Fournisseurs à tester (claude, codex, agy, vibe) ; tous par défaut.
+        #[arg(long = "provider")]
+        providers: Vec<String>,
+        /// Scénarios réels avec les comptes de cette machine (consomme un peu de crédit).
+        #[arg(long)]
+        live: bool,
+        /// Dossier où enregistrer les flux bruts, les attentes et le rapport.
+        #[arg(long)]
+        record: Option<PathBuf>,
+        /// Modèle imposé pour les scénarios réels.
+        #[arg(long)]
+        model: Option<String>,
+        /// Plafond de dépense par scénario réel, en dollars.
+        #[arg(long, default_value_t = 0.5)]
+        max_usd: f64,
+    },
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into())).init();
     let cli = Cli::parse();
     let path = cli.config.clone().unwrap_or_else(Config::default_path);
+
+    if let Some(Cmd::Contract { providers, live, record, model, max_usd }) = cli.cmd {
+        // Le banc n'a besoin que des chemins de binaires : pas de serveur ni d'enrôlement.
+        let clis = Config::load(&path).map(|c| c.clis).unwrap_or_default();
+        if live {
+            eprintln!("Scénarios réels : chaque CLI testé reçoit 6 petites demandes (plafond {max_usd} $ chacune quand le CLI le permet).");
+        }
+        let ok = contract::run(&clis, contract::ContractArgs { providers, live, record, model, max_usd }).await?;
+        std::process::exit(if ok { 0 } else { 1 });
+    }
 
     let mut cfg = match Config::load(&path) {
         Ok(c) => c,
@@ -134,8 +170,8 @@ async fn session(cfg: &mut Config, cfg_path: &PathBuf) -> Result<Outcome> {
 
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<ToServer>();
     let running: Arc<Mutex<HashMap<String, Running>>> = Arc::new(Mutex::new(HashMap::new()));
-    // Cumul d'usage par session : sert à calculer le delta des CLI qui rapportent un total.
-    let usages: Arc<Mutex<HashMap<String, Usage>>> = Arc::new(Mutex::new(HashMap::new()));
+    // Cumul d'usage par session, gardé sur disque : sert au delta des CLI qui rapportent un total.
+    let usages = Arc::new(Mutex::new(state::SessionUsage::load(&cfg_path.with_file_name("sessions.json"))));
     let workdir = cfg.workdir.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let mut heartbeat = Duration::from_secs(15);
     let mut ticker = tokio::time::interval(heartbeat);
@@ -172,15 +208,13 @@ async fn session(cfg: &mut Config, cfg_path: &PathBuf) -> Result<Outcome> {
                         let wd = workdir.clone();
                         tokio::spawn(async move {
                             let (adapter, bin) = &reg[idx];
-                            let key = r.session_id.clone().unwrap_or_default();
-                            let prev = use_map.lock().unwrap().get(&key).cloned().unwrap_or_default();
+                            let prev = r.session_id.as_deref().map(|s| use_map.lock().unwrap().get(s)).unwrap_or_default();
                             let run_id = r.run_id.clone();
-                            let mut ended = exec::execute(adapter.as_ref(), bin.clone(), wd, r, prev, out.clone(), ctx_rx).await;
-                            if let ToServer::RunEnded { session_id: Some(sid), usage, .. } = &mut ended {
-                                // Mémorise le cumul pour le prochain tour : usage du tour + cumul précédent.
-                                let mut m = use_map.lock().unwrap();
-                                let cur = m.entry(sid.clone()).or_default();
-                                cur.input += usage.input; cur.cached_input += usage.cached_input; cur.cache_write += usage.cache_write; cur.output += usage.output; cur.reasoning += usage.reasoning;
+                            let opts = exec::ExecOpts { binary: bin.clone(), workdir: wd, env_override: None, record: None, timeout: None };
+                            let outcome = exec::execute(adapter.as_ref(), &r, opts, Some(out.clone()), ctx_rx).await;
+                            let ended = outcome.into_message(run_id.clone(), &prev);
+                            if let ToServer::RunEnded { session_id: Some(sid), usage, .. } = &ended {
+                                use_map.lock().unwrap().add(sid, usage);
                             }
                             run.lock().unwrap().remove(&run_id);
                             let _ = out.send(ended);

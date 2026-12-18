@@ -1,27 +1,47 @@
-//! Mistral Vibe : `vibe --prompt … --output streaming`. Pas de niveau d'effort : il devient un plafond de tours et de prix.
-//! Pas de drapeau de prompt système : préambule au premier tour. En headless, `--auto-approve` est obligatoire, d'où la liste d'outils
-//! restreinte selon l'accès. Le format exact du flux (session, usage) est à fixer par les tests de contrat : l'analyse est tolérante.
+//! Mistral Vibe (contrat relevé sur la 3.2.7, source publique `mistralai/mistral-vibe`, `docs/programmatic-mode.md`).
+//!
+//! - Commande : `vibe --prompt … --output streaming`. Chaque ligne est une entrée d'historique terminée :
+//!   `{"type":"message","role":"user|assistant","content":[{"type":"text","text":…}],"sessionId":…}`,
+//!   `{"type":"reasoning",…}`, `{"type":"effect","detail":{"toolName":…},"state":{…}}`.
+//! - Session : le runner choisit l'UUID au premier tour (`--session-id`) et reprend avec `--resume`.
+//! - Usage et coût : absents du flux, ils sont dans `export.json` (`--output-dir`), comptés pour cette exécution seule.
+//! - Effort : `--thinking` (nouvelle session seulement), borné aux niveaux du modèle par défaut (low, medium, high).
+//! - Prompt de persona : `--system-prompt-file` remplace les consignes propres à Vibe ; les règles du harness, les instructions
+//!   des outils et les AGENTS.md (lus grâce à `--trust`) suivent toujours.
+//! - Arrêt propre : SIGTERM ; l'export est écrit et la session reste reprenable.
+//! - Sortie 3 : un plafond (tours, prix, jetons, délai) a arrêté l'agent avant la fin.
 
-use super::{json_line, u64_at, with_preamble, Acc, Adapter, BuildCtx, Event, Invocation};
+use super::{json_line, u64_at, Acc, Adapter, BuildCtx, Event, Invocation, StopSignal};
 use crate::protocol::RunStart;
-use serde_json::json;
+use serde_json::{json, Value};
 
 pub struct Vibe;
 
-/// (tours max, prix max en USD) selon l'effort ; valeurs de `providers.yaml`.
-pub fn budget(effort: &str) -> (u32, f64) {
+/// Tours maximum selon l'effort ; le plafond de prix vient du budget de la persona (`max_usd`).
+pub fn max_turns(effort: &str) -> u32 {
     match effort {
-        "low" => (8, 0.5),
-        "medium" => (20, 1.5),
-        _ => (40, 4.0),
+        "low" => 8,
+        "medium" => 20,
+        _ => 40,
     }
 }
 
+/// Mistral Large 4 annonce low, medium et high ; au-delà, Vibe enverrait le mot tel quel au fournisseur.
+pub fn thinking(effort: &str) -> &'static str {
+    match effort {
+        "low" => "low",
+        "medium" => "medium",
+        _ => "high",
+    }
+}
+
+/// Outils intégrés de Vibe 3.2.7 : `search_replace` est devenu `edit`, et il n'y a plus d'outil `grep` ni `ls` — l'agent
+/// cherche avec `bash`, qui peut aussi écrire. Sans `bash`, une persona en lecture seule lit des fichiers mais ne cherche pas.
 pub fn tools_for(access: &str) -> &'static [&'static str] {
     match access {
-        "read-only" => &["read_file", "grep", "ls"],
-        "docs-only" => &["read_file", "grep", "ls", "write_file", "search_replace"],
-        _ => &["read_file", "grep", "ls", "write_file", "search_replace", "bash"],
+        "read-only" => &["read_file", "todo"],
+        "docs-only" => &["read_file", "write_file", "edit", "todo"],
+        _ => &["read_file", "write_file", "edit", "bash", "todo"],
     }
 }
 
@@ -33,61 +53,165 @@ impl Adapter for Vibe {
         "vibe"
     }
     fn models(&self) -> Vec<String> {
-        vec!["devstral-2".into(), "devstral-small-2".into()]
+        // Modèle par défaut de Vibe 3.2.7 ; les alias disponibles dépendent de la configuration de chaque machine.
+        vec!["mistral-large-4-0".into()]
+    }
+    fn stop_signal(&self) -> StopSignal {
+        StopSignal::Term
+    }
+    fn credential_env(&self) -> &'static [&'static str] {
+        &["MISTRAL_API_KEY"]
     }
 
     fn build(&self, req: &RunStart, ctx: &BuildCtx) -> Invocation {
-        let mut inv = Invocation { program: ctx.binary.clone(), cwd: ctx.workdir.clone(), session_id: req.session_id.clone(), ..Default::default() };
+        let scratch = ctx.tmp.join(format!("stt-vibe-{}", req.run_id));
+        let _ = std::fs::create_dir_all(&scratch);
+        let mut inv = Invocation { program: ctx.binary.clone(), cwd: ctx.workdir.clone(), ..Default::default() };
         let a = &mut inv.args;
-        a.extend(["--prompt".into(), with_preamble(req), "--output".into(), "streaming".into(), "--workdir".into(), ctx.workdir.to_string_lossy().into_owned()]);
-        if let Some(m) = &req.model {
-            a.extend(["--model".into(), m.clone()]);
+        a.extend(["--prompt".into(), req.prompt.clone(), "--output".into(), "streaming".into()]);
+        a.extend(["--workdir".into(), ctx.workdir.to_string_lossy().into_owned(), "--trust".into()]);
+        match &req.session_id {
+            Some(id) => {
+                a.extend(["--resume".into(), id.clone()]);
+                inv.session_id = Some(id.clone());
+            }
+            None => {
+                let id = uuid::Uuid::new_v4().to_string();
+                a.extend(["--session-id".into(), id.clone()]);
+                inv.session_id = Some(id);
+                // --model et --thinking ne valent que pour une nouvelle session.
+                if let Some(m) = &req.model {
+                    a.extend(["--model".into(), m.clone()]);
+                }
+                a.extend(["--thinking".into(), thinking(&req.effort).into()]);
+            }
         }
-        if let Some(id) = &req.session_id {
-            a.extend(["--resume".into(), id.clone()]);
+        // Le prompt de persona est repassé à chaque tour : la configuration d'agent est envoyée à chaque démarrage de session.
+        if !req.system_prompt.trim().is_empty() {
+            let f = scratch.join("persona.md");
+            if std::fs::write(&f, &req.system_prompt).is_ok() {
+                a.extend(["--system-prompt-file".into(), f.to_string_lossy().into_owned()]);
+            }
         }
-        let (turns, mut usd) = budget(&req.effort);
-        if let Some(cap) = req.max_usd {
-            usd = usd.min(cap);
+        a.extend(["--max-turns".into(), max_turns(&req.effort).to_string()]);
+        if let Some(usd) = req.max_usd {
+            a.extend(["--max-price".into(), format!("{usd}")]);
         }
-        a.extend(["--max-turns".into(), turns.to_string(), "--max-price".into(), format!("{usd}")]);
+        // Sans --auto-approve, tout appel d'outil soumis à approbation est refusé en headless ; la liste d'outils borne l'accès.
         a.push("--auto-approve".into());
         for t in tools_for(&req.access) {
             a.extend(["--enabled-tools".into(), (*t).into()]);
         }
+        let out = scratch.join("out");
+        a.extend(["--output-dir".into(), out.to_string_lossy().into_owned()]);
+        inv.artifacts.push(out.join("export.json"));
+        inv.temp_files.push(scratch);
         inv
     }
 
     fn parse_line(&self, line: &str, acc: &mut Acc) -> Vec<Event> {
         let Some(v) = json_line(line) else { return vec![("raw", json!(line))] };
-        let mut out: Vec<Event> = vec![];
-        if let Some(id) = v.get("session_id").and_then(|x| x.as_str()) {
+        if let Some(id) = v.get("sessionId").and_then(Value::as_str) {
             acc.session_id = Some(id.to_string());
         }
-        if let Some(u) = v.get("usage") {
-            acc.usage.input = u64_at(u, "prompt_tokens").max(u64_at(u, "input_tokens"));
-            acc.usage.output = u64_at(u, "completion_tokens").max(u64_at(u, "output_tokens"));
+        // Brouillon abandonné (réponse coupée puis redemandée) : ignoré.
+        if v.pointer("/outcome/type").and_then(Value::as_str) == Some("discarded") {
+            return vec![];
         }
-        if let Some(c) = v.get("cost").or_else(|| v.get("price")).and_then(|x| x.as_f64()) {
-            acc.cost_usd = Some(c);
-        }
-        match v.get("role").or_else(|| v.get("type")).and_then(|x| x.as_str()) {
-            Some("assistant") | Some("message") => {
-                if let Some(t) = v.get("content").and_then(|x| x.as_str()).filter(|t| !t.is_empty()) {
-                    acc.text.push_str(t);
-                    out.push(("text", json!(t)));
+        match v.get("type").and_then(Value::as_str) {
+            Some("message") if v.get("role").and_then(Value::as_str) == Some("assistant") => {
+                let text = blocks_text(&v);
+                if text.trim().is_empty() {
+                    return vec![];
                 }
-                if let Some(calls) = v.get("tool_calls").and_then(|x| x.as_array()) {
-                    for c in calls {
-                        out.push(("tool", c.clone()));
-                    }
+                // Le texte final est le dernier message de l'assistant, comme dans la sortie `text` de Vibe.
+                acc.final_text = Some(text.clone());
+                if !acc.text.is_empty() {
+                    acc.text.push_str("\n\n");
                 }
+                acc.text.push_str(&text);
+                vec![("text", json!(text))]
             }
-            Some("tool") | Some("tool_call") => out.push(("tool", v.clone())),
-            Some("error") => acc.error = Some(v.get("message").and_then(|x| x.as_str()).unwrap_or("Mistral Vibe a signalé une erreur.").to_string()),
-            _ => {}
+            Some("effect") => vec![(
+                "tool",
+                json!({
+                    "name": v.pointer("/detail/toolName").or_else(|| v.get("title")),
+                    "status": v.pointer("/state/status"),
+                    "error": v.pointer("/state/error"),
+                }),
+            )],
+            Some("reasoning") => vec![("status", json!({"stage": "reasoning"}))],
+            _ => vec![],
         }
-        out
+    }
+
+    fn finish(&self, inv: &Invocation, exit_code: Option<i32>, acc: &mut Acc) {
+        let Some(path) = inv.artifacts.first() else { return };
+        let Ok(text) = std::fs::read_to_string(path) else { return };
+        let Ok(export) = serde_json::from_str::<Value>(&text) else { return };
+        apply_export(&export, exit_code, acc);
+    }
+}
+
+/// Lit `export.json` : usage de l'exécution (session principale + sous-agents), coût, issue.
+pub fn apply_export(export: &Value, exit_code: Option<i32>, acc: &mut Acc) {
+    if let Some(id) = export.get("session_id").and_then(Value::as_str) {
+        acc.session_id = Some(id.to_string());
+    }
+    let mut add = |u: &Value| {
+        acc.usage.input += u64_at(u, "input_tokens");
+        acc.usage.cached_input += u64_at(u, "cached_input_tokens");
+        acc.usage.output += u64_at(u, "output_tokens");
+    };
+    if let Some(u) = export.get("usage").filter(|u| u.is_object()) {
+        add(u);
+    }
+    let mut cost = export.get("cost_usd").and_then(Value::as_f64);
+    for s in export.get("subagents").and_then(Value::as_array).into_iter().flatten() {
+        if let Some(u) = s.get("usage").filter(|u| u.is_object()) {
+            add(u);
+        }
+        if let Some(c) = s.get("cost_usd").and_then(Value::as_f64) {
+            cost = Some(cost.unwrap_or(0.0) + c);
+        }
+    }
+    acc.cost_usd = cost;
+    for w in export.get("warnings").and_then(Value::as_array).into_iter().flatten() {
+        if let Some(m) = w.get("message").and_then(Value::as_str) {
+            acc.warnings.push(m.to_string());
+        }
+    }
+    acc.usage_cumulative = false; // « Usage, cost and steps count this run only, also on a resumed session »
+
+    let outcome = export.get("outcome").and_then(Value::as_str).unwrap_or("unknown");
+    let message = export.pointer("/error/message").and_then(Value::as_str);
+    acc.error = match (outcome, exit_code) {
+        ("finished", _) | (_, Some(0)) => None,
+        // Arrêt demandé par le runner : traité comme une annulation, pas comme une erreur.
+        ("terminated", _) => None,
+        ("turn_limit", _) => Some("Arrêt : plafond de tours atteint avant la fin.".into()),
+        ("price_limit", _) => Some("Arrêt : plafond de prix atteint avant la fin.".into()),
+        ("token_limit", _) => Some("Arrêt : plafond de jetons atteint avant la fin.".into()),
+        ("deadline", _) => Some("Arrêt : délai dépassé.".into()),
+        ("length", _) => Some("Arrêt : limite de contexte ou de sortie du modèle atteinte.".into()),
+        ("refusal", _) => Some("Le modèle a refusé de répondre.".into()),
+        (o, _) => Some(match message {
+            Some(m) => format!("{m} ({o})"),
+            None => format!("Mistral Vibe s'est arrêté : {o}"),
+        }),
+    };
+}
+
+fn blocks_text(v: &Value) -> String {
+    match v.get("content") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(blocks)) => blocks
+            .iter()
+            .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+            .filter_map(|b| b.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        _ => String::new(),
     }
 }
 
@@ -96,39 +220,73 @@ mod tests {
     use super::super::{test_ctx, test_req};
     use super::*;
 
-    #[test]
-    fn effort_becomes_budget() {
-        assert_eq!(budget("low"), (8, 0.5));
-        assert_eq!(budget("max"), (40, 4.0));
+    fn arg_after<'a>(inv: &'a Invocation, flag: &str) -> Option<&'a str> {
+        inv.args.iter().position(|a| a == flag).map(|i| inv.args[i + 1].as_str())
     }
 
     #[test]
-    fn read_only_has_no_write_or_bash_and_cap_applies() {
+    fn first_turn_picks_session_model_and_thinking() {
         let mut req = test_req("vibe");
-        req.access = "read-only".into();
-        req.max_usd = Some(1.0);
+        req.effort = "max".into();
         let inv = Vibe.build(&req, &test_ctx());
-        assert!(inv.args.contains(&"--auto-approve".to_string()));
-        assert!(!inv.args.contains(&"bash".to_string()) && !inv.args.contains(&"write_file".to_string()));
-        assert!(inv.args.windows(2).any(|w| w == ["--max-price", "1"]));
-        assert!(inv.args.windows(2).any(|w| w == ["--max-turns", "40"]));
+        assert_eq!(arg_after(&inv, "--session-id"), inv.session_id.as_deref());
+        assert_eq!(arg_after(&inv, "--model"), Some("m1"));
+        assert_eq!(arg_after(&inv, "--thinking"), Some("high"));
+        assert_eq!(arg_after(&inv, "--prompt"), Some("fais le test"));
+        assert!(inv.args.contains(&"--trust".to_string()) && inv.args.contains(&"--system-prompt-file".to_string()));
+        assert!(inv.artifacts[0].ends_with("out/export.json"));
+        let _ = std::fs::remove_dir_all(&inv.temp_files[0]);
     }
 
     #[test]
-    fn write_enables_bash_and_resume() {
+    fn resume_skips_new_session_options() {
         let mut req = test_req("vibe");
         req.session_id = Some("v1".into());
         let inv = Vibe.build(&req, &test_ctx());
-        assert!(inv.args.contains(&"bash".to_string()));
-        assert!(inv.args.windows(2).any(|w| w == ["--resume", "v1"]));
-        assert!(inv.args.windows(2).any(|w| w == ["--prompt", "fais le test"]));
+        assert_eq!(arg_after(&inv, "--resume"), Some("v1"));
+        for f in ["--session-id", "--model", "--thinking"] {
+            assert!(!inv.args.contains(&f.to_string()), "{f} interdit à la reprise");
+        }
+        let _ = std::fs::remove_dir_all(&inv.temp_files[0]);
     }
 
     #[test]
-    fn parsing_is_tolerant() {
+    fn read_only_has_no_write_tool() {
+        let mut req = test_req("vibe");
+        req.access = "read-only".into();
+        let inv = Vibe.build(&req, &test_ctx());
+        for t in ["bash", "write_file", "edit", "grep"] {
+            assert!(!inv.args.contains(&t.to_string()));
+        }
+        assert_eq!(arg_after(&inv, "--max-price"), Some("2"));
+        let _ = std::fs::remove_dir_all(&inv.temp_files[0]);
+    }
+
+    #[test]
+    fn parses_entries_and_ignores_user_and_drafts() {
         let mut acc = Acc::default();
-        assert_eq!(Vibe.parse_line("pas du json", &mut acc).len(), 1);
-        Vibe.parse_line(r#"{"role":"assistant","content":"Salut","session_id":"s3","usage":{"prompt_tokens":12,"completion_tokens":5}}"#, &mut acc);
-        assert_eq!((acc.text.as_str(), acc.session_id.as_deref(), acc.usage.input), ("Salut", Some("s3"), 12));
+        let user = r#"{"id":"m0","sessionId":"s9","type":"message","role":"user","content":[{"type":"text","text":"question"}],"generationStatus":"completed"}"#;
+        assert!(Vibe.parse_line(user, &mut acc).is_empty());
+        let draft = r#"{"id":"m1","sessionId":"s9","type":"message","role":"assistant","content":[{"type":"text","text":"coupé"}],"outcome":{"type":"discarded","cause":"length"}}"#;
+        assert!(Vibe.parse_line(draft, &mut acc).is_empty());
+        let tool = r#"{"id":"e1","sessionId":"s9","type":"effect","detail":{"toolName":"read_file"},"state":{"status":"completed"}}"#;
+        assert_eq!(Vibe.parse_line(tool, &mut acc)[0].0, "tool");
+        let answer = r#"{"id":"m2","sessionId":"s9","type":"message","role":"assistant","content":[{"type":"text","text":"Bonjour"},{"type":"text","text":"Fin"}]}"#;
+        Vibe.parse_line(answer, &mut acc);
+        assert_eq!((acc.session_id.as_deref(), acc.final_text.as_deref()), (Some("s9"), Some("Bonjour\n\nFin")));
+    }
+
+    #[test]
+    fn export_gives_usage_cost_and_outcome() {
+        let mut acc = Acc::default();
+        let export = json!({"outcome":"price_limit","session_id":"s9","usage":{"input_tokens":100,"output_tokens":20,"cached_input_tokens":40,"total_tokens":120},"cost_usd":0.5,
+            "subagents":[{"usage":{"input_tokens":10,"output_tokens":5,"cached_input_tokens":0,"total_tokens":15},"cost_usd":0.1}]});
+        apply_export(&export, Some(3), &mut acc);
+        assert_eq!((acc.usage.input, acc.usage.cached_input, acc.usage.output), (110, 40, 25));
+        assert!((acc.cost_usd.unwrap() - 0.6).abs() < 1e-9);
+        assert!(acc.error.unwrap().contains("plafond de prix"));
+        let mut ok = Acc::default();
+        apply_export(&json!({"outcome":"finished","usage":null}), Some(0), &mut ok);
+        assert!(ok.error.is_none());
     }
 }

@@ -10,6 +10,9 @@ impl Adapter for Agy {
     fn provider(&self) -> &'static str {
         "agy"
     }
+    fn credential_env(&self) -> &'static [&'static str] {
+        &["GEMINI_API_KEY", "GOOGLE_API_KEY"]
+    }
     fn default_binary(&self) -> &'static str {
         "agy"
     }
@@ -51,8 +54,8 @@ impl Adapter for Agy {
                     acc.usage.output = u64_at(u, "output_tokens");
                     acc.usage.reasoning = u64_at(u, "thinking_tokens");
                 }
-                // Cumulatif dans une session multi-tours : le runner remonte le delta.
-                acc.usage_cumulative = true;
+                // Non vérifié (CLI absent du banc) : hypothèse prudente « par exécution », au pire on surcompte.
+                acc.usage_cumulative = false;
                 if v.get("is_error").and_then(|x| x.as_bool()).unwrap_or(false) {
                     acc.error = Some(acc.final_text.clone().unwrap_or_else(|| "Antigravity a signalé une erreur.".into()));
                 }
@@ -84,6 +87,6 @@ mod tests {
         Agy.parse_line(r#"{"type":"result","result":"ok","conversation_id":"c7","usage":{"input_tokens":9,"output_tokens":4,"thinking_tokens":2,"cache_read_tokens":3}}"#, &mut acc);
         assert_eq!(acc.session_id.as_deref(), Some("c7"));
         assert_eq!((acc.usage.input, acc.usage.cached_input, acc.usage.reasoning), (9, 3, 2));
-        assert!(acc.usage_cumulative);
+        assert!(!acc.usage_cumulative);
     }
 }

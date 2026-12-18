@@ -1,8 +1,8 @@
 # Gabarits de commande par CLI, lus par les adaptateurs du runner.
 # Les {variables} sont remplacées à l'exécution. Un bloc dont une variable vaut null est omis
 # (par exemple `model` quand la fiche a `model: null`).
-# Drapeaux relevés dans la documentation des CLI le 2026-12-17 ; les tests de contrat les revérifient
-# à chaque nouvelle version de CLI.
+# Drapeaux relevés dans la documentation des CLI le 2026-12-17, puis confrontés aux CLI réels le 2026-12-18
+# (`stt-runner contract` : Claude Code 2.1.353, Codex 0.179.0, Mistral Vibe 3.2.7 ; Antigravity non testé).
 
 claude:
   binary: claude
@@ -26,7 +26,7 @@ claude:
   session_id: preassigned
   usage:
     source: result message (usage, total_cost_usd)
-    cumulative_on_resume: true     # le runner calcule le delta par session
+    cumulative_on_resume: false    # hypothèse prudente (au pire on surcompte) ; le scénario « reprise » du contrat tranche
   stop_signals: [SIGINT, SIGTERM]  # SIGINT termine le tour ; SIGTERM seul laisse le tour inachevé (code 143)
   notes:
     - "Ne pas utiliser --bare en mode abonnement : il ignore la connexion et exige une clé API."
@@ -40,7 +40,7 @@ codex:
     model: [-m, "{model}"]
     effort: [-c, "model_reasoning_effort={effort}"]
     # Les options se placent avant `resume`. La reprise réutilise le répertoire et la sandbox de la session.
-    first_turn: [-C, "{workdir}", --sandbox, "{sandbox}"]
+    first_turn: [-C, "{workdir}", --sandbox, "{sandbox}", --skip-git-repo-check]   # le répertoire n'est pas toujours un dépôt git
     next_turn: [resume, "{session_id}"]
     structured: [--output-schema, "{schema_file}", -o, "{output_file}"]
     prompt: ["{prompt}"]
@@ -51,7 +51,7 @@ codex:
   session_id: from_event thread.started.thread_id
   usage:
     source: turn.completed.usage (input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens, reasoning_output_tokens)
-    cumulative_on_resume: false
+    cumulative_on_resume: true     # d'après la source : à la reprise, le total restauré du fil entre dans le premier delta ; à confirmer en direct
     convention: cached et reasoning sont inclus dans input et output
   persona_prompt: AGENTS.md du worktree + préambule au premier tour
   stop_signals: [SIGINT, SIGTERM]
@@ -73,41 +73,40 @@ agy:
   session_id: from_event result.conversation_id
   usage:
     source: result.usage (input_tokens, output_tokens, thinking_tokens, cache_read_tokens, total_tokens)
-    cumulative_on_resume: true           # cumulatif dans une session multi-tours : le runner calcule le delta
+    cumulative_on_resume: false          # CLI non testé : hypothèse prudente (au pire on surcompte)
     convention: à fixer par les tests de contrat
   timing: result.duration_seconds
   persona_prompt: AGENTS.md du répertoire + préambule (aucun drapeau de prompt système documenté)
   auth: première connexion interactive requise sur chaque machine
   stop_signals: [SIGINT, SIGTERM]
 
-vibe:   # Mistral Vibe
+vibe:   # Mistral Vibe — contrat relevé sur la 3.2.7 (stt-runner contract, source mistralai/mistral-vibe)
   binary: vibe
-  # Vibe n'expose pas de niveau d'effort : le runner le traduit en plafond de tours et de prix par exécution.
+  # Niveaux de réflexion du modèle par défaut (Mistral Large 4) : low, medium, high. Nouvelle session seulement.
   effort_map: { low: low, medium: medium, high: high, xhigh: high, max: high }
-  effort_budget:                     # valeurs de départ, à régler avec les tests de contrat
-    low:    { max_turns: 8,  max_price_usd: 0.5 }
-    medium: { max_turns: 20, max_price_usd: 1.5 }
-    high:   { max_turns: 40, max_price_usd: 4.0 }
+  max_turns: { low: 8, medium: 20, high: 40, xhigh: 40, max: 40 }   # garde-fou ; le plafond de prix vient du budget de la persona
   args:
-    base: [--prompt, "{prompt}", --output, streaming, --workdir, "{workdir}"]
-    model: [--model, "{model}"]      # devstral-2 par défaut ; devstral-small-2 en option. À valider avec `vibe --help`.
+    base: [--prompt, "{prompt}", --output, streaming, --workdir, "{workdir}", --trust, --auto-approve, --output-dir, "{scratch}/out"]
+    first_turn: [--session-id, "{session_id}", --model, "{model}", --thinking, "{effort}"]   # --model et --thinking : nouvelle session seulement
     next_turn: [--resume, "{session_id}"]
+    persona: [--system-prompt-file, "{prompt_file}"]   # à chaque tour ; remplace les consignes propres à Vibe, pas celles du harness ni des outils
     budget: [--max-turns, "{max_turns}", --max-price, "{usd}"]
-    auto_approve: [--auto-approve]   # obligatoire en headless, d'où le sandbox du worktree et la liste d'outils ci-dessous
-    tools: [--enabled-tools, "{tool}"]   # répété ; en mode --prompt, désactive tous les autres outils
+    tools: [--enabled-tools, "{tool}"]   # répété ; en headless, désactive tous les autres outils
   access:
-    read-only: { enabled_tools: [read_file, grep, ls] }
-    docs-only: { enabled_tools: [read_file, grep, ls, write_file, search_replace] }
-    write: { enabled_tools: [read_file, grep, ls, write_file, search_replace, bash] }
+    # Vibe 3.2.7 n'a plus d'outil grep ni ls : l'agent cherche avec bash, qui peut aussi écrire. search_replace s'appelle edit.
+    read-only: { enabled_tools: [read_file, todo] }
+    docs-only: { enabled_tools: [read_file, write_file, edit, todo] }
+    write: { enabled_tools: [read_file, write_file, edit, bash, todo] }
   structured: aucun drapeau documenté ; le prompt impose le schéma, le cockpit revalide la sortie
-  session_id: à fixer par les tests de contrat (flux streaming ou ~/.vibe)
+  stream: une ligne JSON par entrée d'historique terminée (message, reasoning, effect), sessionId dans chaque ligne
+  session_id: preassigned
   usage:
-    source: messages du flux streaming (tokens et prix)
-    cumulative_on_resume: à fixer par les tests de contrat
-  persona_prompt: AGENTS.md du worktree + préambule au premier tour (ou prompt système personnalisé dans ~/.vibe/prompts/)
+    source: "{scratch}/out/export.json (usage, cost_usd, subagents[].usage)"
+    cumulative_on_resume: false        # « usage, cost and steps count this run only, also on a resumed session »
+  exit_codes: { 0: fini, 1: usage ou config, 2: infrastructure, 3: plafond atteint (tours, prix, jetons, délai) }
   auth: MISTRAL_API_KEY dans l'environnement du runner, ou ~/.vibe/.env
-  trust: le dossier du worktree doit figurer dans ~/.vibe/trusted_folders.toml
-  stop_signals: [SIGINT, SIGTERM]
+  models: le modèle par défaut est mistral-large-4-0 ; les autres alias dépendent de la configuration de la machine (devstral-2 n'existe plus)
+  stop_signals: [SIGTERM]            # arrêt propre : export écrit, session reprenable
 
 ollama:   # lot 6
   endpoint: http://localhost:11434/api/chat
