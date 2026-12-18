@@ -5,7 +5,7 @@
     "message": "Invalid API key (from env var MISTRAL_API_KEY). Please check your API key and try again.",
     "code": "invalid_api_key"
   },
-  "session_id": "3d81bf3d-1286-4dec-b7c5-f4c889f05c35",
+  "session_id": "c1f8c1d8-7dcc-4386-95cf-b902ff04bdcc",
   "usage": {
     "input_tokens": 0,
     "output_tokens": 0,
@@ -254,7 +254,7 @@
       "timeout_seconds": 2.0
     },
     "session_logging": {
-      "save_dir": "/tmp/.tmpT6mIbG/home/.vibe/logs/session",
+      "save_dir": "/tmp/.tmpLP2Dtb/home/.vibe/logs/session",
       "session_prefix": "session",
       "enabled": true,
       "generate_titles": true
@@ -274,8 +274,8 @@
   "schema_version": 1,
   "vibe_version": "3.2.7",
   "journal_dir": "session",
-  "started_at": "2026-12-18T22:41:26.262117Z",
-  "ended_at": "2026-12-18T22:41:35.727484Z",
+  "started_at": "2026-12-18T22:48:07.282632Z",
+  "ended_at": "2026-12-18T22:48:12.639621Z",
   "limits": {
     "max_turns": 40,
     "max_price": 0.5,

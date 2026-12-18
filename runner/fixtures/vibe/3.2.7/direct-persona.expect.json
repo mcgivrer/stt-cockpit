@@ -1,0 +1,14 @@
+{
+  "provider": "vibe",
+  "cli_version": "3.2.7",
+  "scenario": "direct-persona",
+  "mode": "direct",
+  "exit_code": 2,
+  "status": "error",
+  "initial_session_id": "3fa223da-f9c3-4d17-ad7e-83006292a422",
+  "session_id": "3fa223da-f9c3-4d17-ad7e-83006292a422",
+  "text_contains": [],
+  "error_contains": "API error occurred: Status 400. Body: {\"object\":\"error\",\"mes",
+  "usage_nonzero": false,
+  "usage_cumulative": false
+}
