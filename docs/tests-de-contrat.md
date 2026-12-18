@@ -41,7 +41,24 @@ Avec `--record DIR`, chaque scénario laisse dans `DIR/<fournisseur>/<version>/`
 
 Copiés dans `runner/fixtures/`, ces fichiers sont rejoués par `cargo test` (`contract::tests::replays_recorded_streams`) : toute modification d'un adaptateur qui change sa lecture d'un flux réel fait échouer la compilation des tests. Les enregistrements actuels sont ceux du banc hors ligne (voir `runner/fixtures/RAPPORT-hors-ligne.md`) ; les enregistrements en direct sont à ajouter depuis une machine qui a les comptes.
 
-## Constats du 2026-12-18
+## Versions minimales
+
+Chaque adaptateur déclare la plus ancienne version du CLI validée par le banc (`min_version`). En dessous, la sonde du runner marque le harness indisponible, avec la commande de mise à jour, et le serveur n'y envoie aucune demande : un CLI trop ancien n'échoue pas à chaque exécution.
+
+| CLI | Minimum validé | Mise à jour |
+|---|---|---|
+| Claude Code | 2.1.346 (en direct) | `claude update` |
+| Codex | 0.179.0 (hors ligne seulement) | `npm install -g @openai/codex` |
+| Mistral Vibe | 3.2.7 (hors ligne seulement) | `vibe --check-upgrade` ou `uv tool upgrade mistral-vibe` |
+| Antigravity | aucun | — |
+
+## Résultats en direct du 2026-12-18 (machine de Frédéric)
+
+- **Claude Code 2.1.346** : les 15 vérifications passent. Usage **par exécution** confirmé (sortie 439 jetons au premier tour, 20 au second), donc l'adaptateur est juste. En lecture seule, le modèle a tenté `Bash` et le mode `dontAsk` l'a refusé. L'annulation s'arrête proprement en 6,6 s ; Claude y rapporte un coût (0,046 $) mais aucun jeton. Flux dans `runner/fixtures/claude/2.1.346/`, rapport dans `runner/fixtures/RAPPORT-direct-2026-12-18.md`.
+- **Mistral Vibe 2.25.4** : version antérieure à la 3.x, sans `--prompt-file`, `--session-id`, `--thinking`, `--system-prompt-file` ni `--output-dir`. Le banc l'a signalé dès le contrôle hors ligne. Ces enregistrements ne sont pas gardés ; la sonde refuse désormais cette version.
+- Codex et Antigravity : absents de la machine.
+
+## Constats du 2026-12-18 (banc hors ligne)
 
 | CLI | Constat | Conséquence |
 |---|---|---|
