@@ -5,7 +5,9 @@
 //!   `{"type":"reasoning",…}`, `{"type":"effect","detail":{"toolName":…},"state":{…}}`.
 //! - Session : le runner choisit l'UUID au premier tour (`--session-id`) et reprend avec `--resume`.
 //! - Usage et coût : absents du flux, ils sont dans `export.json` (`--output-dir`), comptés pour cette exécution seule.
-//! - Effort : `--thinking` (nouvelle session seulement), borné aux niveaux du modèle par défaut (low, medium, high).
+//! - Effort : `--thinking high` pour un effort élevé (nouvelle session seulement) ; sinon le réglage du modèle. Les niveaux
+//!   acceptés dépendent du modèle et la liste locale de Vibe ne fait pas foi : l'API refuse `low` pour devstral-small
+//!   (seuls `none` et `high` passent), alors que la configuration de Vibe l'annonce. `high` est accepté partout.
 //! - Prompt de persona : `--system-prompt-file` remplace les consignes propres à Vibe ; les règles du harness, les instructions
 //!   des outils et les AGENTS.md (lus grâce à `--trust`) suivent toujours.
 //! - Arrêt propre : SIGTERM ; l'export est écrit et la session reste reprenable.
@@ -26,12 +28,12 @@ pub fn max_turns(effort: &str) -> u32 {
     }
 }
 
-/// Mistral Large 4 annonce low, medium et high ; au-delà, Vibe enverrait le mot tel quel au fournisseur.
-pub fn thinking(effort: &str) -> &'static str {
+/// Niveau de réflexion à imposer, ou `None` pour garder celui du modèle.
+/// Banc de contrat du 2026-12-18 : `high` figure chez tous les modèles du catalogue ; `low` et `medium` non.
+pub fn thinking(effort: &str) -> Option<&'static str> {
     match effort {
-        "low" => "low",
-        "medium" => "medium",
-        _ => "high",
+        "low" | "medium" => None,
+        _ => Some("high"),
     }
 }
 
@@ -58,6 +60,10 @@ impl Adapter for Vibe {
     }
     fn stop_signal(&self) -> StopSignal {
         StopSignal::Term
+    }
+    fn contract_model(&self) -> Option<&'static str> {
+        // Modèle d'Oscar et modèle par défaut de Vibe 3.x : le banc ne dépend pas du modèle actif de la machine.
+        Some("mistral-large-4-0")
     }
     fn min_version(&self) -> Option<&'static str> {
         Some("3.2.7") // banc de contrat : voir docs/tests-de-contrat.md
@@ -92,7 +98,9 @@ impl Adapter for Vibe {
                 if let Some(m) = &req.model {
                     a.extend(["--model".into(), m.clone()]);
                 }
-                a.extend(["--thinking".into(), thinking(&req.effort).into()]);
+                if let Some(level) = thinking(&req.effort) {
+                    a.extend(["--thinking".into(), level.into()]);
+                }
             }
         }
         // Le prompt de persona est repassé à chaque tour : la configuration d'agent est envoyée à chaque démarrage de session.
@@ -245,6 +253,15 @@ mod tests {
         assert_eq!(prompt, "fais le test");
         assert!(inv.args.contains(&"--trust".to_string()) && inv.args.contains(&"--system-prompt-file".to_string()));
         assert!(inv.artifacts[0].ends_with("out/export.json"));
+        let _ = std::fs::remove_dir_all(&inv.temp_files[0]);
+    }
+
+    #[test]
+    fn low_effort_keeps_model_thinking() {
+        let mut req = test_req("vibe");
+        req.effort = "low".into();
+        let inv = Vibe.build(&req, &test_ctx());
+        assert!(!inv.args.contains(&"--thinking".to_string()));
         let _ = std::fs::remove_dir_all(&inv.temp_files[0]);
     }
 

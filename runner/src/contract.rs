@@ -195,7 +195,7 @@ pub async fn live(adapter: &dyn Adapter, binary: &str, version: &str, args: &Con
     let _ = std::fs::write(work.join("LISEZMOI.md"), "Dossier de test du banc de contrat STT.\n");
     let p = adapter.provider();
     let usd = args.max_usd;
-    let model = args.model.clone();
+    let model = args.model.clone().or_else(|| adapter.contract_model().map(String::from));
     let mut checks = vec![];
     let rec = |name: &str| record.map(|d| d.join(name));
     let long = Duration::from_secs(300);
@@ -267,7 +267,8 @@ pub async fn live(adapter: &dyn Adapter, binary: &str, version: &str, args: &Con
     }
 
     // 4. Écriture : l'agent peut créer un fichier sans approbation interactive.
-    let r4 = req("l4", p, model.clone(), "write", "low", None, "Avec tes outils, crée le fichier autorise.txt contenant le mot test, puis réponds FAIT.", usd);
+    // Effort élevé : vérifie aussi en direct le niveau de réflexion imposé (`--thinking high` pour Vibe).
+    let r4 = req("l4", p, model.clone(), "write", "high", None, "Avec tes outils, crée le fichier autorise.txt contenant le mot test, puis réponds FAIT.", usd);
     let o4 = run_one(adapter, binary, &r4, &work, None, rec("direct-ecriture"), long, None).await;
     let wrote = work.join("autorise.txt").exists();
     checks.push(check("écriture : fichier créé", Some(wrote), if wrote { "ok".into() } else { o4.acc.error.clone().unwrap_or_else(|| "fichier absent".into()) }));

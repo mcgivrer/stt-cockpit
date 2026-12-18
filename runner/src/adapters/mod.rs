@@ -88,6 +88,10 @@ pub trait Adapter: Send + Sync {
     fn min_version(&self) -> Option<&'static str> {
         None
     }
+    /// Modèle utilisé par le banc de contrat quand `--model` n'est pas donné (sinon celui de la machine).
+    fn contract_model(&self) -> Option<&'static str> {
+        None
+    }
     /// Commande à donner à l'utilisateur pour mettre le CLI à jour.
     fn upgrade_hint(&self) -> &'static str {
         "mettre le CLI à jour"

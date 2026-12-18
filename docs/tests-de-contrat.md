@@ -20,6 +20,8 @@ Le CLI doit s'arrêter sur l'authentification ou sur la session inconnue, jamais
 
 Chaque CLI reçoit six petites demandes dans un dossier temporaire, avec un plafond de 0,5 $ par demande quand le CLI en accepte un :
 
+Modèle : celui de `--model`, sinon celui que l'adaptateur réserve au banc (`mistral-large-4-0` pour Vibe), sinon le modèle par défaut du CLI. Effort bas partout, sauf « écriture » en effort élevé.
+
 | Scénario | Ce qui est vérifié |
 |---|---|
 | persona | exécution réussie ; prompt de persona appliqué (marqueur `PERSONA-OK`) ; identifiant de session ; usage non nul |
@@ -56,7 +58,7 @@ Chaque adaptateur déclare la plus ancienne version du CLI validée par le banc 
 
 - **Claude Code 2.1.346** : les 15 vérifications passent. Usage **par exécution** confirmé (sortie 439 jetons au premier tour, 20 au second), donc l'adaptateur est juste. En lecture seule, le modèle a tenté `Bash` et le mode `dontAsk` l'a refusé. L'annulation s'arrête proprement en 6,6 s ; Claude y rapporte un coût (0,046 $) mais aucun jeton. Flux dans `runner/fixtures/claude/2.1.346/`, rapport dans `runner/fixtures/RAPPORT-direct-2026-12-18.md`.
 - **Mistral Vibe 2.25.4** : version antérieure à la 3.x, sans `--prompt-file`, `--session-id`, `--thinking`, `--system-prompt-file` ni `--output-dir`. Le banc l'a signalé dès le contrôle hors ligne. Ces enregistrements ne sont pas gardés ; la sonde refuse désormais cette version.
-- **Mistral Vibe 3.2.7** (après mise à jour) : contrôle hors ligne réussi sur un vrai réseau (clé invalide refusée en HTTP 401, enregistrements dans `runner/fixtures/vibe/3.2.7/`). Scénarios en direct **non concluants** : la clé de `~/.vibe/.env` a été refusée (`invalid_api_key`, sortie 1) avant tout appel au modèle. À relancer après `vibe --setup`.
+- **Mistral Vibe 3.2.7** (après mise à jour) : contrôle hors ligne réussi sur un vrai réseau (clé invalide refusée en HTTP 401, enregistrements dans `runner/fixtures/vibe/3.2.7/`). Premier passage en direct bloqué par la clé de `~/.vibe/.env` (`invalid_api_key`). Second passage, avec une clé valide, sur le modèle actif de la machine (`devstral-small`) : l'API refuse `--thinking low` (`reasoning_effort low is not supported for this model, supported values: none, high`), alors que la configuration locale de Vibe annonce `off, low, medium, high, max`. Les niveaux de réflexion dépendent donc du modèle, et la liste de Vibe ne fait pas foi. L'adaptateur n'impose plus que `high`, présent chez tous les modèles du catalogue, pour un effort élevé, et laisse le réglage du modèle sinon. Le banc teste désormais Vibe sur `mistral-large-4-0` (modèle d'Oscar, intégré à Vibe 3.x) plutôt que sur le modèle actif, et le scénario « écriture » tourne en effort élevé pour vérifier `--thinking high`.
 - Codex et Antigravity : absents de la machine.
 
 ## Constats du 2026-12-18 (banc hors ligne)
