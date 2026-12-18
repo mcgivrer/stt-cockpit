@@ -85,4 +85,7 @@ export type ClientEvent =
   | { type: 'run.updated'; run: unknown }
   | { type: 'run.event'; run_id: string; seq: number; kind: string; data: unknown }
   | { type: 'machine.updated'; machine: unknown }
-  | { type: 'persona.updated'; persona: unknown };
+  | { type: 'persona.updated'; persona: unknown }
+  | { type: 'project.updated'; project: unknown }
+  | { type: 'project.deleted'; project_id: string }
+  | { type: 'sujet.updated'; sujet: unknown };

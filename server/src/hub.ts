@@ -30,12 +30,13 @@ export class Hub {
     return true;
   }
 
-  // `audience` limite la diffusion à un utilisateur ; les admins reçoivent tout.
-  broadcast(ev: ClientEvent, audience?: { userId: string }): void {
+  // `audience` limite la diffusion à un ou plusieurs utilisateurs ; les admins reçoivent tout.
+  broadcast(ev: ClientEvent, audience?: { userId?: string; userIds?: string[] }): void {
     const data = JSON.stringify(ev);
+    const allowed = audience ? new Set([...(audience.userIds ?? []), ...(audience.userId ? [audience.userId] : [])]) : null;
     for (const c of this.clients) {
       if (c.socket.readyState !== 1) continue;
-      if (audience && c.userId !== audience.userId && c.role !== 'admin') continue;
+      if (allowed && !allowed.has(c.userId) && c.role !== 'admin') continue;
       c.socket.send(data);
     }
   }

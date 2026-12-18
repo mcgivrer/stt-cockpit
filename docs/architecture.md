@@ -12,7 +12,11 @@ Le cockpit orchestre des agents répartis sur plusieurs machines. Le serveur ne 
 
 **Modèles par machine (limite connue)** : les modèles accessibles dépendent du compte de chaque machine (abonnement, catalogue du fournisseur). Le répartiteur ne le sait pas encore : une demande peut partir sur une machine dont le compte ne couvre pas le modèle de la persona, et échouer (« requires a plan upgrade »). Lot prévu : le runner annonce les modèles accessibles (lus dans l'export de Vibe), le serveur en tient compte et repasse la demande à une autre machine en cas de refus.
 
-**Sessions** : une session fournisseur est conservée par (persona, utilisateur, version de la fiche, fournisseur). Une nouvelle version de la fiche ouvre une nouvelle session, car le prompt système n'est lu qu'au premier tour.
+**Sessions** : une session de CLI par fil, conservée par (persona, compte, fil, version de la fiche, fournisseur). Une nouvelle version de la fiche ouvre une nouvelle session, car le prompt système n'est lu qu'au premier tour.
+
+## Projets et sujets
+
+Un projet (RG_33) réunit un dépôt, un superviseur, des membres et une équipe de personas ; le serveur filtre chaque requête et chaque événement selon qui voit le projet. Ses fils sont privés (un compte et une persona), commun (fil de réunion) ou de cadrage (sujet). Un sujet (RG_36) est un besoin confié à un membre ; son état se déduit des données (à cadrer, en cadrage, en réalisation) sauf « clos » et « abandonné ». Avancement des lots : `docs/lots-serveur.md`.
 
 ## Protocole v1 (WebSocket `/ws/runner`, JSON)
 

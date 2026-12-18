@@ -109,6 +109,70 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE persona_sessions ADD COLUMN machine_uuid TEXT;
   `,
+  // 3 : projets (RG_33) et sujets (RG_36). Les fils se rattachent à un projet, et à un sujet pour le cadrage.
+  `
+  CREATE TABLE projects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    repo_url TEXT NOT NULL,
+    main_branch TEXT NOT NULL DEFAULT 'main',
+    supervisor_id TEXT NOT NULL REFERENCES users(id),
+    status TEXT NOT NULL DEFAULT 'actif' CHECK (status IN ('actif','archive')),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE project_members (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (project_id, user_id)
+  );
+  CREATE TABLE project_personas (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    persona_id TEXT NOT NULL,
+    PRIMARY KEY (project_id, persona_id)
+  );
+  CREATE TABLE sujets (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    priority TEXT NOT NULL DEFAULT 'normale' CHECK (priority IN ('haute','normale','basse')),
+    assignee_id TEXT NOT NULL REFERENCES users(id),
+    created_by TEXT NOT NULL REFERENCES users(id),
+    closed_at INTEGER,
+    abandoned_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX sujets_project ON sujets(project_id);
+  CREATE INDEX sujets_assignee ON sujets(assignee_id);
+  CREATE TABLE sujet_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sujet_id TEXT NOT NULL REFERENCES sujets(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    by_id TEXT,
+    what TEXT NOT NULL
+  );
+  ALTER TABLE threads ADD COLUMN project_id TEXT REFERENCES projects(id);
+  ALTER TABLE threads ADD COLUMN sujet_id TEXT REFERENCES sujets(id);
+  ALTER TABLE threads ADD COLUMN kind TEXT NOT NULL DEFAULT 'direct';
+  CREATE INDEX threads_project ON threads(project_id);
+  -- Une session de CLI par fil : deux projets, ou un cadrage et un fil privé, ne partagent plus le contexte d'une persona.
+  CREATE TABLE persona_sessions_v3 (
+    persona_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL DEFAULT '',
+    version INTEGER NOT NULL,
+    provider TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    machine_uuid TEXT,
+    PRIMARY KEY (persona_id, user_id, thread_id, version, provider)
+  );
+  INSERT INTO persona_sessions_v3 (persona_id, user_id, thread_id, version, provider, session_id, machine_uuid)
+    SELECT persona_id, user_id, '', version, provider, session_id, machine_uuid FROM persona_sessions;
+  DROP TABLE persona_sessions;
+  ALTER TABLE persona_sessions_v3 RENAME TO persona_sessions;
+  `,
 ];
 
 export function openDb(file: string): Db {

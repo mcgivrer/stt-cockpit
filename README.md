@@ -14,7 +14,7 @@ Harnesses pris en charge : **Claude Code**, **Codex**, **Antigravity (agy)**, **
 
 | Dossier | Rôle | État |
 |---|---|---|
-| `server/` | API REST, WebSocket clients et runners, SQLite, répartiteur | fonctionnel, testé |
+| `server/` | API REST, WebSocket clients et runners, SQLite, répartiteur ; projets et sujets (lot S1) | fonctionnel, testé |
 | `runner/` | Agent Rust d'une machine, adaptateurs par CLI, banc de contrat | fonctionnel ; contrat hors ligne validé sur Claude Code, Codex, Vibe |
 | `desktop/` | Application Tauri 2 : client d'un serveur distant ou local | écrite, **non compilée** (voir ci-dessous) |
 | `pack/` | Personas, prompts, schémas, config des fournisseurs | repris de la spécification |
@@ -27,7 +27,7 @@ Prérequis : Node ≥ 22.18, Rust stable.
 
 ```sh
 npm install
-npm test                               # serveur : 8 tests de bout en bout (runner Rust compris s'il est compilé)
+npm test                               # serveur : 20 tests (runner Rust compris s'il est compilé)
 npm run server                         # http://127.0.0.1:7420 ; premier lancement : créer l'admin (POST /api/v1/setup)
 
 cargo build -p stt-runner
@@ -63,4 +63,4 @@ Le runner écrit son jeton de machine (`sttm_…`) dans `~/.config/stt-runner/co
 - CORS : seules les origines Tauri et `STT_CORS_ORIGINS` sont acceptées.
 - Les agents tournent avec les droits du runner : un harness en écriture agit sur le disque de la machine. Restreindre l'accès (`read-only`, `docs-only`, `write`) par persona.
 
-Voir `docs/architecture.md` et `docs/adr/`.
+Voir `docs/architecture.md`, `docs/api.md`, `docs/lots-serveur.md` (avancement de l'extension du serveur) et `docs/adr/`.

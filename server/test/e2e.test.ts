@@ -169,7 +169,18 @@ describe('serveur STT Cockpit', () => {
     // Deuxième demande : la session du fournisseur est reprise.
     const second = nextMessage(runner, (m) => m.type === 'run.start');
     await api(`/api/v1/threads/${thread.id}/messages`, { token: userToken, body: { text: '@lea encore un test' } });
-    assert.equal((await second).session_id, 'sess-1');
+    const secondRun = await second;
+    assert.equal(secondRun.session_id, 'sess-1');
+    runner.send(JSON.stringify({
+      type: 'run.ended', run_id: secondRun.run_id, status: 'done', session_id: 'sess-1', text: 'Encore un.',
+      usage: { input: 10, cached_input: 0, cache_write: 0, output: 5, reasoning: 0 }, wall_ms: 10, cost_usd: null, error: null,
+    }));
+
+    // Un autre fil avec la même persona ouvre sa propre session de CLI : les contextes ne se mélangent pas.
+    const other = (await api('/api/v1/threads', { token: userToken, body: { persona_id: 'lea' } })).json.thread;
+    const third = nextMessage(runner, (m) => m.type === 'run.start');
+    await api(`/api/v1/threads/${other.id}/messages`, { token: userToken, body: { text: 'un autre sujet' } });
+    assert.equal((await third).session_id, null);
 
     // Chute du runner : la demande repart en file au lieu de disparaître.
     runner.close();

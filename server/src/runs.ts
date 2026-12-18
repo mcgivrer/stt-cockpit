@@ -3,6 +3,7 @@ import { type Db, json, now, parse } from './db.ts';
 import type { Hub, RunnerConn } from './hub.ts';
 import type { Machines } from './machines.ts';
 import { type Persona, type Personas, clampEffort, parseMentions } from './personas.ts';
+import type { Projects } from './projects.ts';
 import type { Effort, Provider, RunnerToServer, Usage } from './protocol.ts';
 
 type Ended = Extract<RunnerToServer, { type: 'run.ended' }>;
@@ -29,6 +30,18 @@ export interface RunRow {
   ended_at: number | null;
 }
 
+export interface ThreadRow {
+  id: string;
+  user_id: string;
+  persona_id: string | null;
+  title: string;
+  project_id: string | null;
+  sujet_id: string | null;
+  /** direct : fil privé avec une persona ; reunion : fil commun du projet ; cadrage : fil privé d'un sujet avec la cheffe de projet. */
+  kind: 'direct' | 'reunion' | 'cadrage';
+  created_at: number;
+}
+
 export interface MessageRow {
   id: string;
   thread_id: string;
@@ -45,6 +58,8 @@ export class Runs {
   hub: Hub;
   machines: Machines;
   personas: Personas;
+  /** Branché après construction (les sujets dépendent eux-mêmes des exécutions). */
+  projects: Projects | null = null;
 
   constructor(db: Db, hub: Hub, machines: Machines, personas: Personas) {
     this.db = db;
@@ -55,22 +70,58 @@ export class Runs {
 
   // ---- fils et messages -------------------------------------------------------------------------------------------
 
-  createThread(userId: string, personaId: string | null, title: string): { id: string; title: string; persona_id: string | null } {
+  createThread(
+    userId: string,
+    personaId: string | null,
+    title: string,
+    opts: { project_id?: string | null; sujet_id?: string | null; kind?: ThreadRow['kind'] } = {},
+  ): ThreadRow {
     const id = `th-${randomUUID()}`;
-    this.db.prepare('INSERT INTO threads (id, user_id, persona_id, title, created_at) VALUES (?,?,?,?,?)').run(id, userId, personaId, title, now());
-    return { id, title, persona_id: personaId };
+    this.db
+      .prepare('INSERT INTO threads (id, user_id, persona_id, title, project_id, sujet_id, kind, created_at) VALUES (?,?,?,?,?,?,?,?)')
+      .run(id, userId, personaId, title, opts.project_id ?? null, opts.sujet_id ?? null, opts.kind ?? 'direct', now());
+    return this.threadOf(id)!;
   }
 
-  threadOf(id: string): { id: string; user_id: string; persona_id: string | null; title: string } | null {
-    return (this.db.prepare('SELECT id, user_id, persona_id, title FROM threads WHERE id = ?').get(id) as never) ?? null;
+  threadOf(id: string): ThreadRow | null {
+    return (this.db.prepare('SELECT id, user_id, persona_id, title, project_id, sujet_id, kind, created_at FROM threads WHERE id = ?').get(id) as ThreadRow | undefined) ?? null;
   }
 
+  /** Fils hors projet du compte (le cockpit d'avant les projets). */
   listThreads(userId: string, all: boolean): unknown[] {
-    const sql = all ? 'SELECT * FROM threads ORDER BY created_at DESC' : 'SELECT * FROM threads WHERE user_id = ? ORDER BY created_at DESC';
+    const sql = all ? 'SELECT * FROM threads ORDER BY created_at DESC' : 'SELECT * FROM threads WHERE user_id = ? AND project_id IS NULL ORDER BY created_at DESC';
     return (all ? this.db.prepare(sql).all() : this.db.prepare(sql).all(userId)) as unknown[];
   }
 
-  addMessage(m: { thread_id: string; from_kind: MessageRow['from_kind']; from_id: string | null; text: string; run_id?: string | null; meta?: unknown }, audienceUser: string): MessageRow {
+  /** Fils d'un projet visibles du compte : les siens (privés, cadrages) et le fil de réunion ; un admin voit tout. */
+  projectThreads(projectId: string, u: { id: string; role: string }): ThreadRow[] {
+    const rows = this.db.prepare('SELECT * FROM threads WHERE project_id = ? ORDER BY created_at').all(projectId) as unknown as ThreadRow[];
+    return rows.filter((t) => u.role === 'admin' || t.kind === 'reunion' || t.user_id === u.id);
+  }
+
+  /** Lecture d'un fil : le sien, le fil de réunion d'un projet visible, ou tout fil pour un admin. */
+  canRead(t: ThreadRow, u: { id: string; role: string }): boolean {
+    if (u.role === 'admin' || t.user_id === u.id) return true;
+    if (t.kind !== 'reunion' || !t.project_id || !this.projects) return false;
+    const p = this.projects.get(t.project_id);
+    return !!p && this.projects.canSee(p, u);
+  }
+
+  /** Qui reçoit les événements d'un fil : son propriétaire, ou tout le projet pour le fil de réunion. */
+  audienceOf(threadId: string): string[] {
+    const t = this.threadOf(threadId);
+    if (!t) return [];
+    if (t.kind === 'reunion' && t.project_id && this.projects) {
+      const p = this.projects.get(t.project_id);
+      if (p) return this.projects.audience(p);
+    }
+    return [t.user_id];
+  }
+
+  addMessage(
+    m: { thread_id: string; from_kind: MessageRow['from_kind']; from_id: string | null; text: string; run_id?: string | null; meta?: unknown },
+    audience: string | string[] = this.audienceOf(m.thread_id),
+  ): MessageRow {
     const row: MessageRow = {
       id: `m-${randomUUID()}`,
       thread_id: m.thread_id,
@@ -84,7 +135,7 @@ export class Runs {
     this.db
       .prepare('INSERT INTO messages (id, thread_id, from_kind, from_id, text, run_id, meta, created_at) VALUES (?,?,?,?,?,?,?,?)')
       .run(row.id, row.thread_id, row.from_kind, row.from_id, row.text, row.run_id, row.meta === null ? null : json(row.meta), row.created_at);
-    this.hub.broadcast({ type: 'message.created', message: row }, { userId: audienceUser });
+    this.hub.broadcast({ type: 'message.created', message: row }, { userIds: Array.isArray(audience) ? audience : [audience] });
     return row;
   }
 
@@ -94,17 +145,22 @@ export class Runs {
   }
 
   // Message d'un utilisateur : une exécution par persona mentionnée, ou la persona du fil privé.
-  postUserMessage(userId: string, threadId: string, text: string, ownerId: string): { message: MessageRow; runs: RunRow[]; errors: string[] } {
+  postUserMessage(userId: string, threadId: string, text: string): { message: MessageRow; runs: RunRow[]; errors: string[] } {
     const thread = this.threadOf(threadId)!;
-    const message = this.addMessage({ thread_id: threadId, from_kind: 'user', from_id: userId, text }, ownerId);
+    const message = this.addMessage({ thread_id: threadId, from_kind: 'user', from_id: userId, text });
+    // RG_33_04 : dans un projet, seules les personas de son équipe répondent.
+    const project = thread.project_id && this.projects ? this.projects.get(thread.project_id) : null;
     const targets: Array<{ persona: Persona; effort: Effort | null }> = [];
     const errors: string[] = [];
-    for (const m of parseMentions(text)) {
+    const mentions = parseMentions(text);
+    for (const m of mentions) {
       const p = this.personas.resolve(m.handle);
       if (!p) errors.push(`Aucune persona ne répond à @${m.handle}.`);
+      else if (project && !project.personas.includes(p.id)) errors.push(`${p.name} ne fait pas partie de l’équipe du projet ${project.name}.`);
       else targets.push({ persona: p, effort: m.effort });
     }
-    if (!targets.length && thread.persona_id) {
+    // La persona du fil répond quand personne n'est mentionné ; une mention refusée ne la fait pas répondre à la place.
+    if (!mentions.length && thread.persona_id) {
       const p = this.personas.get(thread.persona_id);
       if (p && p.status === 'active') targets.push({ persona: p, effort: null });
     }
@@ -118,7 +174,7 @@ export class Runs {
       }
       runs.push(this.createRun(userId, threadId, t.persona, eff.effort, text));
     }
-    for (const e of errors) this.addMessage({ thread_id: threadId, from_kind: 'system', from_id: null, text: e }, ownerId);
+    for (const e of errors) this.addMessage({ thread_id: threadId, from_kind: 'system', from_id: null, text: e });
     for (const r of runs) this.dispatch(r.id);
     return { message, runs, errors };
   }
@@ -134,7 +190,8 @@ export class Runs {
       )
       .run(id, threadId, persona.id, userId, persona.provider, persona.model, effort, prompt, now());
     const run = this.getRun(id)!;
-    this.hub.broadcast({ type: 'run.updated', run }, { userId });
+    this.hub.broadcast({ type: 'run.updated', run }, { userIds: this.audienceOf(threadId) });
+    void userId;
     return run;
   }
 
@@ -148,7 +205,7 @@ export class Runs {
     const keys = Object.keys(patch);
     this.db.prepare(`UPDATE runs SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...(keys.map((k) => (typeof patch[k] === 'object' && patch[k] !== null ? json(patch[k]) : patch[k])) as never[]), id);
     const run = this.getRun(id)!;
-    this.hub.broadcast({ type: 'run.updated', run }, { userId: run.user_id });
+    this.hub.broadcast({ type: 'run.updated', run }, { userIds: this.audienceOf(run.thread_id) });
     return run;
   }
 
@@ -198,8 +255,8 @@ export class Runs {
   // - Elle a disparu ou n'est plus éligible : nouvelle session sur une autre machine (le contexte du fil est perdu pour le CLI).
   private placement(run: RunRow, persona: Persona): { conn: RunnerConn; sessionId: string | null } | 'wait' | null {
     const session = this.db
-      .prepare('SELECT session_id, machine_uuid FROM persona_sessions WHERE persona_id = ? AND user_id = ? AND version = ? AND provider = ?')
-      .get(persona.id, run.user_id, persona.version, run.provider) as { session_id: string; machine_uuid: string | null } | undefined;
+      .prepare('SELECT session_id, machine_uuid FROM persona_sessions WHERE persona_id = ? AND user_id = ? AND thread_id = ? AND version = ? AND provider = ?')
+      .get(persona.id, run.user_id, run.thread_id, persona.version, run.provider) as { session_id: string; machine_uuid: string | null } | undefined;
     if (session?.machine_uuid) {
       const home = this.hub.runners.get(session.machine_uuid);
       if (home && this.eligible(home, run, persona)) {
@@ -261,7 +318,7 @@ export class Runs {
     const run = this.getRun(msg.run_id);
     if (!run || run.machine_uuid !== uuid) return;
     this.db.prepare('INSERT OR IGNORE INTO run_events (run_id, seq, kind, data, at) VALUES (?,?,?,?,?)').run(msg.run_id, msg.seq, msg.kind, json(msg.data), now());
-    this.hub.broadcast({ type: 'run.event', run_id: msg.run_id, seq: msg.seq, kind: msg.kind, data: msg.data }, { userId: run.user_id });
+    this.hub.broadcast({ type: 'run.event', run_id: msg.run_id, seq: msg.seq, kind: msg.kind, data: msg.data }, { userIds: this.audienceOf(run.thread_id) });
   }
 
   onEnded(uuid: string, msg: Ended): void {
@@ -285,12 +342,11 @@ export class Runs {
     if (msg.session_id && persona) {
       this.db
         .prepare(
-          `INSERT INTO persona_sessions (persona_id, user_id, version, provider, session_id, machine_uuid) VALUES (?,?,?,?,?,?)
-           ON CONFLICT(persona_id, user_id, version, provider) DO UPDATE SET session_id = excluded.session_id, machine_uuid = excluded.machine_uuid`,
+          `INSERT INTO persona_sessions (persona_id, user_id, thread_id, version, provider, session_id, machine_uuid) VALUES (?,?,?,?,?,?,?)
+           ON CONFLICT(persona_id, user_id, thread_id, version, provider) DO UPDATE SET session_id = excluded.session_id, machine_uuid = excluded.machine_uuid`,
         )
-        .run(persona.id, run.user_id, persona.version, run.provider, msg.session_id, uuid);
+        .run(persona.id, run.user_id, run.thread_id, persona.version, run.provider, msg.session_id, uuid);
     }
-    const owner = this.threadOf(run.thread_id)?.user_id ?? run.user_id;
     const body = msg.status === 'done' ? msg.text : msg.status === 'cancelled' ? 'Exécution interrompue.' : `Échec : ${msg.error ?? 'erreur inconnue'}`;
     this.addMessage(
       {
@@ -301,7 +357,6 @@ export class Runs {
         run_id: run.id,
         meta: { tokens: msg.usage.input + msg.usage.output, usage: msg.usage, ms: msg.wall_ms, machine: uuid, effort: run.effort, model: run.model, provider: run.provider },
       },
-      owner,
     );
     this.hub.broadcast({ type: 'machine.updated', machine: this.machines.get(uuid) });
     void updated;
@@ -310,7 +365,7 @@ export class Runs {
 
   private fail(run: RunRow, error: string): void {
     this.setRun(run.id, { status: 'error', error, ended_at: now() });
-    this.addMessage({ thread_id: run.thread_id, from_kind: 'system', from_id: null, text: `Échec : ${error}`, run_id: run.id }, run.user_id);
+    this.addMessage({ thread_id: run.thread_id, from_kind: 'system', from_id: null, text: `Échec : ${error}`, run_id: run.id });
   }
 
   // Un runner qui tombe laisse des exécutions orphelines : elles sont remises en file, jamais perdues en silence.
@@ -319,7 +374,7 @@ export class Runs {
       const run = this.getRun(id);
       if (run && run.status === 'running') {
         this.setRun(id, { status: 'queued', machine_uuid: null, started_at: null });
-        this.addMessage({ thread_id: run.thread_id, from_kind: 'system', from_id: null, text: 'La machine a perdu la connexion : la demande repart en file.', run_id: id }, run.user_id);
+        this.addMessage({ thread_id: run.thread_id, from_kind: 'system', from_id: null, text: 'La machine a perdu la connexion : la demande repart en file.', run_id: id });
       }
     }
     this.hub.broadcast({ type: 'machine.updated', machine: this.machines.get(uuid) });
@@ -330,7 +385,7 @@ export class Runs {
     if (!run) return null;
     if (run.status === 'queued') {
       const u = this.setRun(runId, { status: 'cancelled', ended_at: now() });
-      this.addMessage({ thread_id: run.thread_id, from_kind: 'system', from_id: null, text: 'Demande annulée avant exécution.', run_id: runId }, run.user_id);
+      this.addMessage({ thread_id: run.thread_id, from_kind: 'system', from_id: null, text: 'Demande annulée avant exécution.', run_id: runId });
       return u;
     }
     if (run.status === 'running' && run.machine_uuid) this.hub.sendRunner(run.machine_uuid, { type: 'run.cancel', run_id: runId });

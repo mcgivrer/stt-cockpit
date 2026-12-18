@@ -9,6 +9,7 @@ import { type Db, now, openDb } from './db.ts';
 import { Hub } from './hub.ts';
 import { Machines } from './machines.ts';
 import { type Persona, Personas } from './personas.ts';
+import { Problem, Projects, Sujets } from './projects.ts';
 import { PROTOCOL_VERSION, type RunnerToServer } from './protocol.ts';
 import { Runs } from './runs.ts';
 
@@ -21,6 +22,8 @@ export interface App {
   machines: Machines;
   personas: Personas;
   runs: Runs;
+  projects: Projects;
+  sujets: Sujets;
   close(): Promise<void>;
 }
 
@@ -36,6 +39,9 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   const personas = new Personas(db, config.packDir);
   personas.seedIfEmpty();
   const runs = new Runs(db, hub, machines, personas);
+  const projects = new Projects(db, hub, personas);
+  runs.projects = projects;
+  const sujets = new Sujets(db, hub, projects, runs);
 
   const fastify = Fastify({ logger: process.env.STT_LOG === '1' ? { level: 'info' } : false, bodyLimit: 1_000_000 });
   fastify.decorateRequest('user', null);
@@ -163,10 +169,87 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     return machines.revoke(req.params.uuid) ? { ok: true } : reply.code(404).send({ error: 'not_found', message: 'Machine inconnue.' });
   });
 
+  // Erreurs métier (projets, sujets) : code HTTP et message tels quels.
+  // Un POST sans corps (ouvrir un cadrage, annuler) peut arriver avec un content-type JSON : corps vide = objet vide.
+  fastify.removeContentTypeParser('application/json');
+  fastify.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+    if (!String(body).trim()) return done(null, {});
+    try {
+      done(null, JSON.parse(String(body)));
+    } catch {
+      done(Object.assign(new Error('JSON invalide.'), { statusCode: 400 }), undefined);
+    }
+  });
+  fastify.setErrorHandler((err: Error & { validation?: unknown; statusCode?: number }, _req, reply) => {
+    if (err instanceof Problem) return reply.code(err.status).send({ error: err.code, message: err.message });
+    if (err.validation) return reply.code(400).send({ error: 'invalid', message: err.message });
+    if (err.statusCode && err.statusCode < 500) return reply.code(err.statusCode).send({ error: 'invalid', message: err.message });
+    fastify.log.error(err);
+    return reply.code(500).send({ error: 'internal', message: 'Erreur interne du serveur.' });
+  });
+
+  // ---- projets (RG_33) -------------------------------------------------------------------------------------------------------
+  fastify.get('/api/v1/projects', { preHandler: user }, async (req) => ({ projects: projects.list(req.user!) }));
+  fastify.post<{ Body: Record<string, unknown> }>('/api/v1/projects', { preHandler: user }, async (req, reply) => {
+    return reply.code(201).send({ project: projects.create(req.user!, (req.body ?? {}) as never) });
+  });
+  fastify.get<{ Params: { id: string } }>('/api/v1/projects/:id', { preHandler: user }, async (req, reply) => {
+    const p = projects.get(req.params.id);
+    if (!p || !projects.canSee(p, req.user!)) return reply.code(404).send({ error: 'not_found', message: 'Projet introuvable.' });
+    // Noms des comptes et fiches de l'équipe : de quoi afficher le projet sans droit admin sur /users.
+    const people = db.prepare(`SELECT id, name, role FROM users WHERE id IN (${[p.supervisor_id, ...p.members].map(() => '?').join(',')})`).all(p.supervisor_id, ...p.members);
+    return { project: p, people, team: projects.team(p), lead: projects.lead(p)?.id ?? null };
+  });
+  fastify.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/v1/projects/:id', { preHandler: user }, async (req) => ({
+    project: projects.update(req.user!, req.params.id, (req.body ?? {}) as never),
+  }));
+  fastify.delete<{ Params: { id: string } }>('/api/v1/projects/:id', { preHandler: user }, async (req) => {
+    projects.remove(req.user!, req.params.id);
+    return { ok: true };
+  });
+  fastify.get<{ Params: { id: string } }>('/api/v1/projects/:id/threads', { preHandler: user }, async (req, reply) => {
+    const p = projects.get(req.params.id);
+    if (!p || !projects.canSee(p, req.user!)) return reply.code(404).send({ error: 'not_found', message: 'Projet introuvable.' });
+    return { threads: runs.projectThreads(p.id, req.user!) };
+  });
+  // Ouvre (ou retrouve) le fil privé du compte avec une persona de l'équipe, ou le fil de réunion du projet.
+  fastify.post<{ Params: { id: string }; Body: { persona_id?: string; kind?: string } }>('/api/v1/projects/:id/threads', { preHandler: user }, async (req, reply) => {
+    const p = projects.writable(req.params.id, req.user!);
+    if (req.body?.kind === 'reunion') {
+      const existing = runs.projectThreads(p.id, { id: '', role: 'admin' }).find((t) => t.kind === 'reunion');
+      return reply.code(existing ? 200 : 201).send({ thread: existing ?? runs.createThread(req.user!.id, null, `Réunion · ${p.name}`, { project_id: p.id, kind: 'reunion' }) });
+    }
+    const pid = String(req.body?.persona_id ?? '');
+    if (!p.personas.includes(pid) || !projects.team(p).some((x) => x.id === pid)) {
+      return reply.code(400).send({ error: 'invalid', message: 'Cette persona ne fait pas partie de l’équipe active du projet.' });
+    }
+    const existing = runs.projectThreads(p.id, req.user!).find((t) => t.kind === 'direct' && t.user_id === req.user!.id && t.persona_id === pid);
+    return reply.code(existing ? 200 : 201).send({ thread: existing ?? runs.createThread(req.user!.id, pid, `Fil privé · ${personas.get(pid)!.name}`, { project_id: p.id, kind: 'direct' }) });
+  });
+
+  // ---- sujets (RG_36) --------------------------------------------------------------------------------------------------------
+  fastify.get<{ Querystring: { project?: string; assignee?: string; state?: string; q?: string } }>('/api/v1/sujets', { preHandler: user }, async (req) => ({
+    sujets: sujets.list(req.user!, req.query),
+  }));
+  fastify.post<{ Body: Record<string, string> }>('/api/v1/sujets', { preHandler: user }, async (req, reply) => {
+    return reply.code(201).send({ sujet: sujets.create(req.user!, req.body ?? {}) });
+  });
+  fastify.get<{ Params: { id: string } }>('/api/v1/sujets/:id', { preHandler: user }, async (req) => ({
+    sujet: sujets.get(req.user!, req.params.id),
+    history: sujets.history(req.user!, req.params.id),
+  }));
+  fastify.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/v1/sujets/:id', { preHandler: user }, async (req) => ({
+    sujet: sujets.update(req.user!, req.params.id, (req.body ?? {}) as never),
+  }));
+  fastify.post<{ Params: { id: string } }>('/api/v1/sujets/:id/cadrage', { preHandler: user }, async (req, reply) => {
+    const res = sujets.cadrage(req.user!, req.params.id);
+    return reply.code(res.started ? 201 : 200).send(res);
+  });
+
   // ---- fils, messages, exécutions ------------------------------------------------------------------------------------------
-  const ownThread = (id: string, u: { id: string; role: string }) => {
+  const readable = (id: string, u: { id: string; role: string }) => {
     const t = runs.threadOf(id);
-    return t && (t.user_id === u.id || u.role === 'admin') ? t : null;
+    return t && runs.canRead(t, u) ? t : null;
   };
   fastify.get('/api/v1/threads', { preHandler: user }, async (req) => ({ threads: runs.listThreads(req.user!.id, false) }));
   fastify.post<{ Body: { persona_id?: string | null; title?: string } }>('/api/v1/threads', { preHandler: user }, async (req, reply) => {
@@ -176,16 +259,18 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     return reply.code(201).send({ thread: runs.createThread(req.user!.id, pid, title) });
   });
   fastify.get<{ Params: { id: string } }>('/api/v1/threads/:id/messages', { preHandler: user }, async (req, reply) => {
-    if (!ownThread(req.params.id, req.user!)) return reply.code(404).send({ error: 'not_found', message: 'Fil introuvable.' });
+    if (!readable(req.params.id, req.user!)) return reply.code(404).send({ error: 'not_found', message: 'Fil introuvable.' });
     return { messages: runs.messages(req.params.id) };
   });
   fastify.post<{ Params: { id: string }; Body: { text: string } }>('/api/v1/threads/:id/messages', { preHandler: user }, async (req, reply) => {
-    const t = ownThread(req.params.id, req.user!);
+    const t = readable(req.params.id, req.user!);
     if (!t) return reply.code(404).send({ error: 'not_found', message: 'Fil introuvable.' });
+    // RG_33_10 : un projet archivé est en lecture seule.
+    if (t.project_id) projects.writable(t.project_id, req.user!);
     const text = String(req.body?.text ?? '').trim();
     if (!text) return reply.code(400).send({ error: 'invalid', message: 'Message vide.' });
     if (text.length > 100_000) return reply.code(413).send({ error: 'too_large', message: 'Message trop long.' });
-    const res = runs.postUserMessage(req.user!.id, t.id, text, t.user_id);
+    const res = runs.postUserMessage(req.user!.id, t.id, text);
     return reply.code(201).send(res);
   });
   fastify.get<{ Params: { id: string } }>('/api/v1/runs/:id', { preHandler: user }, async (req, reply) => {
@@ -307,6 +392,8 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     machines,
     personas,
     runs,
+    projects,
+    sujets,
     async close() {
       closing = true;
       clearInterval(purge);
