@@ -1,0 +1,35 @@
+# Configuration locale d'un runner (Rust). Exemple pour la machine « atelier ».
+# Ce fichier reste sur la machine : le cockpit ne peut pas élargir les dépôts autorisés.
+# L'identité de la machine est son UUID v7, généré au premier démarrage dans <data_dir>/machine_id.
+# Ne jamais copier ce fichier d'une machine à l'autre : le cockpit refuse un UUID connu avec une autre clé.
+# Le rattachement à un utilisateur se décide dans le cockpit, au jeton d'enrôlement ou plus tard.
+
+name = "atelier"               # libellé d'affichage, modifiable par un admin
+cockpit_url = "wss://cockpit.exemple.lan/runner"
+labels = ["linux", "x86_64"]
+slots = 2                      # exécutions parallèles maximum
+channel = "stable"             # stable | canary
+data_dir = "/var/lib/stt-runner"
+
+# Seuls ces dépôts peuvent recevoir des worktrees et des exécutions.
+[[repos]]
+name = "stt"
+path = "/srv/repos/stt"
+
+[clis]
+claude = "claude"
+codex = "codex"
+agy = "agy"
+vibe = "vibe"
+
+[limits]
+max_run_minutes = 60
+drain_timeout_minutes = 30
+heartbeat_seconds = 15
+
+[update]
+probation_seconds = 120        # sans hello réussi dans ce délai, retour à runner.prev
+keep_previous = true
+
+[logs]
+redact_patterns = ["(?i)api[_-]?key", "(?i)token", "(?i)secret", "-----BEGIN [A-Z ]*PRIVATE KEY-----"]

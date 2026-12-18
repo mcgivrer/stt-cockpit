@@ -1,0 +1,212 @@
+//! stt-runner : agent d'une machine du parc. Il se connecte au serveur du cockpit, annonce les harnesses installés
+//! (Claude Code, Codex, Antigravity, Mistral Vibe) et exécute les runs qu'on lui confie.
+
+mod adapters;
+mod config;
+mod exec;
+mod protocol;
+
+use anyhow::{bail, Context, Result};
+use clap::Parser;
+use config::Config;
+use futures_util::{SinkExt, StreamExt};
+use protocol::{FromServer, ToServer, Usage, PROTOCOL_VERSION};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+
+#[derive(Parser)]
+#[command(name = "stt-runner", version, about = "Runner du cockpit STT")]
+struct Cli {
+    /// Fichier de configuration (défaut : ~/.config/stt-runner/config.toml).
+    #[arg(long, env = "STT_RUNNER_CONFIG")]
+    config: Option<PathBuf>,
+    /// Adresse du serveur ; écrase la configuration et crée le fichier si besoin.
+    #[arg(long, env = "STT_SERVER")]
+    server: Option<String>,
+    /// Jeton d'enrôlement à usage unique (sttj_…).
+    #[arg(long, env = "STT_JOIN_TOKEN")]
+    join_token: Option<String>,
+    /// Nom de la machine dans le cockpit.
+    #[arg(long)]
+    name: Option<String>,
+    /// Active l'adaptateur factice (tests de bout en bout).
+    #[arg(long)]
+    mock: bool,
+    /// Affiche les harnesses détectés et quitte.
+    #[arg(long)]
+    probe: bool,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into())).init();
+    let cli = Cli::parse();
+    let path = cli.config.clone().unwrap_or_else(Config::default_path);
+
+    let mut cfg = match Config::load(&path) {
+        Ok(c) => c,
+        Err(_) if cli.server.is_some() => toml::from_str(&format!("server_url = {:?}", cli.server.clone().unwrap()))?,
+        Err(e) => bail!("{e:#}\nPremier lancement : stt-runner --server <url> --join-token <sttj_…>"),
+    };
+    if let Some(s) = cli.server {
+        cfg.server_url = s;
+    }
+    if cli.join_token.is_some() {
+        cfg.join_token = cli.join_token;
+    }
+    if cli.name.is_some() {
+        cfg.name = cli.name;
+    }
+    cfg.mock |= cli.mock;
+    if cfg.uuid.is_none() {
+        cfg.uuid = Some(uuid::Uuid::new_v4().to_string());
+    }
+    cfg.save(&path)?;
+
+    if cli.probe {
+        for (a, bin) in adapters::registry(&cfg.clis, cfg.mock) {
+            let p = adapters::probe(a.as_ref(), &bin).await;
+            println!("{:<8} {}  {}", p.provider, if p.ok { "ok " } else { "ABS" }, p.version.or(p.error).unwrap_or_default());
+        }
+        return Ok(());
+    }
+
+    // Reconnexion avec attente croissante (1 s -> 30 s) ; un rejet définitif arrête le runner.
+    let mut wait = 1u64;
+    loop {
+        match session(&mut cfg, &path).await {
+            Ok(Outcome::Rejected(reason)) => bail!("rejeté par le serveur : {reason}"),
+            Ok(Outcome::Closed(was_up)) => {
+                if was_up {
+                    wait = 1;
+                }
+                tracing::warn!("connexion fermée, nouvelle tentative dans {wait} s");
+            }
+            Err(e) => tracing::warn!("connexion impossible : {e:#} — nouvelle tentative dans {wait} s"),
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
+            _ = tokio::signal::ctrl_c() => return Ok(()),
+        }
+        wait = (wait * 2).min(30);
+    }
+}
+
+enum Outcome {
+    Rejected(String),
+    /// `true` si la connexion avait été acceptée avant de se fermer.
+    Closed(bool),
+}
+
+struct Running {
+    cancel: oneshot::Sender<()>,
+}
+
+async fn session(cfg: &mut Config, cfg_path: &PathBuf) -> Result<Outcome> {
+    let token = cfg.machine_token.clone().or_else(|| cfg.join_token.clone()).context("ni jeton de machine ni jeton d'enrôlement : relancez avec --join-token")?;
+    let mut req = cfg.ws_url().into_client_request()?;
+    req.headers_mut().insert("Authorization", format!("Bearer {token}").parse()?);
+    let (ws, _) = tokio_tungstenite::connect_async(req).await.context("connexion WebSocket")?;
+    let (mut tx, mut rx) = ws.split();
+
+    let registry = Arc::new(adapters::registry(&cfg.clis, cfg.mock));
+    let mut harnesses = vec![];
+    for (a, bin) in registry.iter() {
+        harnesses.push(adapters::probe(a.as_ref(), bin).await);
+    }
+    let name = cfg.name.clone().unwrap_or_else(|| hostname());
+    let hello = ToServer::Hello {
+        protocol: PROTOCOL_VERSION,
+        uuid: cfg.uuid.clone().unwrap(),
+        name,
+        version: env!("CARGO_PKG_VERSION").into(),
+        os: std::env::consts::OS.into(),
+        arch: std::env::consts::ARCH.into(),
+        labels: cfg.labels.clone(),
+        slots: cfg.slots,
+        harnesses,
+    };
+    tx.send(Message::text(serde_json::to_string(&hello)?)).await?;
+
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<ToServer>();
+    let running: Arc<Mutex<HashMap<String, Running>>> = Arc::new(Mutex::new(HashMap::new()));
+    // Cumul d'usage par session : sert à calculer le delta des CLI qui rapportent un total.
+    let usages: Arc<Mutex<HashMap<String, Usage>>> = Arc::new(Mutex::new(HashMap::new()));
+    let workdir = cfg.workdir.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let mut heartbeat = Duration::from_secs(15);
+    let mut ticker = tokio::time::interval(heartbeat);
+    let mut accepted = false;
+
+    loop {
+        tokio::select! {
+            msg = rx.next() => {
+                let Some(msg) = msg else { return Ok(Outcome::Closed(accepted)) };
+                let Message::Text(text) = msg? else { continue };
+                match serde_json::from_str::<FromServer>(&text) {
+                    Ok(FromServer::Welcome { machine_uuid, machine_token, heartbeat_s }) => {
+                        accepted = true;
+                        cfg.uuid = Some(machine_uuid);
+                        if let Some(t) = machine_token {
+                            cfg.machine_token = Some(t);
+                            cfg.join_token = None;
+                            cfg.save(cfg_path)?;
+                            tracing::info!("enrôlement terminé, jeton de machine enregistré");
+                        }
+                        heartbeat = Duration::from_secs(heartbeat_s.max(1));
+                        ticker = tokio::time::interval(heartbeat);
+                        tracing::info!("connecté à {}", cfg.server_url);
+                    }
+                    Ok(FromServer::Reject { reason }) => return Ok(Outcome::Rejected(reason)),
+                    Ok(FromServer::RunStart(r)) => {
+                        let Some((idx, _)) = registry.iter().enumerate().find(|(_, (a, _))| a.provider() == r.provider) else {
+                            let _ = out_tx.send(ToServer::RunEnded { run_id: r.run_id, status: "error".into(), session_id: None, text: String::new(), usage: Usage::default(), wall_ms: 0, cost_usd: None, error: Some(format!("fournisseur {} inconnu de ce runner", r.provider)) });
+                            continue;
+                        };
+                        let (ctx_tx, ctx_rx) = oneshot::channel();
+                        running.lock().unwrap().insert(r.run_id.clone(), Running { cancel: ctx_tx });
+                        let (reg, out, run, use_map) = (registry.clone(), out_tx.clone(), running.clone(), usages.clone());
+                        let wd = workdir.clone();
+                        tokio::spawn(async move {
+                            let (adapter, bin) = &reg[idx];
+                            let key = r.session_id.clone().unwrap_or_default();
+                            let prev = use_map.lock().unwrap().get(&key).cloned().unwrap_or_default();
+                            let run_id = r.run_id.clone();
+                            let mut ended = exec::execute(adapter.as_ref(), bin.clone(), wd, r, prev, out.clone(), ctx_rx).await;
+                            if let ToServer::RunEnded { session_id: Some(sid), usage, .. } = &mut ended {
+                                // Mémorise le cumul pour le prochain tour : usage du tour + cumul précédent.
+                                let mut m = use_map.lock().unwrap();
+                                let cur = m.entry(sid.clone()).or_default();
+                                cur.input += usage.input; cur.cached_input += usage.cached_input; cur.cache_write += usage.cache_write; cur.output += usage.output; cur.reasoning += usage.reasoning;
+                            }
+                            run.lock().unwrap().remove(&run_id);
+                            let _ = out.send(ended);
+                        });
+                    }
+                    Ok(FromServer::RunCancel { run_id }) => {
+                        if let Some(r) = running.lock().unwrap().remove(&run_id) { let _ = r.cancel.send(()); }
+                    }
+                    Err(e) => tracing::warn!("message serveur ignoré : {e}"),
+                }
+            }
+            Some(m) = out_rx.recv() => tx.send(Message::text(serde_json::to_string(&m)?)).await?,
+            _ = ticker.tick() => {
+                let ids: Vec<String> = running.lock().unwrap().keys().cloned().collect();
+                tx.send(Message::text(serde_json::to_string(&ToServer::Heartbeat { running: ids })?)).await?;
+            }
+            _ = tokio::signal::ctrl_c() => {
+                let ids: Vec<String> = running.lock().unwrap().drain().map(|(_, r)| { let _ = r.cancel.send(()); String::new() }).collect();
+                tracing::info!("arrêt demandé ({} run(s) interrompu(s))", ids.len());
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                std::process::exit(0);
+            }
+        }
+    }
+}
+
+fn hostname() -> String {
+    std::env::var("HOSTNAME").ok().filter(|h| !h.is_empty()).or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_string())).unwrap_or_else(|| "machine".into())
+}

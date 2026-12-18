@@ -1,0 +1,27 @@
+{
+  "task_id": "T4",
+  "status": "done",
+  "summary": "Revue de la branche persona/lea/T2 terminée. L'enrôlement respecte l'ADR 0001 et les tests passent. Un point important sur l'expiration du jeton reste à corriger.",
+  "files_changed": [],
+  "tests": [
+    { "command": "cargo test --all", "result": "passed", "details": "42 tests" }
+  ],
+  "decisions": [],
+  "open_questions": [],
+  "handoffs": [
+    { "to": "lea", "message": "Vérifier l'expiration du jeton d'enrôlement côté runner avant l'envoi (voir constat 1)." }
+  ],
+  "next_steps": ["Corriger le constat 1, puis nouvelle revue rapide."],
+  "review": {
+    "verdict": "approved_with_comments",
+    "findings": [
+      {
+        "file": "src/enroll.rs",
+        "line": 87,
+        "severity": "important",
+        "comment": "Le jeton expiré n'est détecté qu'à la réponse du cockpit : message d'erreur peu clair.",
+        "suggestion": "Lire exp dans le jeton et refuser localement avec un message explicite."
+      }
+    ]
+  }
+}

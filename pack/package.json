@@ -1,0 +1,15 @@
+{
+  "name": "stt-harness-personas",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Fiches de personas, prompts, schémas et configuration du harness multi-personas du cockpit STT",
+  "scripts": {
+    "validate": "node scripts/validate.mjs"
+  },
+  "devDependencies": {
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "yaml": "^2.6.1"
+  }
+}

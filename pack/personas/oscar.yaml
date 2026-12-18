@@ -1,0 +1,21 @@
+# Expert UX : parcours, architecture de l'information, wording.
+id: oscar
+name: Oscar
+aliases: [ux]
+role: expert UX
+version: 1
+provider: vibe
+model: devstral-2
+effort: medium
+effort_bounds: [low, high]
+access: docs-only
+paths: [docs/ux/]
+placement: {}   # n'importe quelle machine éligible
+prompt: prompts/expert-ux.md
+review_by: null
+budget:
+  tokens_per_day: 1500000
+  usd_equiv_per_day: 8
+  usd_equiv_per_task: 1
+# Icône AgentAI (bibliothèque du cockpit, 32 icônes, 9 couleurs)
+icone: {id: ux, couleur: vert}

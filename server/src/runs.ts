@@ -1,0 +1,339 @@
+import { randomUUID } from 'node:crypto';
+import { type Db, json, now, parse } from './db.ts';
+import type { Hub, RunnerConn } from './hub.ts';
+import type { Machines } from './machines.ts';
+import { type Persona, type Personas, clampEffort, parseMentions } from './personas.ts';
+import type { Effort, Provider, RunnerToServer, Usage } from './protocol.ts';
+
+type Ended = Extract<RunnerToServer, { type: 'run.ended' }>;
+
+export interface RunRow {
+  id: string;
+  thread_id: string;
+  persona_id: string;
+  user_id: string;
+  machine_uuid: string | null;
+  provider: Provider;
+  model: string | null;
+  effort: Effort;
+  status: 'queued' | 'running' | 'done' | 'error' | 'cancelled';
+  session_id: string | null;
+  prompt: string;
+  text: string | null;
+  usage: Usage | null;
+  cost_usd: number | null;
+  wall_ms: number | null;
+  error: string | null;
+  created_at: number;
+  started_at: number | null;
+  ended_at: number | null;
+}
+
+export interface MessageRow {
+  id: string;
+  thread_id: string;
+  from_kind: 'user' | 'persona' | 'system';
+  from_id: string | null;
+  text: string;
+  run_id: string | null;
+  meta: unknown;
+  created_at: number;
+}
+
+export class Runs {
+  db: Db;
+  hub: Hub;
+  machines: Machines;
+  personas: Personas;
+
+  constructor(db: Db, hub: Hub, machines: Machines, personas: Personas) {
+    this.db = db;
+    this.hub = hub;
+    this.machines = machines;
+    this.personas = personas;
+  }
+
+  // ---- fils et messages -------------------------------------------------------------------------------------------
+
+  createThread(userId: string, personaId: string | null, title: string): { id: string; title: string; persona_id: string | null } {
+    const id = `th-${randomUUID()}`;
+    this.db.prepare('INSERT INTO threads (id, user_id, persona_id, title, created_at) VALUES (?,?,?,?,?)').run(id, userId, personaId, title, now());
+    return { id, title, persona_id: personaId };
+  }
+
+  threadOf(id: string): { id: string; user_id: string; persona_id: string | null; title: string } | null {
+    return (this.db.prepare('SELECT id, user_id, persona_id, title FROM threads WHERE id = ?').get(id) as never) ?? null;
+  }
+
+  listThreads(userId: string, all: boolean): unknown[] {
+    const sql = all ? 'SELECT * FROM threads ORDER BY created_at DESC' : 'SELECT * FROM threads WHERE user_id = ? ORDER BY created_at DESC';
+    return (all ? this.db.prepare(sql).all() : this.db.prepare(sql).all(userId)) as unknown[];
+  }
+
+  addMessage(m: { thread_id: string; from_kind: MessageRow['from_kind']; from_id: string | null; text: string; run_id?: string | null; meta?: unknown }, audienceUser: string): MessageRow {
+    const row: MessageRow = {
+      id: `m-${randomUUID()}`,
+      thread_id: m.thread_id,
+      from_kind: m.from_kind,
+      from_id: m.from_id,
+      text: m.text,
+      run_id: m.run_id ?? null,
+      meta: m.meta ?? null,
+      created_at: now(),
+    };
+    this.db
+      .prepare('INSERT INTO messages (id, thread_id, from_kind, from_id, text, run_id, meta, created_at) VALUES (?,?,?,?,?,?,?,?)')
+      .run(row.id, row.thread_id, row.from_kind, row.from_id, row.text, row.run_id, row.meta === null ? null : json(row.meta), row.created_at);
+    this.hub.broadcast({ type: 'message.created', message: row }, { userId: audienceUser });
+    return row;
+  }
+
+  messages(threadId: string): MessageRow[] {
+    const rows = this.db.prepare('SELECT * FROM messages WHERE thread_id = ? ORDER BY created_at, rowid').all(threadId) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({ ...(r as unknown as MessageRow), meta: parse(r.meta as string | null, null) }));
+  }
+
+  // Message d'un utilisateur : une exécution par persona mentionnée, ou la persona du fil privé.
+  postUserMessage(userId: string, threadId: string, text: string, ownerId: string): { message: MessageRow; runs: RunRow[]; errors: string[] } {
+    const thread = this.threadOf(threadId)!;
+    const message = this.addMessage({ thread_id: threadId, from_kind: 'user', from_id: userId, text }, ownerId);
+    const targets: Array<{ persona: Persona; effort: Effort | null }> = [];
+    const errors: string[] = [];
+    for (const m of parseMentions(text)) {
+      const p = this.personas.resolve(m.handle);
+      if (!p) errors.push(`Aucune persona ne répond à @${m.handle}.`);
+      else targets.push({ persona: p, effort: m.effort });
+    }
+    if (!targets.length && thread.persona_id) {
+      const p = this.personas.get(thread.persona_id);
+      if (p && p.status === 'active') targets.push({ persona: p, effort: null });
+    }
+    if (!targets.length && !errors.length) errors.push('Mentionne une persona avec @nom, par exemple @lea.');
+    const runs: RunRow[] = [];
+    for (const t of targets) {
+      const eff = clampEffort(t.persona, t.effort);
+      if (eff.error) {
+        errors.push(eff.error);
+        continue;
+      }
+      runs.push(this.createRun(userId, threadId, t.persona, eff.effort, text));
+    }
+    for (const e of errors) this.addMessage({ thread_id: threadId, from_kind: 'system', from_id: null, text: e }, ownerId);
+    for (const r of runs) this.dispatch(r.id);
+    return { message, runs, errors };
+  }
+
+  // ---- exécutions -------------------------------------------------------------------------------------------------
+
+  createRun(userId: string, threadId: string, persona: Persona, effort: Effort, prompt: string): RunRow {
+    const id = `run-${randomUUID()}`;
+    this.db
+      .prepare(
+        `INSERT INTO runs (id, thread_id, persona_id, user_id, provider, model, effort, status, prompt, created_at)
+         VALUES (?,?,?,?,?,?,?,'queued',?,?)`,
+      )
+      .run(id, threadId, persona.id, userId, persona.provider, persona.model, effort, prompt, now());
+    const run = this.getRun(id)!;
+    this.hub.broadcast({ type: 'run.updated', run }, { userId });
+    return run;
+  }
+
+  getRun(id: string): RunRow | null {
+    const r = this.db.prepare('SELECT * FROM runs WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    if (!r) return null;
+    return { ...(r as unknown as RunRow), usage: parse<Usage | null>(r.usage as string | null, null) };
+  }
+
+  private setRun(id: string, patch: Record<string, unknown>): RunRow {
+    const keys = Object.keys(patch);
+    this.db.prepare(`UPDATE runs SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...(keys.map((k) => (typeof patch[k] === 'object' && patch[k] !== null ? json(patch[k]) : patch[k])) as never[]), id);
+    const run = this.getRun(id)!;
+    this.hub.broadcast({ type: 'run.updated', run }, { userId: run.user_id });
+    return run;
+  }
+
+  events(runId: string): unknown[] {
+    return (this.db.prepare('SELECT seq, kind, data, at FROM run_events WHERE run_id = ? ORDER BY seq').all(runId) as Array<Record<string, unknown>>).map((e) => ({
+      ...e,
+      data: parse(e.data as string, null),
+    }));
+  }
+
+  // ---- placement ----------------------------------------------------------------------------------------------------
+
+  // Machine éligible : en ligne, harness du fournisseur opérationnel, slot libre, réservation et placement respectés.
+  // On prend la moins chargée ; à égalité, celle de l'utilisateur.
+  private pickMachine(run: RunRow, persona: Persona): RunnerConn | null {
+    const candidates: RunnerConn[] = [];
+    for (const conn of this.hub.runners.values()) {
+      if (conn.socket.readyState !== 1) continue;
+      const h = conn.harnesses.find((x) => x.provider === run.provider);
+      if (!h || !h.ok) continue;
+      if (conn.running.size >= this.slotsOf(conn)) continue;
+      const row = this.machines.get(conn.uuid);
+      if (!row) continue;
+      if (row.reserved && row.owner_id !== run.user_id) continue;
+      const pl = persona.placement ?? {};
+      if (pl.machine && pl.machine !== conn.uuid) continue;
+      if (pl.labels?.length && !pl.labels.every((l) => row.labels.includes(l))) continue;
+      candidates.push(conn);
+    }
+    candidates.sort((a, b) => {
+      const la = a.running.size / this.slotsOf(a);
+      const lb = b.running.size / this.slotsOf(b);
+      if (la !== lb) return la - lb;
+      const oa = this.machines.get(a.uuid)?.owner_id === run.user_id ? 0 : 1;
+      const ob = this.machines.get(b.uuid)?.owner_id === run.user_id ? 0 : 1;
+      return oa - ob;
+    });
+    return candidates[0] ?? null;
+  }
+
+  private slotsOf(conn: RunnerConn): number {
+    return Math.max(1, this.machines.get(conn.uuid)?.slots ?? conn.slots);
+  }
+
+  dispatch(runId: string): boolean {
+    const run = this.getRun(runId);
+    if (!run || run.status !== 'queued') return false;
+    const persona = this.personas.get(run.persona_id);
+    if (!persona) {
+      this.fail(run, 'Persona introuvable.');
+      return false;
+    }
+    const conn = this.pickMachine(run, persona);
+    if (!conn) return false;
+    const session = this.db
+      .prepare('SELECT session_id FROM persona_sessions WHERE persona_id = ? AND user_id = ? AND version = ? AND provider = ?')
+      .get(persona.id, run.user_id, persona.version, run.provider) as { session_id: string } | undefined;
+    const sent = this.hub.sendRunner(conn.uuid, {
+      type: 'run.start',
+      run_id: run.id,
+      persona_id: persona.id,
+      provider: run.provider,
+      model: run.model,
+      effort: run.effort,
+      access: persona.access,
+      paths: persona.paths,
+      session_id: session?.session_id ?? null,
+      system_prompt: this.personas.systemPrompt(persona),
+      prompt: run.prompt,
+      max_usd: persona.budget?.usd_equiv_per_task ?? null,
+    });
+    if (!sent) return false;
+    conn.running.add(run.id);
+    this.setRun(run.id, { status: 'running', machine_uuid: conn.uuid, started_at: now() });
+    this.hub.broadcast({ type: 'machine.updated', machine: this.machines.get(conn.uuid) });
+    return true;
+  }
+
+  // Appelé à chaque changement de capacité (connexion, fin d'exécution) : relance les exécutions en attente, les plus anciennes d'abord.
+  drainQueue(): void {
+    const queued = this.db.prepare("SELECT id FROM runs WHERE status = 'queued' ORDER BY created_at").all() as Array<{ id: string }>;
+    for (const q of queued) this.dispatch(q.id);
+  }
+
+  // ---- retours des runners --------------------------------------------------------------------------------------------
+
+  onEvent(uuid: string, msg: Extract<RunnerToServer, { type: 'run.event' }>): void {
+    const run = this.getRun(msg.run_id);
+    if (!run || run.machine_uuid !== uuid) return;
+    this.db.prepare('INSERT OR IGNORE INTO run_events (run_id, seq, kind, data, at) VALUES (?,?,?,?,?)').run(msg.run_id, msg.seq, msg.kind, json(msg.data), now());
+    this.hub.broadcast({ type: 'run.event', run_id: msg.run_id, seq: msg.seq, kind: msg.kind, data: msg.data }, { userId: run.user_id });
+  }
+
+  onEnded(uuid: string, msg: Ended): void {
+    const run = this.getRun(msg.run_id);
+    this.hub.runners.get(uuid)?.running.delete(msg.run_id);
+    if (!run || run.machine_uuid !== uuid || ['done', 'error', 'cancelled'].includes(run.status)) {
+      this.drainQueue();
+      return;
+    }
+    const updated = this.setRun(run.id, {
+      status: msg.status,
+      session_id: msg.session_id,
+      text: msg.text,
+      usage: msg.usage,
+      cost_usd: msg.cost_usd,
+      wall_ms: msg.wall_ms,
+      error: msg.error,
+      ended_at: now(),
+    });
+    const persona = this.personas.get(run.persona_id);
+    if (msg.session_id && persona) {
+      this.db
+        .prepare(
+          `INSERT INTO persona_sessions (persona_id, user_id, version, provider, session_id) VALUES (?,?,?,?,?)
+           ON CONFLICT(persona_id, user_id, version, provider) DO UPDATE SET session_id = excluded.session_id`,
+        )
+        .run(persona.id, run.user_id, persona.version, run.provider, msg.session_id);
+    }
+    const owner = this.threadOf(run.thread_id)?.user_id ?? run.user_id;
+    const body = msg.status === 'done' ? msg.text : msg.status === 'cancelled' ? 'Exécution interrompue.' : `Échec : ${msg.error ?? 'erreur inconnue'}`;
+    this.addMessage(
+      {
+        thread_id: run.thread_id,
+        from_kind: msg.status === 'done' ? 'persona' : 'system',
+        from_id: msg.status === 'done' ? run.persona_id : null,
+        text: body,
+        run_id: run.id,
+        meta: { tokens: msg.usage.input + msg.usage.output, usage: msg.usage, ms: msg.wall_ms, machine: uuid, effort: run.effort, model: run.model, provider: run.provider },
+      },
+      owner,
+    );
+    this.hub.broadcast({ type: 'machine.updated', machine: this.machines.get(uuid) });
+    void updated;
+    this.drainQueue();
+  }
+
+  private fail(run: RunRow, error: string): void {
+    this.setRun(run.id, { status: 'error', error, ended_at: now() });
+    this.addMessage({ thread_id: run.thread_id, from_kind: 'system', from_id: null, text: `Échec : ${error}`, run_id: run.id }, run.user_id);
+  }
+
+  // Un runner qui tombe laisse des exécutions orphelines : elles sont remises en file, jamais perdues en silence.
+  onRunnerGone(uuid: string, running: Iterable<string>): void {
+    for (const id of running) {
+      const run = this.getRun(id);
+      if (run && run.status === 'running') {
+        this.setRun(id, { status: 'queued', machine_uuid: null, started_at: null });
+        this.addMessage({ thread_id: run.thread_id, from_kind: 'system', from_id: null, text: 'La machine a perdu la connexion : la demande repart en file.', run_id: id }, run.user_id);
+      }
+    }
+    this.hub.broadcast({ type: 'machine.updated', machine: this.machines.get(uuid) });
+  }
+
+  cancel(runId: string): RunRow | null {
+    const run = this.getRun(runId);
+    if (!run) return null;
+    if (run.status === 'queued') {
+      const u = this.setRun(runId, { status: 'cancelled', ended_at: now() });
+      this.addMessage({ thread_id: run.thread_id, from_kind: 'system', from_id: null, text: 'Demande annulée avant exécution.', run_id: runId }, run.user_id);
+      return u;
+    }
+    if (run.status === 'running' && run.machine_uuid) this.hub.sendRunner(run.machine_uuid, { type: 'run.cancel', run_id: runId });
+    return run;
+  }
+
+  // ---- consommation ---------------------------------------------------------------------------------------------------
+
+  usage(sinceMs: number): unknown {
+    const rows = this.db
+      .prepare("SELECT persona_id, provider, user_id, machine_uuid, usage, cost_usd, wall_ms, created_at FROM runs WHERE created_at >= ? AND status IN ('done','error','cancelled')")
+      .all(sinceMs) as Array<Record<string, unknown>>;
+    const by = (key: string) => {
+      const acc: Record<string, { runs: number; tokens: number; machine_ms: number; cost_usd: number }> = {};
+      for (const r of rows) {
+        const k = String(r[key] ?? '—');
+        const u = parse<Usage | null>(r.usage as string | null, null);
+        const a = (acc[k] ??= { runs: 0, tokens: 0, machine_ms: 0, cost_usd: 0 });
+        a.runs++;
+        a.tokens += (u?.input ?? 0) + (u?.output ?? 0);
+        a.machine_ms += (r.wall_ms as number) ?? 0;
+        a.cost_usd += (r.cost_usd as number) ?? 0;
+      }
+      return acc;
+    };
+    return { since: sinceMs, runs: rows.length, by_persona: by('persona_id'), by_provider: by('provider'), by_user: by('user_id'), by_machine: by('machine_uuid') };
+  }
+}

@@ -1,0 +1,22 @@
+# Experte UI : composants, mise en page, accessibilité.
+id: ines
+name: Inès
+aliases: [ui]
+role: experte UI
+version: 1
+provider: agy
+model: null   # défaut d'Antigravity ; fixer un slug listé par `agy models`
+effort: medium
+effort_bounds: [low, high]
+access: write
+paths: [ui/]
+allowed_commands: []
+placement: {}   # n'importe quelle machine éligible
+prompt: prompts/experte-ui.md
+review_by: remi
+budget:
+  tokens_per_day: 3000000
+  usd_equiv_per_day: 20
+  usd_equiv_per_task: 3
+# Icône AgentAI (bibliothèque du cockpit, 32 icônes, 9 couleurs)
+icone: {id: ui, couleur: magenta}

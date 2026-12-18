@@ -1,0 +1,57 @@
+{
+  "lot": {
+    "id": "L1",
+    "title": "Runner v0",
+    "goal": "Un runner Linux x86_64 s'enrôle, reçoit un run.start et renvoie un run.ended valide.",
+    "is_new": true
+  },
+  "summary": "Hugo fige le protocole, Léa code le runner et l'adaptateur Claude, Yann et Rémi relisent. Quatre tâches, environ 9 h de charge humaine équivalente.",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "ADR du protocole runner v1",
+      "brief": "Rédige l'ADR du protocole entre cockpit et runner : transport WebSocket TLS sortant, messages typés, numéros de séquence, rejeu après coupure, version de protocole.",
+      "acceptance": ["ADR docs/adr/0001-protocole-runner.md présent", "Chaque message a un exemple JSON"],
+      "assignee": "hugo",
+      "effort": "xhigh",
+      "depends_on": [],
+      "estimate_human_h": 3,
+      "needs_review": false
+    },
+    {
+      "id": "T2",
+      "title": "Enrôlement et canal WebSocket",
+      "brief": "Implémente runner enroll et la connexion : clé ed25519 générée localement, défi signé, heartbeat toutes les 15 s.",
+      "acceptance": ["runner enroll stocke la clé privée en 0600", "Le heartbeat apparaît côté cockpit de test", "Tests d'intégration verts"],
+      "assignee": "lea",
+      "effort": "high",
+      "depends_on": ["T1"],
+      "estimate_human_h": 4,
+      "needs_review": true
+    },
+    {
+      "id": "T3",
+      "title": "Revue de sécurité de l'enrôlement",
+      "brief": "Relis l'enrôlement et le canal : stockage de la clé, rejeu de défi, expiration du jeton, validation des messages entrants.",
+      "acceptance": ["Constats classés par gravité", "Aucun constat bloquant ouvert"],
+      "assignee": "yann",
+      "effort": "high",
+      "depends_on": ["T2"],
+      "estimate_human_h": 1.5,
+      "needs_review": false
+    },
+    {
+      "id": "T4",
+      "title": "Revue de code de l'enrôlement",
+      "brief": "Relis la branche de T2 : critères d'acceptation, tests, respect de l'ADR 0001.",
+      "acceptance": ["Verdict rendu", "Constats avec fichier et ligne"],
+      "assignee": "remi",
+      "effort": "medium",
+      "depends_on": ["T2"],
+      "estimate_human_h": 0.5,
+      "needs_review": false
+    }
+  ],
+  "risks": ["Le format stream-json de claude peut évoluer : prévoir des fichiers de test enregistrés."],
+  "questions_for_dp": ["Le cockpit de test tourne-t-il sur ta machine ou sur un serveur du VPN ?"]
+}

@@ -1,0 +1,314 @@
+import { join } from 'node:path';
+import cors from '@fastify/cors';
+import fastifyStatic from '@fastify/static';
+import websocket from '@fastify/websocket';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { Auth, type Role, bearer, passwordProblem, requireRole } from './auth.ts';
+import { type Config, loadConfig } from './config.ts';
+import { type Db, now, openDb } from './db.ts';
+import { Hub } from './hub.ts';
+import { Machines } from './machines.ts';
+import { type Persona, Personas } from './personas.ts';
+import { PROTOCOL_VERSION, type RunnerToServer } from './protocol.ts';
+import { Runs } from './runs.ts';
+
+export interface App {
+  fastify: FastifyInstance;
+  config: Config;
+  db: Db;
+  auth: Auth;
+  hub: Hub;
+  machines: Machines;
+  personas: Personas;
+  runs: Runs;
+  close(): Promise<void>;
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
+  const config = loadConfig(process.env, overrides);
+  const db = openDb(config.dataDir === ':memory:' ? ':memory:' : join(config.dataDir, 'stt.db'));
+  const hub = new Hub();
+  const auth = new Auth(db, config.sessionHours);
+  const machines = new Machines(db, hub, config.enrollmentHours);
+  const personas = new Personas(db, config.packDir);
+  personas.seedIfEmpty();
+  const runs = new Runs(db, hub, machines, personas);
+
+  const fastify = Fastify({ logger: process.env.STT_LOG === '1' ? { level: 'info' } : false, bodyLimit: 1_000_000 });
+  fastify.decorateRequest('user', null);
+
+  // CORS : les webviews Tauri n'ont pas la même origine que le serveur. Les jetons voyagent dans l'en-tête Authorization,
+  // jamais dans des cookies, donc aucun risque de requête forgée depuis un autre site.
+  await fastify.register(cors, {
+    origin: (origin, cb) => cb(null, !origin || config.corsOrigins.includes(origin) || config.corsOrigins.includes('*')),
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Authorization', 'Content-Type'],
+    maxAge: 600,
+  });
+  await fastify.register(websocket, { options: { maxPayload: 4 * 1024 * 1024 } });
+
+  const user = requireRole(auth);
+  const admin = requireRole(auth, 'admin');
+  const supervisor = requireRole(auth, 'superviseur');
+
+  // ---- public -------------------------------------------------------------------------------------------------------------
+  fastify.get('/api/v1/info', async () => ({
+    name: 'stt-cockpit',
+    version: config.version,
+    protocol: PROTOCOL_VERSION,
+    setup_required: auth.userCount() === 0,
+  }));
+
+  fastify.post<{ Body: { email: string; name: string; password: string } }>('/api/v1/setup', async (req, reply) => {
+    if (auth.userCount() > 0) return reply.code(409).send({ error: 'already_setup', message: 'Le serveur est déjà initialisé.' });
+    const b = req.body ?? ({} as never);
+    if (!EMAIL.test(b.email ?? '') || !b.name) return reply.code(400).send({ error: 'invalid', message: 'E-mail et nom requis.' });
+    const problem = passwordProblem(b.password ?? '');
+    if (problem) return reply.code(400).send({ error: 'weak_password', message: problem });
+    const u = await auth.createUser({ email: b.email, name: b.name, role: 'admin', password: b.password });
+    return reply.code(201).send({ user: u });
+  });
+
+  fastify.post<{ Body: { email: string; password: string } }>('/api/v1/auth/login', async (req, reply) => {
+    const b = req.body ?? ({} as never);
+    const res = await auth.login(String(b.email ?? ''), String(b.password ?? ''));
+    if (!res) return reply.code(401).send({ error: 'bad_credentials', message: 'Identifiants incorrects.' });
+    return res;
+  });
+  fastify.post('/api/v1/auth/logout', { preHandler: user }, async (req) => {
+    const t = bearer(req);
+    if (t) auth.logout(t);
+    return { ok: true };
+  });
+  fastify.get('/api/v1/auth/me', { preHandler: user }, async (req) => ({ user: req.user }));
+
+  // ---- utilisateurs (admin) ---------------------------------------------------------------------------------------------
+  fastify.get('/api/v1/users', { preHandler: admin }, async () => ({
+    users: db.prepare('SELECT id, email, name, role, status, created_at FROM users ORDER BY created_at').all(),
+  }));
+  fastify.post<{ Body: { email: string; name: string; role: Role; password: string } }>('/api/v1/users', { preHandler: admin }, async (req, reply) => {
+    const b = req.body ?? ({} as never);
+    if (!EMAIL.test(b.email ?? '') || !b.name || !['user', 'superviseur', 'admin'].includes(b.role)) return reply.code(400).send({ error: 'invalid', message: 'E-mail, nom et rôle valides requis.' });
+    const problem = passwordProblem(b.password ?? '');
+    if (problem) return reply.code(400).send({ error: 'weak_password', message: problem });
+    try {
+      return reply.code(201).send({ user: await auth.createUser(b) });
+    } catch {
+      return reply.code(409).send({ error: 'exists', message: 'Cet e-mail est déjà utilisé.' });
+    }
+  });
+  fastify.patch<{ Params: { id: string }; Body: { role?: Role; status?: string } }>('/api/v1/users/:id', { preHandler: admin }, async (req, reply) => {
+    const { role, status } = req.body ?? {};
+    if (req.params.id === req.user!.id && (role && role !== 'admin' || status && status !== 'actif')) return reply.code(400).send({ error: 'self', message: 'Tu ne peux pas retirer tes propres droits.' });
+    if (role) db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, req.params.id);
+    if (status) db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, req.params.id);
+    return { ok: true };
+  });
+
+  // ---- personas -------------------------------------------------------------------------------------------------------------
+  fastify.get<{ Querystring: { archived?: string } }>('/api/v1/personas', { preHandler: user }, async (req) => ({ personas: personas.list(req.query.archived === '1') }));
+  fastify.post<{ Body: Persona }>('/api/v1/personas', { preHandler: admin }, async (req, reply) => {
+    const p = req.body;
+    delete (p as { status?: string } | undefined)?.status;
+    if (personas.get(p?.id)) return reply.code(409).send({ error: 'exists', message: 'Cet identifiant est déjà pris.' });
+    const problems = personas.check(p);
+    if (problems.length) return reply.code(400).send({ error: 'invalid', message: problems.join(' ; ') });
+    personas.save(p);
+    hub.broadcast({ type: 'persona.updated', persona: p });
+    return reply.code(201).send({ persona: p });
+  });
+  fastify.put<{ Params: { id: string }; Body: Persona }>('/api/v1/personas/:id', { preHandler: admin }, async (req, reply) => {
+    const cur = personas.get(req.params.id);
+    if (!cur) return reply.code(404).send({ error: 'not_found', message: 'Persona inconnue.' });
+    const next = { ...req.body, id: cur.id } as Persona;
+    delete (next as { status?: string }).status; // l'état (active/archived) se change par /archive et /restore
+    // Une nouvelle version de fiche ouvre une nouvelle session chez le fournisseur.
+    const changed = ['provider', 'model', 'prompt', 'role'].some((k) => (cur as never)[k] !== (next as never)[k]);
+    next.version = changed ? cur.version + 1 : cur.version;
+    const problems = personas.check(next);
+    if (problems.length) return reply.code(400).send({ error: 'invalid', message: problems.join(' ; ') });
+    personas.save(next, cur.status);
+    hub.broadcast({ type: 'persona.updated', persona: next });
+    return { persona: next };
+  });
+  fastify.post<{ Params: { id: string; action: string } }>('/api/v1/personas/:id/:action', { preHandler: admin }, async (req, reply) => {
+    if (!personas.get(req.params.id)) return reply.code(404).send({ error: 'not_found', message: 'Persona inconnue.' });
+    if (req.params.action === 'archive') personas.setStatus(req.params.id, 'archived');
+    else if (req.params.action === 'restore') personas.setStatus(req.params.id, 'active');
+    else return reply.code(404).send({ error: 'not_found', message: 'Action inconnue.' });
+    return { persona: personas.get(req.params.id) };
+  });
+
+  // ---- machines ---------------------------------------------------------------------------------------------------------------
+  fastify.get('/api/v1/machines', { preHandler: user }, async () => ({ machines: machines.list() }));
+  fastify.post<{ Body: { label?: string } }>('/api/v1/machines/enrollments', { preHandler: admin }, async (req, reply) => {
+    const e = machines.createEnrollment(req.user!.id, req.body?.label ?? null);
+    return reply.code(201).send(e);
+  });
+  fastify.patch<{ Params: { uuid: string }; Body: { name?: string; owner_id?: string | null; reserved?: boolean; slots?: number; labels?: string[] } }>(
+    '/api/v1/machines/:uuid',
+    { preHandler: admin },
+    async (req, reply) => {
+      const m = machines.update(req.params.uuid, req.body ?? {});
+      if (!m) return reply.code(404).send({ error: 'not_found', message: 'Machine inconnue.' });
+      hub.broadcast({ type: 'machine.updated', machine: m });
+      runs.drainQueue();
+      return { machine: m };
+    },
+  );
+  fastify.delete<{ Params: { uuid: string } }>('/api/v1/machines/:uuid', { preHandler: admin }, async (req, reply) => {
+    return machines.revoke(req.params.uuid) ? { ok: true } : reply.code(404).send({ error: 'not_found', message: 'Machine inconnue.' });
+  });
+
+  // ---- fils, messages, exécutions ------------------------------------------------------------------------------------------
+  const ownThread = (id: string, u: { id: string; role: string }) => {
+    const t = runs.threadOf(id);
+    return t && (t.user_id === u.id || u.role === 'admin') ? t : null;
+  };
+  fastify.get('/api/v1/threads', { preHandler: user }, async (req) => ({ threads: runs.listThreads(req.user!.id, false) }));
+  fastify.post<{ Body: { persona_id?: string | null; title?: string } }>('/api/v1/threads', { preHandler: user }, async (req, reply) => {
+    const pid = req.body?.persona_id ?? null;
+    if (pid && !personas.get(pid)) return reply.code(400).send({ error: 'invalid', message: 'Persona inconnue.' });
+    const title = req.body?.title?.trim() || (pid ? `Fil privé · ${personas.get(pid)!.name}` : 'Nouveau fil');
+    return reply.code(201).send({ thread: runs.createThread(req.user!.id, pid, title) });
+  });
+  fastify.get<{ Params: { id: string } }>('/api/v1/threads/:id/messages', { preHandler: user }, async (req, reply) => {
+    if (!ownThread(req.params.id, req.user!)) return reply.code(404).send({ error: 'not_found', message: 'Fil introuvable.' });
+    return { messages: runs.messages(req.params.id) };
+  });
+  fastify.post<{ Params: { id: string }; Body: { text: string } }>('/api/v1/threads/:id/messages', { preHandler: user }, async (req, reply) => {
+    const t = ownThread(req.params.id, req.user!);
+    if (!t) return reply.code(404).send({ error: 'not_found', message: 'Fil introuvable.' });
+    const text = String(req.body?.text ?? '').trim();
+    if (!text) return reply.code(400).send({ error: 'invalid', message: 'Message vide.' });
+    if (text.length > 100_000) return reply.code(413).send({ error: 'too_large', message: 'Message trop long.' });
+    const res = runs.postUserMessage(req.user!.id, t.id, text, t.user_id);
+    return reply.code(201).send(res);
+  });
+  fastify.get<{ Params: { id: string } }>('/api/v1/runs/:id', { preHandler: user }, async (req, reply) => {
+    const r = runs.getRun(req.params.id);
+    if (!r || (r.user_id !== req.user!.id && req.user!.role !== 'admin')) return reply.code(404).send({ error: 'not_found', message: 'Exécution introuvable.' });
+    return { run: r, events: runs.events(r.id) };
+  });
+  fastify.post<{ Params: { id: string } }>('/api/v1/runs/:id/cancel', { preHandler: user }, async (req, reply) => {
+    const r = runs.getRun(req.params.id);
+    if (!r || (r.user_id !== req.user!.id && req.user!.role !== 'admin')) return reply.code(404).send({ error: 'not_found', message: 'Exécution introuvable.' });
+    return { run: runs.cancel(r.id) };
+  });
+  fastify.get<{ Querystring: { days?: string } }>('/api/v1/usage', { preHandler: supervisor }, async (req) => {
+    const days = Math.min(365, Math.max(1, Number(req.query.days ?? 7)));
+    return runs.usage(now() - days * 86400_000);
+  });
+
+  // ---- WebSocket clients (navigateur, Tauri) --------------------------------------------------------------------------------
+  fastify.get<{ Querystring: { token?: string } }>('/ws/client', { websocket: true }, (socket, req) => {
+    const u = auth.userFromToken(req.query.token);
+    if (!u) {
+      socket.close(4401, 'unauthenticated');
+      return;
+    }
+    const conn = { socket, userId: u.id, role: u.role };
+    hub.clients.add(conn);
+    socket.send(JSON.stringify({ type: 'hello', user: u, protocol: PROTOCOL_VERSION }));
+    socket.on('close', () => hub.clients.delete(conn));
+    socket.on('error', () => hub.clients.delete(conn));
+  });
+
+  // ---- WebSocket runners ---------------------------------------------------------------------------------------------------------
+  fastify.get('/ws/runner', { websocket: true }, (socket, req) => {
+    const token = bearer(req) ?? '';
+    let uuid: string | null = null;
+    const timer = setTimeout(() => {
+      if (!uuid) socket.close(4400, 'hello attendu');
+    }, 10_000);
+
+    socket.on('message', (raw) => {
+      let msg: RunnerToServer;
+      try {
+        msg = JSON.parse(raw.toString()) as RunnerToServer;
+      } catch {
+        socket.close(4400, 'JSON invalide');
+        return;
+      }
+      if (!uuid) {
+        if (msg.type !== 'hello') return socket.close(4400, 'hello attendu');
+        if (msg.protocol !== PROTOCOL_VERSION) {
+          socket.send(JSON.stringify({ type: 'reject', reason: `Protocole ${msg.protocol} non pris en charge (serveur : ${PROTOCOL_VERSION}).` }));
+          return socket.close(4426, 'protocole');
+        }
+        let machineToken: string | null = null;
+        if (token.startsWith('sttj_')) {
+          machineToken = machines.enroll(token, msg);
+          if (!machineToken) {
+            socket.send(JSON.stringify({ type: 'reject', reason: "Jeton d'enrôlement invalide, expiré ou déjà utilisé." }));
+            return socket.close(4401, 'enrôlement');
+          }
+        } else if (!machines.authenticate(msg.uuid, token)) {
+          socket.send(JSON.stringify({ type: 'reject', reason: 'Jeton de machine invalide.' }));
+          return socket.close(4401, 'authentification');
+        }
+        uuid = msg.uuid;
+        clearTimeout(timer);
+        // Une seule connexion par machine : la nouvelle remplace l'ancienne.
+        const old = hub.runners.get(uuid);
+        if (old) old.socket.close(4409, 'remplacée');
+        machines.touch(uuid, msg);
+        hub.runners.set(uuid, { uuid, name: msg.name, socket, labels: msg.labels, slots: msg.slots, harnesses: msg.harnesses, running: new Set(), lastSeen: now() });
+        socket.send(JSON.stringify({ type: 'welcome', machine_uuid: uuid, machine_token: machineToken, heartbeat_s: config.heartbeatSeconds }));
+        hub.broadcast({ type: 'machine.updated', machine: machines.get(uuid) });
+        runs.drainQueue();
+        return;
+      }
+      const conn = hub.runners.get(uuid);
+      if (!conn || conn.socket !== socket) return;
+      conn.lastSeen = now();
+      if (msg.type === 'heartbeat') {
+        // Le runner est la source de vérité sur ce qui tourne chez lui.
+        for (const id of [...conn.running]) if (!msg.running.includes(id)) conn.running.delete(id);
+      } else if (msg.type === 'run.event') runs.onEvent(uuid, msg);
+      else if (msg.type === 'run.ended') runs.onEnded(uuid, msg);
+    });
+
+    const gone = () => {
+      clearTimeout(timer);
+      if (!uuid) return;
+      const conn = hub.runners.get(uuid);
+      if (conn && conn.socket === socket) {
+        hub.runners.delete(uuid);
+        runs.onRunnerGone(uuid, conn.running);
+      }
+    };
+    socket.on('close', gone);
+    socket.on('error', gone);
+  });
+
+  // ---- interface web ------------------------------------------------------------------------------------------------------------------
+  if (config.webDir) await fastify.register(fastifyStatic, { root: config.webDir, wildcard: false, index: 'index.html' });
+  fastify.setNotFoundHandler((req, reply) => {
+    if (req.url.startsWith('/api/')) return reply.code(404).send({ error: 'not_found', message: 'Route inconnue.' });
+    return reply.code(404).send('Introuvable');
+  });
+
+  const purge = setInterval(() => auth.purgeExpired(), 3600_000);
+  purge.unref();
+
+  return {
+    fastify,
+    config,
+    db,
+    auth,
+    hub,
+    machines,
+    personas,
+    runs,
+    async close() {
+      clearInterval(purge);
+      for (const r of hub.runners.values()) r.socket.close(1001, 'arrêt');
+      for (const c of hub.clients) c.socket.close(1001, 'arrêt');
+      await fastify.close();
+      db.close();
+    },
+  };
+}

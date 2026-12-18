@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["runner"]
+# L'application Tauri a son propre workspace : elle exige WebKitGTK sous Linux et n'a pas à bloquer le build du runner.
+exclude = ["desktop/src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"

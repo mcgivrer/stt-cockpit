@@ -1,0 +1,68 @@
+# Réserve de prénoms pour la proposition de prénom d'une nouvelle persona.
+# Le cockpit en tire un prénom et trois alternatives, en écartant (casse et accents ignorés) :
+#   - les prénoms et alias des personas existantes, archivées comprises ;
+#   - les prénoms des utilisateurs du cockpit ;
+#   - si possible, les initiales déjà prises, pour garder l'autocomplétion de @ rapide.
+# Liste volontairement variée et mixte ; à compléter librement.
+
+prenoms:
+  - Adèle
+  - Aïcha
+  - Alix
+  - Amir
+  - Anouk
+  - Arthur
+  - Aurèle
+  - Basile
+  - Bastien
+  - Bérénice
+  - Capucine
+  - Céleste
+  - Chloé
+  - Clément
+  - Coline
+  - Dalia
+  - Diane
+  - Elio
+  - Elsa
+  - Émeric
+  - Enzo
+  - Ewan
+  - Farah
+  - Félix
+  - Gaspard
+  - Hana
+  - Ilyes
+  - Iris
+  - Jade
+  - Jules
+  - Kenza
+  - Lina
+  - Lou
+  - Louna
+  - Malik
+  - Manon
+  - Marius
+  - Maya
+  - Mila
+  - Naël
+  - Noé
+  - Ophélie
+  - Paloma
+  - Quentin
+  - Rayan
+  - Romane
+  - Sacha
+  - Salomé
+  - Samir
+  - Soline
+  - Tess
+  - Théo
+  - Timothée
+  - Valentin
+  - Victoire
+  - Wassim
+  - Yanis
+  - Yasmine
+  - Zélie
+  - Zoé

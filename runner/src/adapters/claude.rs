@@ -1,0 +1,154 @@
+//! Claude Code : `claude -p --output-format stream-json --verbose`.
+//! Le runner choisit l'UUID de session au premier tour (`--session-id`) et reprend avec `--resume`.
+
+use super::{json_line, u64_at, Acc, Adapter, BuildCtx, Event, Invocation};
+use crate::protocol::RunStart;
+use serde_json::json;
+
+pub struct Claude;
+
+impl Adapter for Claude {
+    fn provider(&self) -> &'static str {
+        "claude"
+    }
+    fn default_binary(&self) -> &'static str {
+        "claude"
+    }
+    fn models(&self) -> Vec<String> {
+        vec!["opus".into(), "sonnet".into(), "haiku".into()]
+    }
+
+    fn build(&self, req: &RunStart, ctx: &BuildCtx) -> Invocation {
+        let mut inv = Invocation { program: ctx.binary.clone(), cwd: ctx.workdir.clone(), ..Default::default() };
+        let a = &mut inv.args;
+        a.extend(["-p", "--output-format", "stream-json", "--verbose"].map(String::from));
+        match &req.session_id {
+            Some(id) => {
+                a.extend(["--resume".into(), id.clone()]);
+                inv.session_id = Some(id.clone());
+            }
+            None => {
+                let id = uuid::Uuid::new_v4().to_string();
+                a.extend(["--session-id".into(), id.clone()]);
+                inv.session_id = Some(id);
+                // Claude enregistre ce prompt au premier tour : une nouvelle version de fiche ouvre donc une nouvelle session.
+                if !req.system_prompt.trim().is_empty() {
+                    let f = ctx.tmp.join(format!("stt-prompt-{}.md", req.run_id));
+                    if std::fs::write(&f, &req.system_prompt).is_ok() {
+                        a.extend(["--append-system-prompt-file".into(), f.to_string_lossy().into_owned()]);
+                        inv.temp_files.push(f);
+                    }
+                }
+            }
+        }
+        if let Some(m) = &req.model {
+            a.extend(["--model".into(), m.clone()]);
+        }
+        a.extend(["--effort".into(), req.effort.clone()]);
+        if let Some(usd) = req.max_usd {
+            a.extend(["--max-budget-usd".into(), format!("{usd}")]);
+        }
+        match req.access.as_str() {
+            "read-only" => a.extend(["--disallowedTools", "Edit,Write,NotebookEdit", "--permission-mode", "dontAsk"].map(String::from)),
+            _ => a.extend(["--permission-mode", "acceptEdits"].map(String::from)),
+        }
+        a.push(req.prompt.clone());
+        inv
+    }
+
+    fn parse_line(&self, line: &str, acc: &mut Acc) -> Vec<Event> {
+        let Some(v) = json_line(line) else { return vec![("raw", json!(line))] };
+        let mut out: Vec<Event> = vec![];
+        match v.get("type").and_then(|t| t.as_str()) {
+            Some("system") => {
+                if let Some(id) = v.get("session_id").and_then(|x| x.as_str()) {
+                    acc.session_id = Some(id.to_string());
+                }
+                out.push(("status", json!({"stage": "init", "model": v.get("model")})));
+            }
+            Some("assistant") => {
+                if let Some(blocks) = v.pointer("/message/content").and_then(|c| c.as_array()) {
+                    for b in blocks {
+                        match b.get("type").and_then(|t| t.as_str()) {
+                            Some("text") => {
+                                let t = b.get("text").and_then(|x| x.as_str()).unwrap_or("");
+                                acc.text.push_str(t);
+                                out.push(("text", json!(t)));
+                            }
+                            Some("tool_use") => out.push(("tool", json!({"name": b.get("name"), "input": b.get("input")}))),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            Some("result") => {
+                acc.session_id = v.get("session_id").and_then(|x| x.as_str()).map(String::from).or(acc.session_id.take());
+                acc.final_text = v.get("result").and_then(|x| x.as_str()).map(String::from);
+                acc.cost_usd = v.get("total_cost_usd").and_then(|x| x.as_f64());
+                if let Some(u) = v.get("usage") {
+                    // Chez Anthropic, input_tokens exclut le cache : le harness définit input comme l'entrée totale.
+                    let cache_read = u64_at(u, "cache_read_input_tokens");
+                    let cache_write = u64_at(u, "cache_creation_input_tokens");
+                    acc.usage.input = u64_at(u, "input_tokens") + cache_read + cache_write;
+                    acc.usage.cached_input = cache_read;
+                    acc.usage.cache_write = cache_write;
+                    acc.usage.output = u64_at(u, "output_tokens");
+                }
+                // Sur une reprise, Claude rapporte le coût de toute la conversation.
+                acc.usage_cumulative = true;
+                if v.get("is_error").and_then(|x| x.as_bool()).unwrap_or(false) {
+                    acc.error = Some(acc.final_text.clone().unwrap_or_else(|| "Claude Code a signalé une erreur.".into()));
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{test_ctx, test_req};
+    use super::*;
+
+    #[test]
+    fn first_turn_picks_session_and_prompt_file() {
+        let inv = Claude.build(&test_req("claude"), &test_ctx());
+        assert_eq!(inv.args[0], "-p");
+        let i = inv.args.iter().position(|a| a == "--session-id").unwrap();
+        assert_eq!(inv.args[i + 1], inv.session_id.clone().unwrap());
+        assert!(inv.args.contains(&"--append-system-prompt-file".to_string()));
+        assert!(inv.args.windows(2).any(|w| w == ["--effort", "high"]));
+        assert!(inv.args.windows(2).any(|w| w == ["--permission-mode", "acceptEdits"]));
+        assert_eq!(inv.args.last().unwrap(), "fais le test");
+        for f in inv.temp_files {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+
+    #[test]
+    fn next_turn_resumes_and_read_only_blocks_writes() {
+        let mut req = test_req("claude");
+        req.session_id = Some("abc".into());
+        req.access = "read-only".into();
+        let inv = Claude.build(&req, &test_ctx());
+        assert!(inv.args.windows(2).any(|w| w == ["--resume", "abc"]));
+        assert!(!inv.args.contains(&"--append-system-prompt-file".to_string()));
+        assert!(inv.args.contains(&"--disallowedTools".to_string()));
+    }
+
+    #[test]
+    fn parses_stream_and_counts_cache_in_input() {
+        let mut acc = Acc::default();
+        Claude.parse_line(r#"{"type":"system","subtype":"init","session_id":"s1"}"#, &mut acc);
+        let ev = Claude.parse_line(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Bonjour"},{"type":"tool_use","name":"Read","input":{}}]}}"#, &mut acc);
+        assert_eq!(ev.len(), 2);
+        Claude.parse_line(
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"Fini","session_id":"s1","total_cost_usd":0.5,"usage":{"input_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":5,"output_tokens":7}}"#,
+            &mut acc,
+        );
+        assert_eq!(acc.final_text.as_deref(), Some("Fini"));
+        assert_eq!((acc.usage.input, acc.usage.cached_input, acc.usage.cache_write, acc.usage.output), (115, 100, 5, 7));
+        assert!(acc.usage_cumulative && acc.error.is_none());
+    }
+}

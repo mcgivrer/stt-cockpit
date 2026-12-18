@@ -1,0 +1,16 @@
+{
+  "name": "stt-cockpit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cockpit STT : serveur, runners Rust, application Tauri et interface web pour piloter une équipe de personas IA sur un parc de machines",
+  "license": "UNLICENSED",
+  "workspaces": ["server", "pack"],
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "server": "npm run start -w server",
+    "dev": "npm run dev -w server",
+    "test": "npm test -w server",
+    "typecheck": "npm run typecheck -w server",
+    "validate:pack": "npm run validate -w pack"
+  }
+}

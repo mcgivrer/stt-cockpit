@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Page de connexion locale et interface servie par le serveur du cockpit",
+  "windows": ["main"],
+  "remote": { "urls": ["http://*", "https://*"] },
+  "permissions": ["core:default"]
+}

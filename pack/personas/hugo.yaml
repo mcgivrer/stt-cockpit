@@ -1,0 +1,21 @@
+# Architecte : conçoit, compare les options, consigne les décisions en ADR.
+id: hugo
+name: Hugo
+aliases: [archi]
+role: architecte
+version: 1
+provider: claude
+model: opus
+effort: xhigh
+effort_bounds: [high, max]
+access: docs-only
+paths: [docs/adr/, docs/architecture/]
+placement: {}   # n'importe quelle machine éligible
+prompt: prompts/architecte.md
+review_by: null   # les ADR sont validés par le DP
+budget:
+  tokens_per_day: 3000000
+  usd_equiv_per_day: 25
+  usd_equiv_per_task: 5
+# Icône AgentAI (bibliothèque du cockpit, 32 icônes, 9 couleurs)
+icone: {id: architecture, couleur: violet}

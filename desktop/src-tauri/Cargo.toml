@@ -1,0 +1,24 @@
+# Application de bureau STT Cockpit (Tauri 2). Workspace séparé : elle exige WebKitGTK sous Linux (libwebkit2gtk-4.1-dev)
+# et ne doit pas gêner la compilation du runner.
+[workspace]
+
+[package]
+name = "stt-cockpit-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "Client de bureau du cockpit STT : se connecte à un serveur distant, ou lance le serveur en local"
+
+[lib]
+name = "stt_cockpit_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["process", "time"] }
+url = "2"

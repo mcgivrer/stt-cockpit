@@ -1,0 +1,118 @@
+# Gabarits de commande par CLI, lus par les adaptateurs du runner.
+# Les {variables} sont remplacées à l'exécution. Un bloc dont une variable vaut null est omis
+# (par exemple `model` quand la fiche a `model: null`).
+# Drapeaux relevés dans la documentation des CLI le 2026-12-17 ; les tests de contrat les revérifient
+# à chaque nouvelle version de CLI.
+
+claude:
+  binary: claude
+  effort_map: { low: low, medium: medium, high: high, xhigh: xhigh, max: max }
+  args:
+    base: [-p, --output-format, stream-json, --verbose]
+    # Premier tour : le runner choisit l'UUID et passe le prompt composé (_commun.md + rôle).
+    # Claude enregistre ce prompt au premier tour : une nouvelle version de fiche ouvre une nouvelle session.
+    first_turn: [--session-id, "{session_id}", --append-system-prompt-file, "{prompt_file}"]
+    next_turn: [--resume, "{session_id}"]
+    model: [--model, "{model}"]
+    effort: [--effort, "{effort}"]
+    structured: [--json-schema, "{schema_json}"]   # résultat dans structured_output du message result
+    budget: [--max-budget-usd, "{usd}"]
+    prompt: ["{prompt}"]
+  access:
+    read-only: [--disallowedTools, "Edit,Write,NotebookEdit", --permission-mode, dontAsk]
+    docs-only: [--permission-mode, acceptEdits]
+    write: [--permission-mode, acceptEdits]
+  allowed_commands: { flag: --allowedTools, pattern: "Bash({command} *)" }
+  session_id: preassigned
+  usage:
+    source: result message (usage, total_cost_usd)
+    cumulative_on_resume: true     # le runner calcule le delta par session
+  stop_signals: [SIGINT, SIGTERM]  # SIGINT termine le tour ; SIGTERM seul laisse le tour inachevé (code 143)
+  notes:
+    - "Ne pas utiliser --bare en mode abonnement : il ignore la connexion et exige une clé API."
+    - "Sans --bare, claude -p exécute les hooks et serveurs MCP du projet : n'opérer que dans des dépôts autorisés."
+
+codex:
+  binary: codex
+  effort_map: { low: low, medium: medium, high: high, xhigh: xhigh, max: xhigh }
+  args:
+    base: [exec, --json]
+    model: [-m, "{model}"]
+    effort: [-c, "model_reasoning_effort={effort}"]
+    # Les options se placent avant `resume`. La reprise réutilise le répertoire et la sandbox de la session.
+    first_turn: [-C, "{workdir}", --sandbox, "{sandbox}"]
+    next_turn: [resume, "{session_id}"]
+    structured: [--output-schema, "{schema_file}", -o, "{output_file}"]
+    prompt: ["{prompt}"]
+  access:
+    read-only: { sandbox: read-only }
+    docs-only: { sandbox: workspace-write }
+    write: { sandbox: workspace-write }
+  session_id: from_event thread.started.thread_id
+  usage:
+    source: turn.completed.usage (input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens, reasoning_output_tokens)
+    cumulative_on_resume: false
+    convention: cached et reasoning sont inclus dans input et output
+  persona_prompt: AGENTS.md du worktree + préambule au premier tour
+  stop_signals: [SIGINT, SIGTERM]
+
+agy:
+  binary: agy
+  effort_map: { low: low, medium: medium, high: high, xhigh: xhigh, max: max }
+  args:
+    base: [-p, "{prompt}", --output-format, stream-json]
+    model: [--model, "{model}"]          # un modèle inconnu fait échouer la commande
+    effort: [--effort, "{effort}"]
+    next_turn: [--conversation, "{session_id}"]
+    structured: [--json-schema, "{schema_file}"]
+    timeout: [--print-timeout, "{timeout}"]
+  access:
+    read-only: [--sandbox]
+    docs-only: [--sandbox]
+    write: [--sandbox]
+  session_id: from_event result.conversation_id
+  usage:
+    source: result.usage (input_tokens, output_tokens, thinking_tokens, cache_read_tokens, total_tokens)
+    cumulative_on_resume: true           # cumulatif dans une session multi-tours : le runner calcule le delta
+    convention: à fixer par les tests de contrat
+  timing: result.duration_seconds
+  persona_prompt: AGENTS.md du répertoire + préambule (aucun drapeau de prompt système documenté)
+  auth: première connexion interactive requise sur chaque machine
+  stop_signals: [SIGINT, SIGTERM]
+
+vibe:   # Mistral Vibe
+  binary: vibe
+  # Vibe n'expose pas de niveau d'effort : le runner le traduit en plafond de tours et de prix par exécution.
+  effort_map: { low: low, medium: medium, high: high, xhigh: high, max: high }
+  effort_budget:                     # valeurs de départ, à régler avec les tests de contrat
+    low:    { max_turns: 8,  max_price_usd: 0.5 }
+    medium: { max_turns: 20, max_price_usd: 1.5 }
+    high:   { max_turns: 40, max_price_usd: 4.0 }
+  args:
+    base: [--prompt, "{prompt}", --output, streaming, --workdir, "{workdir}"]
+    model: [--model, "{model}"]      # devstral-2 par défaut ; devstral-small-2 en option. À valider avec `vibe --help`.
+    next_turn: [--resume, "{session_id}"]
+    budget: [--max-turns, "{max_turns}", --max-price, "{usd}"]
+    auto_approve: [--auto-approve]   # obligatoire en headless, d'où le sandbox du worktree et la liste d'outils ci-dessous
+    tools: [--enabled-tools, "{tool}"]   # répété ; en mode --prompt, désactive tous les autres outils
+  access:
+    read-only: { enabled_tools: [read_file, grep, ls] }
+    docs-only: { enabled_tools: [read_file, grep, ls, write_file, search_replace] }
+    write: { enabled_tools: [read_file, grep, ls, write_file, search_replace, bash] }
+  structured: aucun drapeau documenté ; le prompt impose le schéma, le cockpit revalide la sortie
+  session_id: à fixer par les tests de contrat (flux streaming ou ~/.vibe)
+  usage:
+    source: messages du flux streaming (tokens et prix)
+    cumulative_on_resume: à fixer par les tests de contrat
+  persona_prompt: AGENTS.md du worktree + préambule au premier tour (ou prompt système personnalisé dans ~/.vibe/prompts/)
+  auth: MISTRAL_API_KEY dans l'environnement du runner, ou ~/.vibe/.env
+  trust: le dossier du worktree doit figurer dans ~/.vibe/trusted_folders.toml
+  stop_signals: [SIGINT, SIGTERM]
+
+ollama:   # lot 6
+  endpoint: http://localhost:11434/api/chat
+  think_map: { low: false, medium: true, high: true, xhigh: true, max: true }
+  usage:
+    source: prompt_eval_count, eval_count
+    durations_unit: ns
+  persona_prompt: message system

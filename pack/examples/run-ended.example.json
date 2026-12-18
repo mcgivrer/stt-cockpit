@@ -1,0 +1,33 @@
+{
+  "type": "run.ended",
+  "seq": 1842,
+  "run_id": "run_01JF8Q3T5V",
+  "task_id": "T2",
+  "persona": "lea",
+  "runner_id": "atelier",
+  "provider": "codex",
+  "model": "gpt-5.6",
+  "effort_requested": "high",
+  "effort_applied": "high",
+  "provider_session_id": "01999ce5-f229-7661-8570-53312bd47ea3",
+  "usage": {
+    "input": 184230,
+    "cached_input": 151040,
+    "cache_write": 0,
+    "output": 9120,
+    "reasoning": 3410,
+    "total": 193350,
+    "raw": { "input_tokens": 184230, "cached_input_tokens": 151040, "cache_write_input_tokens": 0, "output_tokens": 9120, "reasoning_output_tokens": 3410 }
+  },
+  "cost": { "usd_equiv": null, "source": "none" },
+  "timing": {
+    "started_at": "2026-12-18T09:12:04Z",
+    "ended_at": "2026-12-18T09:31:47Z",
+    "wall_ms": 1183000,
+    "api_ms": null,
+    "cpu_ms": 214000
+  },
+  "exit_code": 0,
+  "status": "ok",
+  "report": null
+}

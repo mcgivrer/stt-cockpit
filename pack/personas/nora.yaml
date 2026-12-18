@@ -1,0 +1,23 @@
+# Experte IoT : firmware, capteurs, protocoles ; tourne sur la machine où le matériel est branché.
+id: nora
+name: Nora
+aliases: [iot]
+role: experte IoT
+version: 1
+provider: agy
+model: null   # défaut d'Antigravity ; fixer un slug listé par `agy models`
+effort: high
+effort_bounds: [medium, xhigh]
+access: write
+paths: [firmware/, iot/]
+allowed_commands: []
+placement:
+  labels: [iot]
+prompt: prompts/experte-iot.md
+review_by: remi
+budget:
+  tokens_per_day: 3000000
+  usd_equiv_per_day: 20
+  usd_equiv_per_task: 4
+# Icône AgentAI (bibliothèque du cockpit, 32 icônes, 9 couleurs)
+icone: {id: iot, couleur: bleu}

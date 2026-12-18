@@ -1,0 +1,21 @@
+# Expert cybersécurité : revue de sécurité en lecture seule.
+id: yann
+name: Yann
+aliases: [secu, cyber]
+role: expert cybersécurité
+version: 1
+provider: claude
+model: opus
+effort: high
+effort_bounds: [medium, max]
+access: read-only
+paths: []
+placement: {}   # n'importe quelle machine éligible
+prompt: prompts/expert-cybersecurite.md
+review_by: null
+budget:
+  tokens_per_day: 2000000
+  usd_equiv_per_day: 15
+  usd_equiv_per_task: 3
+# Icône AgentAI (bibliothèque du cockpit, 32 icônes, 9 couleurs)
+icone: {id: securite, couleur: rouge}

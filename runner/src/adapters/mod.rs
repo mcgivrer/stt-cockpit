@@ -1,0 +1,148 @@
+//! Adaptateurs de CLI agentiques. Chaque adaptateur sait construire la commande headless d'un CLI et lire son flux de sortie.
+//! Les drapeaux suivent `pack/config/providers.yaml` ; les tests de contrat (dossier `fixtures/`) les revérifient à chaque version de CLI.
+
+mod agy;
+mod claude;
+mod codex;
+mod mock;
+mod vibe;
+
+use crate::protocol::{HarnessProbe, RunStart, Usage};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::Duration;
+use tokio::process::Command;
+
+/// Ce que le runner lance, prêt à l'exécution.
+#[derive(Debug, Clone, Default)]
+pub struct Invocation {
+    pub program: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub cwd: PathBuf,
+    /// Fichiers temporaires à supprimer après l'exécution (prompt système de Claude Code, par exemple).
+    pub temp_files: Vec<PathBuf>,
+    /// Identifiant de session connu avant le lancement (Claude Code l'impose, les autres le découvrent dans le flux).
+    pub session_id: Option<String>,
+}
+
+pub struct BuildCtx {
+    pub binary: String,
+    pub workdir: PathBuf,
+    pub tmp: PathBuf,
+}
+
+/// Ce que l'on retient du flux d'un CLI pendant l'exécution.
+#[derive(Debug, Default)]
+pub struct Acc {
+    pub session_id: Option<String>,
+    /// Texte accumulé au fil des messages de l'assistant.
+    pub text: String,
+    /// Texte final donné par le CLI : il l'emporte sur le texte accumulé.
+    pub final_text: Option<String>,
+    pub usage: Usage,
+    pub cost_usd: Option<f64>,
+    pub error: Option<String>,
+    /// Vrai quand l'usage rapporté cumule toute la session : le runner n'en remonte que le delta.
+    pub usage_cumulative: bool,
+}
+
+pub type Event = (&'static str, serde_json::Value);
+
+pub trait Adapter: Send + Sync {
+    fn provider(&self) -> &'static str;
+    fn default_binary(&self) -> &'static str;
+    fn models(&self) -> Vec<String> {
+        vec![]
+    }
+    fn build(&self, req: &RunStart, ctx: &BuildCtx) -> Invocation;
+    fn parse_line(&self, line: &str, acc: &mut Acc) -> Vec<Event>;
+    fn version_args(&self) -> Vec<&'static str> {
+        vec!["--version"]
+    }
+}
+
+/// Tous les adaptateurs, avec le binaire configuré pour chacun. `mock` remplace Ollama (lot 6) pour les tests de bout en bout.
+pub fn registry(clis: &HashMap<String, String>, mock: bool) -> Vec<(Box<dyn Adapter>, String)> {
+    let mut all: Vec<Box<dyn Adapter>> = vec![Box::new(claude::Claude), Box::new(codex::Codex), Box::new(agy::Agy), Box::new(vibe::Vibe)];
+    if mock {
+        all.push(Box::new(mock::Mock));
+    }
+    all.into_iter()
+        .map(|a| {
+            let bin = clis.get(a.provider()).cloned().unwrap_or_else(|| a.default_binary().to_string());
+            (a, bin)
+        })
+        .collect()
+}
+
+/// Sonde un harness : le binaire répond-il à `--version` ? Une machine n'annonce que ce qui marche.
+pub async fn probe(adapter: &dyn Adapter, binary: &str) -> HarnessProbe {
+    if adapter.provider() == "ollama" && binary == "mock" {
+        return HarnessProbe { provider: "ollama".into(), ok: true, version: Some("mock".into()), models: vec![], error: None };
+    }
+    let mut cmd = Command::new(binary);
+    cmd.args(adapter.version_args()).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    let res = tokio::time::timeout(Duration::from_secs(8), cmd.output()).await;
+    match res {
+        Ok(Ok(out)) if out.status.success() => {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let version = text.lines().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_string());
+            HarnessProbe { provider: adapter.provider().into(), ok: true, version, models: adapter.models(), error: None }
+        }
+        Ok(Ok(out)) => HarnessProbe {
+            provider: adapter.provider().into(),
+            ok: false,
+            version: None,
+            models: vec![],
+            error: Some(format!("{binary} --version a échoué ({})", out.status)),
+        },
+        Ok(Err(e)) => HarnessProbe { provider: adapter.provider().into(), ok: false, version: None, models: vec![], error: Some(format!("{binary} : {e}")) },
+        Err(_) => HarnessProbe { provider: adapter.provider().into(), ok: false, version: None, models: vec![], error: Some(format!("{binary} --version : délai dépassé")) },
+    }
+}
+
+// ---- utilitaires partagés -------------------------------------------------------------------------------------------------
+
+/// Pour les CLI sans option de prompt système (Codex, Antigravity, Vibe) : le prompt de la persona ouvre le premier tour.
+pub(crate) fn with_preamble(req: &RunStart) -> String {
+    if req.session_id.is_some() || req.system_prompt.trim().is_empty() {
+        req.prompt.clone()
+    } else {
+        format!("{}\n\n---\n\n{}", req.system_prompt.trim_end(), req.prompt)
+    }
+}
+
+pub(crate) fn json_line(line: &str) -> Option<serde_json::Value> {
+    let t = line.trim();
+    if !t.starts_with('{') {
+        return None;
+    }
+    serde_json::from_str(t).ok()
+}
+
+pub(crate) fn u64_at(v: &serde_json::Value, key: &str) -> u64 {
+    v.get(key).and_then(|x| x.as_u64()).unwrap_or(0)
+}
+
+#[cfg(test)]
+pub(crate) fn test_req(provider: &str) -> RunStart {
+    RunStart {
+        run_id: "r1".into(),
+        persona_id: "lea".into(),
+        provider: provider.into(),
+        model: Some("m1".into()),
+        effort: "high".into(),
+        access: "write".into(),
+        paths: vec![],
+        session_id: None,
+        system_prompt: "SYS".into(),
+        prompt: "fais le test".into(),
+        max_usd: Some(2.0),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_ctx() -> BuildCtx {
+    BuildCtx { binary: "bin".into(), workdir: PathBuf::from("/w"), tmp: std::env::temp_dir() }
+}

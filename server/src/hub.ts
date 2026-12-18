@@ -1,0 +1,47 @@
+import type { WebSocket } from 'ws';
+import type { ClientEvent, HarnessProbe, ServerToRunner } from './protocol.ts';
+
+export interface RunnerConn {
+  uuid: string;
+  name: string;
+  socket: WebSocket;
+  labels: string[];
+  slots: number;
+  harnesses: HarnessProbe[];
+  running: Set<string>;
+  lastSeen: number;
+}
+
+export interface ClientConn {
+  socket: WebSocket;
+  userId: string;
+  role: string;
+}
+
+// Registre des connexions : runners (une par machine) et clients (navigateur, appli Tauri).
+export class Hub {
+  runners = new Map<string, RunnerConn>();
+  clients = new Set<ClientConn>();
+
+  sendRunner(uuid: string, msg: ServerToRunner): boolean {
+    const r = this.runners.get(uuid);
+    if (!r || r.socket.readyState !== 1) return false;
+    r.socket.send(JSON.stringify(msg));
+    return true;
+  }
+
+  // `audience` limite la diffusion à un utilisateur ; les admins reçoivent tout.
+  broadcast(ev: ClientEvent, audience?: { userId: string }): void {
+    const data = JSON.stringify(ev);
+    for (const c of this.clients) {
+      if (c.socket.readyState !== 1) continue;
+      if (audience && c.userId !== audience.userId && c.role !== 'admin') continue;
+      c.socket.send(data);
+    }
+  }
+
+  isOnline(uuid: string): boolean {
+    const r = this.runners.get(uuid);
+    return !!r && r.socket.readyState === 1;
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://stt.local/schemas/release-manifest.schema.json",
+  "title": "Manifeste de release du runner",
+  "description": "Publié par la CI avec une signature ed25519 détachée (manifest.json.sig). Le runner vérifie la signature avec la clé publique embarquée, puis le SHA-256 de l'archive de sa cible.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "protocol_min", "published_at", "key_id", "targets"],
+  "properties": {
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$" },
+    "protocol_min": { "type": "integer", "minimum": 1, "description": "Version de protocole minimale que le cockpit doit parler." },
+    "published_at": { "type": "string", "format": "date-time" },
+    "key_id": { "type": "string", "description": "Identifiant de la clé de signature (courante ou suivante)." },
+    "notes": { "type": "string" },
+    "targets": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "enum": [
+          "x86_64-unknown-linux-musl",
+          "aarch64-unknown-linux-musl",
+          "x86_64-apple-darwin",
+          "aarch64-apple-darwin",
+          "x86_64-pc-windows-msvc",
+          "aarch64-pc-windows-msvc"
+        ]
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url", "sha256", "size"],
+        "properties": {
+          "url": { "type": "string", "format": "uri" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "size": { "type": "integer", "minimum": 1 }
+        }
+      }
+    }
+  }
+}

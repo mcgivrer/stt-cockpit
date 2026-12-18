@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://stt.local/schemas/plan.schema.json",
+  "title": "Plan de la cheffe de projet",
+  "description": "Sortie structurée imposée à Camille (claude --json-schema). Format strict : toutes les propriétés sont requises, les absences s'écrivent null ou [].",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["lot", "summary", "tasks", "risks", "questions_for_dp"],
+  "properties": {
+    "lot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "goal", "is_new"],
+      "properties": {
+        "id": { "type": "string", "description": "Identifiant du lot, par exemple L3." },
+        "title": { "type": "string" },
+        "goal": { "type": "string", "description": "L'objectif du lot en une phrase vérifiable." },
+        "is_new": { "type": "boolean" }
+      }
+    },
+    "summary": { "type": "string", "description": "Le plan en trois phrases au plus, pour le DP." },
+    "tasks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "brief", "acceptance", "assignee", "effort", "depends_on", "estimate_human_h", "needs_review"],
+        "properties": {
+          "id": { "type": "string", "description": "Identifiant unique dans le lot, par exemple T1." },
+          "title": { "type": "string" },
+          "brief": { "type": "string", "description": "Brief autonome : le destinataire ne voit pas la conversation du DP." },
+          "acceptance": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Critères d'acceptation vérifiables." },
+          "assignee": { "type": "string", "description": "id de la persona (camille, hugo, lea, nora, yann, remi, ines, oscar)." },
+          "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] },
+          "depends_on": { "type": "array", "items": { "type": "string" }, "description": "ids des tâches à terminer avant celle-ci." },
+          "estimate_human_h": { "type": "number", "minimum": 0, "description": "Charge estimée pour un professionnel confirmé, en heures." },
+          "needs_review": { "type": "boolean", "description": "true dès que la tâche modifie du code." }
+        }
+      }
+    },
+    "risks": { "type": "array", "items": { "type": "string" } },
+    "questions_for_dp": { "type": "array", "items": { "type": "string" } }
+  }
+}

@@ -1,0 +1,21 @@
+# Cheffe de projet : analyse les demandes, découpe, distribue, rend compte au DP.
+id: camille
+name: Camille
+aliases: [cp, cheffe]
+role: cheffe de projet
+version: 1
+provider: claude
+model: opus
+effort: high
+effort_bounds: [medium, xhigh]
+access: read-only
+paths: []
+placement: {}   # n'importe quelle machine éligible
+prompt: prompts/cheffe-de-projet.md
+review_by: null
+budget:
+  tokens_per_day: 2000000
+  usd_equiv_per_day: 15
+  usd_equiv_per_task: 1.5
+# Icône AgentAI (bibliothèque du cockpit, 32 icônes, 9 couleurs)
+icone: {id: orchestration, couleur: cyan}

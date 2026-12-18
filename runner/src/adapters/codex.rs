@@ -1,0 +1,114 @@
+//! Codex : `codex exec --json`. Les options se placent avant `resume`, qui reprend le répertoire et la sandbox de la session.
+
+use super::{json_line, u64_at, with_preamble, Acc, Adapter, BuildCtx, Event, Invocation};
+use crate::protocol::RunStart;
+use serde_json::json;
+
+pub struct Codex;
+
+impl Adapter for Codex {
+    fn provider(&self) -> &'static str {
+        "codex"
+    }
+    fn default_binary(&self) -> &'static str {
+        "codex"
+    }
+
+    fn build(&self, req: &RunStart, ctx: &BuildCtx) -> Invocation {
+        let mut inv = Invocation { program: ctx.binary.clone(), cwd: ctx.workdir.clone(), session_id: req.session_id.clone(), ..Default::default() };
+        let a = &mut inv.args;
+        a.extend(["exec", "--json"].map(String::from));
+        let sandbox = if req.access == "read-only" { "read-only" } else { "workspace-write" };
+        a.extend(["-C".into(), ctx.workdir.to_string_lossy().into_owned(), "--sandbox".into(), sandbox.into()]);
+        if let Some(m) = &req.model {
+            a.extend(["-m".into(), m.clone()]);
+        }
+        // Codex plafonne l'effort à xhigh.
+        let effort = if req.effort == "max" { "xhigh" } else { req.effort.as_str() };
+        a.extend(["-c".into(), format!("model_reasoning_effort={effort}")]);
+        if let Some(id) = &req.session_id {
+            a.extend(["resume".into(), id.clone()]);
+        }
+        a.push(with_preamble(req));
+        inv
+    }
+
+    fn parse_line(&self, line: &str, acc: &mut Acc) -> Vec<Event> {
+        let Some(v) = json_line(line) else { return vec![("raw", json!(line))] };
+        let mut out: Vec<Event> = vec![];
+        match v.get("type").and_then(|t| t.as_str()) {
+            Some("thread.started") => {
+                acc.session_id = v.get("thread_id").and_then(|x| x.as_str()).map(String::from);
+                out.push(("status", json!({"stage": "init"})));
+            }
+            Some("item.completed") => {
+                let item = v.get("item").cloned().unwrap_or_default();
+                match item.get("type").and_then(|t| t.as_str()) {
+                    Some("agent_message") => {
+                        let t = item.get("text").and_then(|x| x.as_str()).unwrap_or("");
+                        if !acc.text.is_empty() {
+                            acc.text.push_str("\n\n");
+                        }
+                        acc.text.push_str(t);
+                        out.push(("text", json!(t)));
+                    }
+                    Some("command_execution") | Some("file_change") | Some("mcp_tool_call") => out.push(("tool", item)),
+                    _ => {}
+                }
+            }
+            Some("turn.completed") => {
+                if let Some(u) = v.get("usage") {
+                    // Chez OpenAI, le cache et le raisonnement sont déjà inclus dans l'entrée et la sortie, et l'usage est celui du tour.
+                    acc.usage.input += u64_at(u, "input_tokens");
+                    acc.usage.cached_input += u64_at(u, "cached_input_tokens");
+                    acc.usage.cache_write += u64_at(u, "cache_write_input_tokens");
+                    acc.usage.output += u64_at(u, "output_tokens");
+                    acc.usage.reasoning += u64_at(u, "reasoning_output_tokens");
+                }
+            }
+            Some("turn.failed") | Some("error") => {
+                acc.error = Some(v.pointer("/error/message").or_else(|| v.get("message")).and_then(|x| x.as_str()).unwrap_or("Codex a signalé une erreur.").to_string());
+            }
+            _ => {}
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{test_ctx, test_req};
+    use super::*;
+
+    #[test]
+    fn options_go_before_resume_and_effort_is_capped() {
+        let mut req = test_req("codex");
+        req.effort = "max".into();
+        req.session_id = Some("th-1".into());
+        let inv = Codex.build(&req, &test_ctx());
+        let resume = inv.args.iter().position(|a| a == "resume").unwrap();
+        let sandbox = inv.args.iter().position(|a| a == "--sandbox").unwrap();
+        assert!(sandbox < resume);
+        assert!(inv.args.contains(&"model_reasoning_effort=xhigh".to_string()));
+        // Au tour suivant, le prompt de persona n'est pas répété.
+        assert_eq!(inv.args.last().unwrap(), "fais le test");
+    }
+
+    #[test]
+    fn first_turn_carries_persona_preamble() {
+        let inv = Codex.build(&test_req("codex"), &test_ctx());
+        assert!(inv.args.last().unwrap().starts_with("SYS"));
+    }
+
+    #[test]
+    fn parses_thread_message_and_usage() {
+        let mut acc = Acc::default();
+        Codex.parse_line(r#"{"type":"thread.started","thread_id":"t9"}"#, &mut acc);
+        Codex.parse_line(r#"{"type":"item.completed","item":{"type":"agent_message","text":"Fait."}}"#, &mut acc);
+        Codex.parse_line(r#"{"type":"turn.completed","usage":{"input_tokens":50,"cached_input_tokens":20,"output_tokens":9,"reasoning_output_tokens":3}}"#, &mut acc);
+        assert_eq!(acc.session_id.as_deref(), Some("t9"));
+        assert_eq!(acc.text, "Fait.");
+        assert_eq!((acc.usage.input, acc.usage.cached_input, acc.usage.output, acc.usage.reasoning), (50, 20, 9, 3));
+        assert!(!acc.usage_cumulative);
+    }
+}

@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://stt.local/schemas/run-ended.schema.json",
+  "title": "Événement run.ended (runner → cockpit)",
+  "description": "Fin d'une exécution : usage normalisé (delta, jamais un cumul), durées et rapport. Envoyé par le runner Rust, rejoué depuis son tampon local après une coupure.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "seq", "run_id", "task_id", "persona", "runner_id", "provider", "model", "effort_requested", "effort_applied", "provider_session_id", "usage", "cost", "timing", "exit_code", "status", "report"],
+  "properties": {
+    "type": { "const": "run.ended" },
+    "seq": { "type": "integer", "minimum": 0, "description": "Numéro de séquence de l'événement pour ce runner, utilisé pour l'acquittement et le rejeu." },
+    "run_id": { "type": "string" },
+    "task_id": { "type": ["string", "null"], "description": "null pour une conversation directe hors tâche." },
+    "persona": { "type": "string" },
+    "runner_id": { "type": "string" },
+    "provider": { "enum": ["claude", "codex", "agy", "vibe", "ollama"] },
+    "model": { "type": ["string", "null"] },
+    "effort_requested": { "$ref": "#/$defs/effort" },
+    "effort_applied": { "type": ["string", "null"], "description": "Valeur réellement passée au CLI, après traduction et plafonnement." },
+    "provider_session_id": { "type": ["string", "null"] },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input", "cached_input", "cache_write", "output", "reasoning", "total", "raw"],
+      "properties": {
+        "input": { "type": "integer", "minimum": 0, "description": "Entrée totale, cache compris (convention harness)." },
+        "cached_input": { "type": "integer", "minimum": 0 },
+        "cache_write": { "type": ["integer", "null"], "minimum": 0 },
+        "output": { "type": "integer", "minimum": 0, "description": "Sortie totale, raisonnement compris." },
+        "reasoning": { "type": ["integer", "null"], "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 },
+        "raw": { "type": "object", "description": "Usage brut tel que rapporté par le CLI, pour audit." }
+      }
+    },
+    "cost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["usd_equiv", "source"],
+      "properties": {
+        "usd_equiv": { "type": ["number", "null"], "minimum": 0 },
+        "source": { "enum": ["reported", "computed", "none"] }
+      }
+    },
+    "timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["started_at", "ended_at", "wall_ms", "api_ms", "cpu_ms"],
+      "properties": {
+        "started_at": { "type": "string", "format": "date-time" },
+        "ended_at": { "type": "string", "format": "date-time" },
+        "wall_ms": { "type": "integer", "minimum": 0 },
+        "api_ms": { "type": ["integer", "null"], "minimum": 0 },
+        "cpu_ms": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "exit_code": { "type": ["integer", "null"] },
+    "status": { "enum": ["ok", "error", "cancelled", "budget_exceeded", "timeout", "out_of_scope"] },
+    "report": { "anyOf": [{ "type": "null" }, { "$ref": "report.schema.json" }] }
+  },
+  "$defs": {
+    "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] }
+  }
+}

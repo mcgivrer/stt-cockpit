@@ -1,0 +1,23 @@
+# Développeuse : implémente et teste dans son worktree.
+id: lea
+name: Léa
+aliases: [dev]
+role: développeuse
+version: 1
+provider: codex
+model: gpt-5.6
+effort: medium
+effort_bounds: [low, high]
+access: write
+paths: [src/, tests/]
+# Commandes propres au projet, à adapter (build, tests, lint).
+allowed_commands: []
+placement: {}   # n'importe quelle machine éligible
+prompt: prompts/developpeuse.md
+review_by: remi
+budget:
+  tokens_per_day: 5000000
+  usd_equiv_per_day: 30
+  usd_equiv_per_task: 4
+# Icône AgentAI (bibliothèque du cockpit, 32 icônes, 9 couleurs)
+icone: {id: code, couleur: menthe}

@@ -1,0 +1,14 @@
+# Prix par million de tokens (USD) pour calculer l'équivalent API quand le CLI ne le donne pas.
+# À renseigner depuis les pages de tarifs officielles de chaque fournisseur : aucune valeur n'est préremplie.
+# Claude Code rapporte son propre total_cost_usd (estimation côté client) : ses lignes ne servent qu'en secours.
+# Avec un abonnement, le coût réel reste le forfait ; ces prix servent à comparer et à régler l'effort.
+
+currency: USD
+updated_at: null
+
+models:
+  claude/opus:    { input: null, cached_input: null, cache_write: null, output: null }
+  claude/sonnet:  { input: null, cached_input: null, cache_write: null, output: null }
+  codex/gpt-5.6:  { input: null, cached_input: null, cache_write: null, output: null }
+  agy/default:    { input: null, cached_input: null, cache_write: null, output: null }
+  vibe/devstral-2: { input: null, cached_input: null, cache_write: null, output: null }

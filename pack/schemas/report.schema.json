@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://stt.local/schemas/report.schema.json",
+  "title": "Rapport de fin de tâche",
+  "description": "Sortie structurée imposée à chaque persona en fin de tâche (claude/agy --json-schema, codex --output-schema). Format strict : toutes les propriétés sont requises, les absences s'écrivent null ou [].",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["task_id", "status", "summary", "files_changed", "tests", "decisions", "open_questions", "handoffs", "next_steps", "review"],
+  "properties": {
+    "task_id": { "type": "string" },
+    "status": { "enum": ["done", "partial", "blocked", "failed"] },
+    "summary": { "type": "string", "description": "Cinq phrases au plus : ce qui est fait, ce qui reste." },
+    "files_changed": { "type": "array", "items": { "type": "string" } },
+    "tests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "result", "details"],
+        "properties": {
+          "command": { "type": "string" },
+          "result": { "enum": ["passed", "failed", "not_run"] },
+          "details": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "decisions": { "type": "array", "items": { "type": "string" }, "description": "Choix faits en cours de route, à valider ou à consigner en ADR." },
+    "open_questions": { "type": "array", "items": { "type": "string" }, "description": "Questions qui attendent le DP." },
+    "handoffs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["to", "message"],
+        "properties": {
+          "to": { "type": "string", "description": "id de la persona destinataire." },
+          "message": { "type": "string" }
+        }
+      }
+    },
+    "next_steps": { "type": "array", "items": { "type": "string" } },
+    "review": {
+      "description": "Rempli seulement par une persona de revue (Rémi, Yann) ; null sinon.",
+      "anyOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["verdict", "findings"],
+          "properties": {
+            "verdict": { "enum": ["approved", "approved_with_comments", "changes_requested"] },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["file", "line", "severity", "comment", "suggestion"],
+                "properties": {
+                  "file": { "type": "string" },
+                  "line": { "type": ["integer", "null"] },
+                  "severity": { "enum": ["blocking", "important", "minor"] },
+                  "comment": { "type": "string" },
+                  "suggestion": { "type": ["string", "null"] }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

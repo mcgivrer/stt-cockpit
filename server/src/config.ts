@@ -1,0 +1,46 @@
+import { existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(here, '..', '..');
+
+export interface Config {
+  host: string;
+  port: number;
+  dataDir: string;
+  packDir: string;
+  webDir: string | null;
+  corsOrigins: string[];
+  sessionHours: number;
+  enrollmentHours: number;
+  heartbeatSeconds: number;
+  version: string;
+}
+
+// Origines acceptées par défaut : le navigateur lui-même (même origine), le serveur de développement de Vite/Tauri,
+// et les origines des webviews Tauri (tauri://localhost sous macOS et Linux, http(s)://tauri.localhost sous Windows et Android).
+const DEFAULT_CORS = [
+  'tauri://localhost',
+  'http://tauri.localhost',
+  'https://tauri.localhost',
+  'http://localhost:1420',
+  'http://127.0.0.1:1420',
+];
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Partial<Config> = {}): Config {
+  const web = env.STT_WEB_DIR ?? join(repoRoot, 'web');
+  const cfg: Config = {
+    host: env.STT_HOST ?? '127.0.0.1',
+    port: Number(env.STT_PORT ?? 7420),
+    dataDir: resolve(env.STT_DATA_DIR ?? join(repoRoot, 'data')),
+    packDir: resolve(env.STT_PACK_DIR ?? join(repoRoot, 'pack')),
+    webDir: existsSync(web) ? resolve(web) : null,
+    corsOrigins: env.STT_CORS_ORIGINS ? env.STT_CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean) : DEFAULT_CORS,
+    sessionHours: Number(env.STT_SESSION_HOURS ?? 12),
+    enrollmentHours: Number(env.STT_ENROLLMENT_HOURS ?? 24),
+    heartbeatSeconds: Number(env.STT_HEARTBEAT_S ?? 15),
+    version: '0.1.0',
+  };
+  return { ...cfg, ...overrides };
+}
