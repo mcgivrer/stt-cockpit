@@ -2,10 +2,10 @@
   "outcome": "infrastructure_failure",
   "stop_reason": null,
   "error": {
-    "message": "API error occurred: Status 400. Body: {\"object\":\"error\",\"message\":\"reasoning_effort low is not supported for this model, supported values: [<ReasoningEffort.none: 'none'>, <ReasoningEffort.high: 'high'>]\",\"type\":\"invalid_request_invalid_args\",\"param\":null,\"code\":\"3051\",\"raw_status_code\":400}",
-    "code": "backend_error"
+    "message": "turn/start failed: [forbidden] Mistral Large 4 requires a plan upgrade",
+    "code": null
   },
-  "session_id": "3fa223da-f9c3-4d17-ad7e-83006292a422",
+  "session_id": "48f2e784-9ec1-4186-98ba-e05728205a40",
   "usage": {
     "input_tokens": 0,
     "output_tokens": 0,
@@ -13,9 +13,9 @@
     "total_tokens": 0
   },
   "cost_usd": 0.0,
-  "steps": 1,
+  "steps": null,
   "config": {
-    "active_model": "devstral-small",
+    "active_model": "mistral-large-4-0",
     "catalog_model_aliases": {
       "mistral-large-4-0": [
         "mistral-large-4"
@@ -237,7 +237,7 @@
         "input_price": 0.1,
         "output_price": 0.3,
         "cached_input_price": null,
-        "thinking": "low",
+        "thinking": "high",
         "thinking_levels": [
           "off",
           "low",
@@ -380,10 +380,10 @@
         "allowlist": [],
         "denylist": [],
         "sensitive_patterns": [],
-        "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "default_timeout": 30,
         "max_timeout": 120,
         "max_content_bytes": 512000,
+        "default_timeout": 30,
+        "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "timeout_seconds": 30,
         "allowlist_extra": []
       },
@@ -666,9 +666,9 @@
   },
   "schema_version": 1,
   "vibe_version": "3.2.7",
-  "journal_dir": "session",
-  "started_at": "2026-12-18T22:48:19.709503Z",
-  "ended_at": "2026-12-18T22:48:24.013162Z",
+  "journal_dir": null,
+  "started_at": "2026-12-18T22:54:25.354982Z",
+  "ended_at": "2026-12-18T22:54:29.300260Z",
   "limits": {
     "max_turns": 8,
     "max_price": 0.5,

@@ -1,1 +1,1 @@
-Error: API error occurred: Status 400. Body: {"object":"error","message":"reasoning_effort low is not supported for this model, supported values: [<ReasoningEffort.none: 'none'>, <ReasoningEffort.high: 'high'>]","type":"invalid_request_invalid_args","param":null,"code":"3051","raw_status_code":400}
+Error: turn/start failed: [forbidden] Mistral Large 4 requires a plan upgrade
