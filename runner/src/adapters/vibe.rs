@@ -59,6 +59,12 @@ impl Adapter for Vibe {
     fn stop_signal(&self) -> StopSignal {
         StopSignal::Term
     }
+    fn min_version(&self) -> Option<&'static str> {
+        Some("3.2.7") // banc de contrat : voir docs/tests-de-contrat.md
+    }
+    fn upgrade_hint(&self) -> &'static str {
+        "vibe --check-upgrade (ou uv tool upgrade mistral-vibe)"
+    }
     fn credential_env(&self) -> &'static [&'static str] {
         &["MISTRAL_API_KEY"]
     }

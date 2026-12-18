@@ -84,6 +84,30 @@ pub trait Adapter: Send + Sync {
     fn credential_env(&self) -> &'static [&'static str] {
         &[]
     }
+    /// Plus ancienne version du CLI validée par le banc de contrat. En dessous, la machine n'annonce pas ce harness.
+    fn min_version(&self) -> Option<&'static str> {
+        None
+    }
+    /// Commande à donner à l'utilisateur pour mettre le CLI à jour.
+    fn upgrade_hint(&self) -> &'static str {
+        "mettre le CLI à jour"
+    }
+}
+
+/// « 2.1.346 (Claude Code) », « vibe 3.2.7 » -> [2, 1, 346], [3, 2, 7].
+pub fn parse_version(text: &str) -> Option<Vec<u64>> {
+    let token = text
+        .split(|c: char| c.is_whitespace() || c == '(' || c == ')')
+        .find(|t| t.chars().next().is_some_and(|c| c.is_ascii_digit()) && t.contains('.'))?;
+    token.split(['.', '-', '+']).take(3).map(|n| n.parse().ok()).collect()
+}
+
+/// Vrai si `found` est au moins `min` (comparaison numérique, composant par composant).
+pub fn version_at_least(found: &str, min: &str) -> bool {
+    match (parse_version(found), parse_version(min)) {
+        (Some(f), Some(m)) => f >= m,
+        _ => true, // version illisible : on laisse le banc de contrat trancher
+    }
 }
 
 /// Tous les adaptateurs, avec le binaire configuré pour chacun. `mock` remplace Ollama (lot 6) pour les tests de bout en bout.
@@ -131,6 +155,12 @@ pub async fn probe(adapter: &dyn Adapter, binary: &str) -> HarnessProbe {
         Ok(Ok(out)) if out.status.success() => {
             let text = String::from_utf8_lossy(&out.stdout);
             let version = text.lines().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_string());
+            if let (Some(v), Some(min)) = (version.as_deref(), adapter.min_version()) {
+                if !version_at_least(v, min) {
+                    let error = format!("version {v} plus ancienne que la dernière validée ({min}) : {}", adapter.upgrade_hint());
+                    return HarnessProbe { provider: adapter.provider().into(), ok: false, version, models: vec![], error: Some(error) };
+                }
+            }
             HarnessProbe { provider: adapter.provider().into(), ok: true, version, models: adapter.models(), error: None }
         }
         Ok(Ok(out)) => HarnessProbe {
@@ -166,6 +196,20 @@ pub(crate) fn json_line(line: &str) -> Option<serde_json::Value> {
 
 pub(crate) fn u64_at(v: &serde_json::Value, key: &str) -> u64 {
     v.get(key).and_then(|x| x.as_u64()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    #[test]
+    fn compares_versions_numerically() {
+        assert!(version_at_least("vibe 3.2.7", "3.2.7"));
+        assert!(version_at_least("2.1.353 (Claude Code)", "2.1.346"));
+        assert!(!version_at_least("vibe 2.25.4", "3.2.7"));
+        assert!(!version_at_least("codex-cli 0.99.0", "0.179.0"));
+        assert!(version_at_least("version inconnue", "3.0.0"));
+    }
 }
 
 #[cfg(test)]

@@ -13,6 +13,12 @@ impl Adapter for Codex {
     fn provider(&self) -> &'static str {
         "codex"
     }
+    fn min_version(&self) -> Option<&'static str> {
+        Some("0.179.0") // banc de contrat : voir docs/tests-de-contrat.md
+    }
+    fn upgrade_hint(&self) -> &'static str {
+        "npm install -g @openai/codex"
+    }
     fn credential_env(&self) -> &'static [&'static str] {
         &["CODEX_API_KEY", "OPENAI_API_KEY"]
     }

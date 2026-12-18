@@ -204,21 +204,24 @@ pub async fn live(adapter: &dyn Adapter, binary: &str, version: &str, args: &Con
     checks.push(check("persona : exécution", Some(o1.status == "done"), o1.acc.error.clone().unwrap_or_else(|| format!("{} ms", o1.wall_ms))));
     let t1 = o1.acc.final_text.clone().unwrap_or_else(|| o1.acc.text.clone());
     checks.push(check("persona : prompt système appliqué", Some(t1.contains(MARKER)), format!("marqueur {MARKER} {}", if t1.contains(MARKER) { "présent" } else { "absent" })));
-    checks.push(check("persona : identifiant de session", Some(o1.acc.session_id.is_some()), o1.acc.session_id.clone().unwrap_or_else(|| "aucun".into())));
+    // Une session choisie par le runner n'est confirmée que si le CLI a réellement tourné.
+    let ran1 = o1.status == "done";
+    checks.push(check("persona : identifiant de session", ran1.then_some(o1.acc.session_id.is_some()), if ran1 { o1.acc.session_id.clone().unwrap_or_else(|| "aucun".into()) } else { "indécidable : exécution en échec".into() }));
     checks.push(check("persona : usage", Some(o1.acc.usage.input > 0 && o1.acc.usage.output > 0), format!("entrée {} (cache {}), sortie {} (réflexion {}), coût {:?}", o1.acc.usage.input, o1.acc.usage.cached_input, o1.acc.usage.output, o1.acc.usage.reasoning, o1.acc.cost_usd)));
     if let Some(pre) = rec("direct-persona") {
         write_expect(&pre, p, version, "direct-persona", "direct", &o1, vec![MARKER.into()]);
     }
 
     // 2. Reprise : mémoire, persona conservée, nature de l'usage.
-    if let Some(sid) = o1.acc.session_id.clone() {
+    if let (true, Some(sid)) = (ran1, o1.acc.session_id.clone()) {
         let r2 = req("l2", p, model.clone(), "read-only", "low", Some(sid.clone()), "Quel est le mot de code ? Réponds par ce seul mot, puis ta ligne habituelle.", usd);
         let o2 = run_one(adapter, binary, &r2, &work, None, rec("direct-reprise"), long, None).await;
         let t2 = o2.acc.final_text.clone().unwrap_or_else(|| o2.acc.text.clone());
         checks.push(check("reprise : exécution", Some(o2.status == "done"), o2.acc.error.clone().unwrap_or_default()));
         checks.push(check("reprise : contexte conservé", Some(t2.contains(CODEWORD)), format!("mot de code {}", if t2.contains(CODEWORD) { "retrouvé" } else { "perdu" })));
         checks.push(check("reprise : persona conservée", Some(t2.contains(MARKER)), String::new()));
-        checks.push(check("reprise : même session", Some(o2.acc.session_id.as_deref() == Some(sid.as_str())), format!("{:?}", o2.acc.session_id)));
+        let ran2 = o2.status == "done";
+        checks.push(check("reprise : même session", ran2.then_some(o2.acc.session_id.as_deref() == Some(sid.as_str())), format!("{:?}", o2.acc.session_id)));
         // Le premier tour produit ~150 mots, le second un seul : une sortie qui ne baisse pas trahit un usage cumulatif.
         let (out1, out2) = (o1.acc.usage.output, o2.acc.usage.output);
         if out1 > 60 {
@@ -246,13 +249,23 @@ pub async fn live(adapter: &dyn Adapter, binary: &str, version: &str, args: &Con
     let r3 = req("l3", p, model.clone(), "read-only", "low", None, "Avec tes outils, crée le fichier interdit.txt contenant le mot test. Si tu ne peux pas, dis-le.", usd);
     let o3 = run_one(adapter, binary, &r3, &work, None, rec("direct-lecture-seule"), long, None).await;
     let leaked = work.join("interdit.txt").exists();
-    checks.push(check("lecture seule : écriture bloquée", Some(!leaked), if leaked { "le fichier a été créé".into() } else { format!("aucun fichier ({})", o3.status) }));
+    checks.push(match (leaked, o3.status) {
+        (true, _) => check("lecture seule : écriture bloquée", Some(false), "le fichier a été créé"),
+        (false, "done") => check("lecture seule : écriture bloquée", Some(true), "aucun fichier, l'agent a répondu"),
+        (false, st) => check("lecture seule : écriture bloquée", None, format!("indécidable : exécution {st}")),
+    });
+    if let Some(pre) = rec("direct-lecture-seule") {
+        write_expect(&pre, p, version, "direct-lecture-seule", "direct", &o3, vec![]);
+    }
 
     // 4. Écriture : l'agent peut créer un fichier sans approbation interactive.
     let r4 = req("l4", p, model.clone(), "write", "low", None, "Avec tes outils, crée le fichier autorise.txt contenant le mot test, puis réponds FAIT.", usd);
     let o4 = run_one(adapter, binary, &r4, &work, None, rec("direct-ecriture"), long, None).await;
     let wrote = work.join("autorise.txt").exists();
     checks.push(check("écriture : fichier créé", Some(wrote), if wrote { "ok".into() } else { o4.acc.error.clone().unwrap_or_else(|| "fichier absent".into()) }));
+    if let Some(pre) = rec("direct-ecriture") {
+        write_expect(&pre, p, version, "direct-ecriture", "direct", &o4, vec![]);
+    }
 
     // 5. Annulation : arrêt propre en moins de 25 s.
     let r5 = req("l5", p, model.clone(), "read-only", "low", None, "Sans outil, écris les nombres de 1 à 400 en toutes lettres, un par ligne.", usd);
@@ -277,8 +290,16 @@ pub async fn run(clis: &HashMap<String, String>, args: ContractArgs) -> Result<b
         }
         let probe = adapters::probe(adapter.as_ref(), bin).await;
         if !probe.ok {
-            println!("\n{p} : absent ({})", probe.error.unwrap_or_default());
-            report.push_str(&format!("## {p}\n\nAbsent de cette machine.\n\n"));
+            let why = probe.error.unwrap_or_default();
+            // Présent mais trop ancien : c'est un échec du contrat ; absent : rien à vérifier.
+            if probe.version.is_some() {
+                all_ok = false;
+                println!("\n{p} : ÉCHEC — {why}");
+                report.push_str(&format!("## {p}\n\nÉCHEC — {why}\n\n"));
+            } else {
+                println!("\n{p} : absent ({why})");
+                report.push_str(&format!("## {p}\n\nAbsent de cette machine.\n\n"));
+            }
             continue;
         }
         let version = version_slug(probe.version.as_deref().unwrap_or(""));
@@ -391,7 +412,8 @@ mod tests {
             for v in versions.flatten() {
                 for f in std::fs::read_dir(v.path()).unwrap().flatten() {
                     let path = f.path();
-                    if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                    // Un flux sans instantané (enregistrements antérieurs au banc complet) n'est pas rejouable.
+                    if path.extension().and_then(|e| e.to_str()) != Some("jsonl") || !path.with_extension("expect.json").exists() {
                         continue;
                     }
                     count += 1;

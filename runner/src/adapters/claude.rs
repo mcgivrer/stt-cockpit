@@ -13,6 +13,12 @@ impl Adapter for Claude {
     fn provider(&self) -> &'static str {
         "claude"
     }
+    fn min_version(&self) -> Option<&'static str> {
+        Some("2.1.346") // banc de contrat : voir docs/tests-de-contrat.md
+    }
+    fn upgrade_hint(&self) -> &'static str {
+        "claude update"
+    }
     fn credential_env(&self) -> &'static [&'static str] {
         &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
     }
@@ -106,7 +112,9 @@ impl Adapter for Claude {
                 acc.usage_cumulative = false;
                 if v.get("is_error").and_then(|x| x.as_bool()).unwrap_or(false) {
                     let msg = acc.final_text.clone().unwrap_or_else(|| "Claude Code a signalé une erreur.".into());
-                    acc.error = Some(match v.get("api_error").and_then(|x| x.as_str()) {
+                    // Code le plus parlant : erreur d'API, sinon raison de fin (`aborted_streaming` à l'annulation).
+                    let code = ["api_error", "terminal_reason", "subtype"].iter().find_map(|k| v.get(*k).and_then(|x| x.as_str()));
+                    acc.error = Some(match code {
                         Some(code) => format!("{msg} ({code})"),
                         None => msg,
                     });
