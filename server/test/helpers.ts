@@ -1,0 +1,106 @@
+// Outils partagés des tests de bout en bout : client HTTP, runner simulé, comptes.
+import { WebSocket } from 'ws';
+import { PROTOCOL_VERSION } from '../src/protocol.ts';
+
+export const PWD = 'Un-mot-de-passe-solide-42';
+
+export function client(base: string) {
+  return async (path: string, init: { method?: string; token?: string; body?: unknown } = {}) => {
+    const res = await fetch(base + path, {
+      method: init.method ?? (init.body ? 'POST' : 'GET'),
+      headers: { 'content-type': 'application/json', ...(init.token ? { authorization: `Bearer ${init.token}` } : {}) },
+      body: init.body ? JSON.stringify(init.body) : undefined,
+    });
+    const text = await res.text();
+    return { status: res.status, json: text ? JSON.parse(text) : null };
+  };
+}
+
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Runner simulé : garde tous les messages reçus, pour qu'on puisse les attendre sans en perdre. */
+export class FakeRunner {
+  ws: WebSocket;
+  uuid: string;
+  inbox: any[] = [];
+  waiters: Array<{ pred: (m: any) => boolean; resolve: (m: any) => void }> = [];
+  constructor(ws: WebSocket, uuid: string) {
+    this.ws = ws;
+    this.uuid = uuid;
+    ws.on('message', (raw) => {
+      const m = JSON.parse(raw.toString());
+      const w = this.waiters.find((x) => x.pred(m));
+      if (w) {
+        this.waiters.splice(this.waiters.indexOf(w), 1);
+        w.resolve(m);
+      } else this.inbox.push(m);
+    });
+  }
+
+  next(pred: (m: any) => boolean, ms = 4000): Promise<any> {
+    const i = this.inbox.findIndex(pred);
+    if (i >= 0) return Promise.resolve(this.inbox.splice(i, 1)[0]);
+    return new Promise((resolve, reject) => {
+      const w = { pred, resolve };
+      this.waiters.push(w);
+      setTimeout(() => {
+        const k = this.waiters.indexOf(w);
+        if (k >= 0) {
+          this.waiters.splice(k, 1);
+          reject(new Error(`délai dépassé (${this.uuid})`));
+        }
+      }, ms);
+    });
+  }
+
+  /** Prochain run.start d'une persona, dont le prompt contient `match` s'il est donné. */
+  start(persona: string, match?: string | RegExp, ms = 4000): Promise<any> {
+    const ok = (p: string) => match === undefined || (typeof match === 'string' ? p.includes(match) : match.test(p));
+    return this.next((m) => m.type === 'run.start' && m.persona_id === persona && ok(m.prompt), ms);
+  }
+
+  starts(): any[] {
+    return this.inbox.filter((m) => m.type === 'run.start');
+  }
+
+  end(runId: string, text: string, opts: { status?: string; session?: string; usage?: Partial<Record<string, number>> } = {}) {
+    this.ws.send(
+      JSON.stringify({
+        type: 'run.ended',
+        run_id: runId,
+        status: opts.status ?? 'done',
+        session_id: opts.session ?? `s-${runId}`,
+        text,
+        usage: { input: 100, cached_input: 0, cache_write: 0, output: 50, reasoning: 0, ...opts.usage },
+        wall_ms: 1000,
+        cost_usd: 0.01,
+        error: opts.status === 'error' ? 'échec simulé' : null,
+      }),
+    );
+  }
+}
+
+export async function connectRunner(wsBase: string, token: string, uuid: string, providers: string[] = ['ollama'], slots = 1): Promise<FakeRunner> {
+  const ws = new WebSocket(`${wsBase}/ws/runner`, { headers: { authorization: `Bearer ${token}` } });
+  await new Promise((r, j) => {
+    ws.once('open', r);
+    ws.once('error', j);
+  });
+  const runner = new FakeRunner(ws, uuid);
+  ws.send(
+    JSON.stringify({
+      type: 'hello',
+      protocol: PROTOCOL_VERSION,
+      uuid,
+      name: `runner-${uuid.slice(0, 4)}`,
+      version: '0.1.0',
+      os: 'linux',
+      arch: 'x86_64',
+      labels: [],
+      slots,
+      harnesses: providers.map((provider) => ({ provider, ok: true, version: '1', models: [], error: null })),
+    }),
+  );
+  await runner.next((m) => m.type === 'welcome');
+  return runner;
+}

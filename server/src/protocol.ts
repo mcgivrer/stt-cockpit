@@ -88,4 +88,6 @@ export type ClientEvent =
   | { type: 'persona.updated'; persona: unknown }
   | { type: 'project.updated'; project: unknown }
   | { type: 'project.deleted'; project_id: string }
-  | { type: 'sujet.updated'; sujet: unknown };
+  | { type: 'sujet.updated'; sujet: unknown }
+  | { type: 'plan.updated'; plan: unknown }
+  | { type: 'task.updated'; task: unknown };

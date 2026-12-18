@@ -43,6 +43,21 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 | PATCH | `/sujets/:id` | idem | champs ; `assignee_id` : superviseur, admin ; `action: close \| abandon \| reopen` (`confirm` si des tâches restent ouvertes) |
 | POST | `/sujets/:id/cadrage` | personne assignée | ouvre le fil de cadrage avec la cheffe de projet (201) ou le retrouve (200) |
 
+## Plans, lots et tâches (lot S2)
+
+| Méthode | Chemin | Droits | Usage |
+|---|---|---|---|
+| GET | `/projects/:id/tasks` | qui voit le projet | kanban : `lots` et `tasks` (statut, dépendances, persona, fil, `usage`) |
+| GET | `/projects/:id/plans` | qui voit le projet | plans proposés, validés, refusés |
+| GET | `/plans/:id` | qui voit le projet | plan et son contenu (`data`) |
+| POST | `/plans/:id/decision` | personne du fil, superviseur, admin | `{action: validate \| refuse, plan?}` ; `plan` : version amendée, revalidée ; 409 si le plan est déjà décidé |
+| GET | `/tasks/:id` | qui voit le projet | tâche |
+| POST | `/tasks/:id/retry` | superviseur, admin, personne qui a validé le plan (ou fait la demande directe) | tâche de plan en échec, bloquée ou annulée ; `{assignee?}` : autre persona de l'équipe |
+| POST | `/tasks/:id/cancel` | idem | annule la tâche et son exécution en cours |
+| POST | `/tasks/:id/close` | superviseur, admin | clôture à la main une tâche qui n'est pas en cours |
+
+Statuts d'une tâche : `a-faire`, `prete`, `en-cours`, `en-revue`, `terminee`, `bloquee`, `echec`, `annulee`. Origine : `plan` ou `direct`.
+
 ## Fils et exécutions
 
 | Méthode | Chemin | Usage |
@@ -53,4 +68,4 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 
 ## Événements (`/ws/client?token=…`)
 
-`message.created`, `run.updated`, `run.event`, `machine.updated`, `persona.updated`, `project.updated`, `project.deleted`, `sujet.updated`. Chaque événement ne part qu'aux comptes concernés (propriétaire du fil, membres du projet pour le fil de réunion et le projet, assigné, créateur et superviseur pour un sujet) ; les admins reçoivent tout.
+`message.created`, `run.updated`, `run.event`, `machine.updated`, `persona.updated`, `project.updated`, `project.deleted`, `sujet.updated`, `plan.updated`, `task.updated`. Chaque événement ne part qu'aux comptes concernés (propriétaire du fil, membres du projet pour le fil de réunion et le projet, assigné, créateur et superviseur pour un sujet) ; les admins reçoivent tout.

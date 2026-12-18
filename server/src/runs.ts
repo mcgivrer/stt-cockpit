@@ -25,9 +25,20 @@ export interface RunRow {
   cost_usd: number | null;
   wall_ms: number | null;
   error: string | null;
+  task_id: string | null;
   created_at: number;
   started_at: number | null;
   ended_at: number | null;
+}
+
+/** Points d'accroche du travail planifié (plans, tâches) : branchés par `Work`, sans dépendance circulaire. */
+export interface RunHooks {
+  /** Contexte ajouté au prompt d'une persona (état du projet pour la cheffe de projet, RG_25_01). */
+  prompt?(thread: ThreadRow, persona: Persona, prompt: string): string;
+  /** Une demande directe vient d'être créée (RG_33_13). */
+  directRequest?(thread: ThreadRow, persona: Persona, run: RunRow): void;
+  /** Une exécution est finie (terminée, en échec ou annulée), après la réponse postée dans le fil. */
+  finished?(run: RunRow): void;
 }
 
 export interface ThreadRow {
@@ -37,8 +48,9 @@ export interface ThreadRow {
   title: string;
   project_id: string | null;
   sujet_id: string | null;
-  /** direct : fil privé avec une persona ; reunion : fil commun du projet ; cadrage : fil privé d'un sujet avec la cheffe de projet. */
-  kind: 'direct' | 'reunion' | 'cadrage';
+  /** direct : fil privé avec une persona ; reunion : fil commun du projet ; cadrage : fil privé d'un sujet avec la cheffe de projet ;
+   *  tache : fil d'exécution d'une tâche de plan. */
+  kind: 'direct' | 'reunion' | 'cadrage' | 'tache';
   created_at: number;
 }
 
@@ -60,6 +72,7 @@ export class Runs {
   personas: Personas;
   /** Branché après construction (les sujets dépendent eux-mêmes des exécutions). */
   projects: Projects | null = null;
+  hooks: RunHooks = {};
 
   constructor(db: Db, hub: Hub, machines: Machines, personas: Personas) {
     this.db = db;
@@ -172,7 +185,9 @@ export class Runs {
         errors.push(eff.error);
         continue;
       }
-      runs.push(this.createRun(userId, threadId, t.persona, eff.effort, text));
+      const run = this.createRun(userId, threadId, t.persona, eff.effort, text);
+      runs.push(run);
+      if (project) this.hooks.directRequest?.(thread, t.persona, run);
     }
     for (const e of errors) this.addMessage({ thread_id: threadId, from_kind: 'system', from_id: null, text: e });
     for (const r of runs) this.dispatch(r.id);
@@ -181,14 +196,16 @@ export class Runs {
 
   // ---- exécutions -------------------------------------------------------------------------------------------------
 
-  createRun(userId: string, threadId: string, persona: Persona, effort: Effort, prompt: string): RunRow {
+  createRun(userId: string, threadId: string, persona: Persona, effort: Effort, prompt: string, taskId: string | null = null): RunRow {
     const id = `run-${randomUUID()}`;
+    const thread = this.threadOf(threadId);
+    const full = thread && this.hooks.prompt ? this.hooks.prompt(thread, persona, prompt) : prompt;
     this.db
       .prepare(
-        `INSERT INTO runs (id, thread_id, persona_id, user_id, provider, model, effort, status, prompt, created_at)
-         VALUES (?,?,?,?,?,?,?,'queued',?,?)`,
+        `INSERT INTO runs (id, thread_id, persona_id, user_id, provider, model, effort, status, prompt, task_id, created_at)
+         VALUES (?,?,?,?,?,?,?,'queued',?,?,?)`,
       )
-      .run(id, threadId, persona.id, userId, persona.provider, persona.model, effort, prompt, now());
+      .run(id, threadId, persona.id, userId, persona.provider, persona.model, effort, full, taskId, now());
     const run = this.getRun(id)!;
     this.hub.broadcast({ type: 'run.updated', run }, { userIds: this.audienceOf(threadId) });
     void userId;
@@ -359,13 +376,14 @@ export class Runs {
       },
     );
     this.hub.broadcast({ type: 'machine.updated', machine: this.machines.get(uuid) });
-    void updated;
+    this.hooks.finished?.(updated);
     this.drainQueue();
   }
 
   private fail(run: RunRow, error: string): void {
-    this.setRun(run.id, { status: 'error', error, ended_at: now() });
+    const after = this.setRun(run.id, { status: 'error', error, ended_at: now() });
     this.addMessage({ thread_id: run.thread_id, from_kind: 'system', from_id: null, text: `Échec : ${error}`, run_id: run.id });
+    this.hooks.finished?.(after);
   }
 
   // Un runner qui tombe laisse des exécutions orphelines : elles sont remises en file, jamais perdues en silence.
@@ -386,6 +404,7 @@ export class Runs {
     if (run.status === 'queued') {
       const u = this.setRun(runId, { status: 'cancelled', ended_at: now() });
       this.addMessage({ thread_id: run.thread_id, from_kind: 'system', from_id: null, text: 'Demande annulée avant exécution.', run_id: runId });
+      this.hooks.finished?.(u);
       return u;
     }
     if (run.status === 'running' && run.machine_uuid) this.hub.sendRunner(run.machine_uuid, { type: 'run.cancel', run_id: runId });

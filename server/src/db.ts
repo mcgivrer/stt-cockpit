@@ -173,6 +173,65 @@ const MIGRATIONS: string[] = [
   DROP TABLE persona_sessions;
   ALTER TABLE persona_sessions_v3 RENAME TO persona_sessions;
   `,
+  // 4 : plans de la cheffe de projet, lots et tâches (RG_25, RG_33_11, RG_33_13, RG_36_08).
+  `
+  CREATE TABLE plans (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    thread_id TEXT NOT NULL,
+    sujet_id TEXT REFERENCES sujets(id) ON DELETE SET NULL,
+    run_id TEXT,
+    proposed_by TEXT NOT NULL,
+    data TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('proposee','validee','refusee','remplacee')),
+    decided_by TEXT REFERENCES users(id),
+    decided_at INTEGER,
+    response_ms INTEGER,
+    lot_id TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX plans_project ON plans(project_id);
+  CREATE TABLE lots (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    code TEXT NOT NULL,
+    title TEXT NOT NULL,
+    goal TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL CHECK (kind IN ('plan','direct')),
+    sujet_id TEXT REFERENCES sujets(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX lots_project ON lots(project_id);
+  CREATE TABLE tasks (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    lot_id TEXT NOT NULL REFERENCES lots(id) ON DELETE CASCADE,
+    code TEXT NOT NULL,
+    title TEXT NOT NULL,
+    brief TEXT NOT NULL DEFAULT '',
+    acceptance TEXT NOT NULL DEFAULT '[]',
+    assignee TEXT NOT NULL,
+    effort TEXT NOT NULL,
+    deps TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL CHECK (status IN ('a-faire','prete','en-cours','en-revue','terminee','bloquee','echec','annulee')),
+    estimate_human_h REAL,
+    needs_review INTEGER NOT NULL DEFAULT 0,
+    origin TEXT NOT NULL CHECK (origin IN ('plan','direct')),
+    thread_id TEXT,
+    run_id TEXT,
+    report TEXT,
+    feedback TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    started_at INTEGER,
+    ended_at INTEGER
+  );
+  CREATE INDEX tasks_project ON tasks(project_id, status);
+  CREATE INDEX tasks_assignee ON tasks(assignee, status);
+  ALTER TABLE runs ADD COLUMN task_id TEXT;
+  `,
 ];
 
 export function openDb(file: string): Db {

@@ -9,6 +9,7 @@ import { type Db, now, openDb } from './db.ts';
 import { Hub } from './hub.ts';
 import { Machines } from './machines.ts';
 import { type Persona, Personas } from './personas.ts';
+import { Work } from './plans.ts';
 import { Problem, Projects, Sujets } from './projects.ts';
 import { PROTOCOL_VERSION, type RunnerToServer } from './protocol.ts';
 import { Runs } from './runs.ts';
@@ -24,6 +25,7 @@ export interface App {
   runs: Runs;
   projects: Projects;
   sujets: Sujets;
+  work: Work;
   close(): Promise<void>;
 }
 
@@ -42,6 +44,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   const projects = new Projects(db, hub, personas);
   runs.projects = projects;
   const sujets = new Sujets(db, hub, projects, runs);
+  const work = new Work(db, hub, projects, sujets, runs, personas, config.packDir).install();
 
   const fastify = Fastify({ logger: process.env.STT_LOG === '1' ? { level: 'info' } : false, bodyLimit: 1_000_000 });
   fastify.decorateRequest('user', null);
@@ -200,9 +203,11 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     const people = db.prepare(`SELECT id, name, role FROM users WHERE id IN (${[p.supervisor_id, ...p.members].map(() => '?').join(',')})`).all(p.supervisor_id, ...p.members);
     return { project: p, people, team: projects.team(p), lead: projects.lead(p)?.id ?? null };
   });
-  fastify.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/v1/projects/:id', { preHandler: user }, async (req) => ({
-    project: projects.update(req.user!, req.params.id, (req.body ?? {}) as never),
-  }));
+  fastify.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/v1/projects/:id', { preHandler: user }, async (req) => {
+    const project = projects.update(req.user!, req.params.id, (req.body ?? {}) as never);
+    work.dispatch(); // un projet restauré reprend ses tâches
+    return { project };
+  });
   fastify.delete<{ Params: { id: string } }>('/api/v1/projects/:id', { preHandler: user }, async (req) => {
     projects.remove(req.user!, req.params.id);
     return { ok: true };
@@ -226,6 +231,20 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     const existing = runs.projectThreads(p.id, req.user!).find((t) => t.kind === 'direct' && t.user_id === req.user!.id && t.persona_id === pid);
     return reply.code(existing ? 200 : 201).send({ thread: existing ?? runs.createThread(req.user!.id, pid, `Fil privé · ${personas.get(pid)!.name}`, { project_id: p.id, kind: 'direct' }) });
   });
+
+  // ---- plans, lots et tâches (lot S2) -----------------------------------------------------------------------------------------
+  fastify.get<{ Params: { id: string } }>('/api/v1/projects/:id/tasks', { preHandler: user }, async (req) => work.kanban(req.user!, req.params.id));
+  fastify.get<{ Params: { id: string } }>('/api/v1/projects/:id/plans', { preHandler: user }, async (req) => ({ plans: work.plansOf(req.user!, req.params.id) }));
+  fastify.get<{ Params: { id: string } }>('/api/v1/plans/:id', { preHandler: user }, async (req) => ({ plan: work.getPlan(req.user!, req.params.id) }));
+  fastify.post<{ Params: { id: string }; Body: { action?: string; plan?: never } }>('/api/v1/plans/:id/decision', { preHandler: user }, async (req) => ({
+    plan: work.decide(req.user!, req.params.id, req.body ?? {}),
+  }));
+  fastify.get<{ Params: { id: string } }>('/api/v1/tasks/:id', { preHandler: user }, async (req) => ({ task: work.getTask(req.user!, req.params.id) }));
+  fastify.post<{ Params: { id: string }; Body: { assignee?: string } }>('/api/v1/tasks/:id/retry', { preHandler: user }, async (req) => ({
+    task: work.retry(req.user!, req.params.id, req.body ?? {}),
+  }));
+  fastify.post<{ Params: { id: string } }>('/api/v1/tasks/:id/cancel', { preHandler: user }, async (req) => ({ task: work.cancel(req.user!, req.params.id) }));
+  fastify.post<{ Params: { id: string } }>('/api/v1/tasks/:id/close', { preHandler: user }, async (req) => ({ task: work.close(req.user!, req.params.id) }));
 
   // ---- sujets (RG_36) --------------------------------------------------------------------------------------------------------
   fastify.get<{ Querystring: { project?: string; assignee?: string; state?: string; q?: string } }>('/api/v1/sujets', { preHandler: user }, async (req) => ({
@@ -394,6 +413,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     runs,
     projects,
     sujets,
+    work,
     async close() {
       closing = true;
       clearInterval(purge);
