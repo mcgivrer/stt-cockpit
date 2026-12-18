@@ -5,7 +5,7 @@
     "message": "403 Forbidden (agent proxy: no rule or network setting allows this host)",
     "code": "backend_error"
   },
-  "session_id": "9c60eeb2-b0e5-4565-b574-b5aa51727fba",
+  "session_id": "70ec4074-3b1f-46d8-8ca9-c12d024d928a",
   "usage": {
     "input_tokens": 0,
     "output_tokens": 0,
@@ -253,7 +253,7 @@
       "timeout_seconds": 2.0
     },
     "session_logging": {
-      "save_dir": "/tmp/.tmpMpzMd4/home/.vibe/logs/session",
+      "save_dir": "/tmp/.tmpdcDr9D/home/.vibe/logs/session",
       "session_prefix": "session",
       "enabled": true,
       "generate_titles": true
@@ -273,8 +273,8 @@
   "schema_version": 1,
   "vibe_version": "3.2.7",
   "journal_dir": "session",
-  "started_at": "2026-12-18T21:57:54.964727Z",
-  "ended_at": "2026-12-18T21:57:59.361514Z",
+  "started_at": "2026-12-18T22:06:34.351906Z",
+  "ended_at": "2026-12-18T22:06:38.476230Z",
   "limits": {
     "max_turns": 40,
     "max_price": 0.5,

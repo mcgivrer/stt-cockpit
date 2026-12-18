@@ -5,7 +5,7 @@
     "stream-json",
     "--verbose",
     "--session-id",
-    "3b522bd4-e242-4ea1-991b-1e7fd2f15c97",
+    "b5419490-3ce1-4644-aa94-f50adfd174bc",
     "--append-system-prompt-file",
     "/tmp/stt-prompt-c3.md",
     "--effort",
@@ -13,8 +13,7 @@
     "--max-budget-usd",
     "0.5",
     "--permission-mode",
-    "acceptEdits",
-    "Dis bonjour."
+    "acceptEdits"
   ],
   "program": "claude"
 }

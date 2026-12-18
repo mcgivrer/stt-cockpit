@@ -4,11 +4,11 @@
   "scenario": "hors-ligne-docs-effort-max",
   "mode": "hors ligne",
   "exit_code": 1,
-  "status": "error",
+  "status": "cancelled",
   "initial_session_id": null,
-  "session_id": null,
+  "session_id": "01a28b30-7db5-7942-9e2f-d579dabde144",
   "text_contains": [],
-  "error_contains": "WARNING: proceeding, even though we could not create PATH al",
+  "error_contains": "Reconnecting... waiting for network (Connection failed: erro",
   "usage_nonzero": false,
   "usage_cumulative": false
 }

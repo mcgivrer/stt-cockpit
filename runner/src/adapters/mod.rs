@@ -25,6 +25,9 @@ pub struct Invocation {
     pub temp_files: Vec<PathBuf>,
     /// Fichiers produits par le CLI à côté du flux (export de Vibe) : `finish` les lit, le banc de contrat les enregistre.
     pub artifacts: Vec<PathBuf>,
+    /// Prompt passé sur l'entrée standard plutôt qu'en argument : pas de limite de longueur ni de souci d'échappement
+    /// (sous Windows, un `.cmd` passe par cmd.exe, qui coupe un argument à la première fin de ligne).
+    pub stdin: Option<String>,
     /// Identifiant de session connu avant le lancement (Claude Code l'impose, les autres le découvrent dans le flux).
     pub session_id: Option<String>,
 }
@@ -92,9 +95,28 @@ pub fn registry(clis: &HashMap<String, String>, mock: bool) -> Vec<(Box<dyn Adap
     all.into_iter()
         .map(|a| {
             let bin = clis.get(a.provider()).cloned().unwrap_or_else(|| a.default_binary().to_string());
-            (a, bin)
+            (a, resolve_binary(&bin))
         })
         .collect()
+}
+
+/// Sous Windows, `Command::new("codex")` ne trouve que `codex.exe` : les CLI installés par npm sont des `.cmd`.
+/// On cherche donc dans le PATH, dans l'ordre, `.exe`, `.cmd`, `.bat`. Ailleurs, le nom est gardé tel quel.
+pub fn resolve_binary(bin: &str) -> String {
+    let p = std::path::Path::new(bin);
+    if !cfg!(windows) || p.extension().is_some() || p.components().count() > 1 {
+        return bin.to_string();
+    }
+    let Some(path) = std::env::var_os("PATH") else { return bin.to_string() };
+    for dir in std::env::split_paths(&path) {
+        for ext in ["exe", "cmd", "bat"] {
+            let candidate = dir.join(format!("{bin}.{ext}"));
+            if candidate.is_file() {
+                return candidate.to_string_lossy().into_owned();
+            }
+        }
+    }
+    bin.to_string()
 }
 
 /// Sonde un harness : le binaire répond-il à `--version` ? Une machine n'annonce que ce qui marche.
@@ -149,7 +171,8 @@ pub(crate) fn u64_at(v: &serde_json::Value, key: &str) -> u64 {
 #[cfg(test)]
 pub(crate) fn test_req(provider: &str) -> RunStart {
     RunStart {
-        run_id: "r1".into(),
+        // Unique : les tests tournent en parallèle et certains adaptateurs créent un dossier de travail par run.
+        run_id: uuid::Uuid::new_v4().to_string(),
         persona_id: "lea".into(),
         provider: provider.into(),
         model: Some("m1".into()),

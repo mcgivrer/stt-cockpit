@@ -74,7 +74,8 @@ pub async fn execute(
         cmd.env_clear().envs(env.iter().cloned());
     }
     cmd.envs(inv.env.iter().cloned());
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    cmd.stdin(if inv.stdin.is_some() { Stdio::piped() } else { Stdio::null() });
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -84,6 +85,14 @@ pub async fn execute(
         }
     };
     let pid = child.id();
+    if let (Some(text), Some(mut input)) = (inv.stdin.clone(), child.stdin.take()) {
+        // Écrit puis ferme : les CLI attendent la fin de l'entrée pour démarrer le tour.
+        tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            let _ = input.write_all(text.as_bytes()).await;
+            let _ = input.shutdown().await;
+        });
+    }
     let stdout = child.stdout.take().expect("stdout");
     let stderr = child.stderr.take().expect("stderr");
 
@@ -130,7 +139,10 @@ pub async fn execute(
     }
     if stopped {
         // Arrêt propre : le CLI garde sa session et écrit ses annexes ; le flux restant est encore lu.
-        signal(pid, adapter.stop_signal());
+        // Sous Windows, pas de signal vers un processus enfant : arrêt immédiat.
+        if !signal(pid, adapter.stop_signal()) {
+            let _ = child.start_kill();
+        }
         let drain = async {
             while let Ok(Some(line)) = lines.next_line().await {
                 if let Some(f) = rec.as_mut() {
@@ -185,18 +197,19 @@ fn cleanup(inv: &Invocation) {
 }
 
 #[cfg(unix)]
-fn signal(pid: Option<u32>, s: StopSignal) {
-    if let Some(p) = pid {
+fn signal(pid: Option<u32>, s: StopSignal) -> bool {
+    let Some(p) = pid else { return false };
+    {
         let sig = match s {
             StopSignal::Int => libc::SIGINT,
             StopSignal::Term => libc::SIGTERM,
         };
         // SAFETY : kill(2) sur le pid d'un enfant que nous possédons ; le signal n'a pas d'effet mémoire.
-        unsafe {
-            libc::kill(p as i32, sig);
-        }
+        unsafe { libc::kill(p as i32, sig) == 0 }
     }
 }
 
 #[cfg(not(unix))]
-fn signal(_pid: Option<u32>, _s: StopSignal) {}
+fn signal(_pid: Option<u32>, _s: StopSignal) -> bool {
+    false
+}

@@ -134,8 +134,13 @@ fn write_expect(prefix: &Path, provider: &str, version: &str, scenario: &str, mo
 /// Environnement du contrôle hors ligne : HOME vide, identifiants retirés, clé invalide pour le CLI testé
 /// (une clé, même fausse, empêche aussi Vibe et Claude Code d'aller chercher les vrais identifiants dans le trousseau).
 fn offline_env(adapter: &dyn Adapter, home: &Path, all_creds: &[&str]) -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = std::env::vars().filter(|(k, _)| !all_creds.contains(&k.as_str()) && k != "HOME" && k != "XDG_CONFIG_HOME" && k != "CODEX_HOME").collect();
+    // Sous Windows, les CLI cherchent leurs identifiants sous USERPROFILE et APPDATA, pas sous HOME.
+    const HOMES: &[&str] = &["HOME", "XDG_CONFIG_HOME", "CODEX_HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"];
+    let mut env: Vec<(String, String)> = std::env::vars().filter(|(k, _)| !all_creds.iter().any(|c| c.eq_ignore_ascii_case(k)) && !HOMES.iter().any(|h| h.eq_ignore_ascii_case(k))).collect();
     env.push(("HOME".into(), home.to_string_lossy().into_owned()));
+    env.push(("USERPROFILE".into(), home.to_string_lossy().into_owned()));
+    env.push(("APPDATA".into(), home.join("AppData").join("Roaming").to_string_lossy().into_owned()));
+    env.push(("LOCALAPPDATA".into(), home.join("AppData").join("Local").to_string_lossy().into_owned()));
     env.push(("XDG_CONFIG_HOME".into(), home.join(".config").to_string_lossy().into_owned()));
     env.push(("CODEX_HOME".into(), home.join(".codex").to_string_lossy().into_owned()));
     if let Some(k) = adapter.credential_env().first() {
@@ -149,6 +154,8 @@ pub async fn offline(adapter: &dyn Adapter, binary: &str, version: &str, record:
     let home = base.path().join("home");
     let work = base.path().join("work");
     let _ = std::fs::create_dir_all(home.join(".codex")); // Codex exige que CODEX_HOME existe
+    let _ = std::fs::create_dir_all(home.join("AppData").join("Roaming"));
+    let _ = std::fs::create_dir_all(home.join("AppData").join("Local"));
     let _ = std::fs::create_dir_all(&work);
     let p = adapter.provider();
     let fake_session = "3f0c1a8e-2b7d-4c55-9e61-0a1b2c3d4e5f".to_string();

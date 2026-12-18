@@ -49,6 +49,19 @@ Copiés dans `runner/fixtures/`, ces fichiers sont rejoués par `cargo test` (`c
 | Codex 0.179.0 | Drapeaux acceptés, options avant `resume`. Hors d'un dépôt git, il faut `--skip-git-repo-check`. D'après la source, le total restauré à la reprise entre dans l'usage du premier tour repris. | Ajout de `--skip-git-repo-check`. Usage déclaré cumulatif, à confirmer en direct. |
 | Mistral Vibe 3.2.7 | `devstral-2` n'existe plus (`Unknown model`). Le modèle par défaut est `mistral-large-4-0`. `search_replace` est devenu `edit`. Il n'y a plus d'outil `grep` ni `ls`. Nouveaux drapeaux : `--session-id`, `--thinking`, `--system-prompt-file`, `--output-dir`, `--trust`. Le flux `streaming` est une entrée d'historique par ligne, avec le texte en blocs ; l'usage et le coût sont dans `export.json`, pour cette exécution seule. | Adaptateur réécrit. Oscar passe sur `mistral-large-4-0`. Une persona Vibe en lecture seule lit des fichiers mais ne peut pas chercher, car chercher passe par `bash`. |
 | Antigravity | Absent du banc. | Adaptateur non vérifié ; usage déclaré par exécution par prudence. |
+| Tous | Un prompt multiligne ne passe pas en argument d'un `.cmd` sous Windows (cmd.exe coupe à la fin de ligne). Les trois CLI lisent le prompt ailleurs : entrée standard pour `claude -p` et `codex exec … -`, fichier pour `vibe --prompt-file` (vérifié : prompt vide refusé, prompt présent accepté). | Prompts passés hors de la ligne de commande, sans limite de longueur. |
+| Codex 0.179.0 | Pendant qu'il se reconnecte, Codex émet des événements `{"type":"error","message":"Reconnecting…"}` sans que le tour échoue. | Seul `turn.failed` ou une sortie anormale fait échouer le run. |
+
+## Lancer les scénarios en direct sous Windows
+
+Depuis PowerShell, dans le clone du dépôt, avec les CLI installés et connectés (`claude`, `codex login`, `vibe --setup`) :
+
+```powershell
+cargo build --release -p stt-runner
+.\target\release\stt-runner.exe contract --live --record contrat
+```
+
+Le banc écrit `contrat\RAPPORT.md` et les flux bruts. Le runner trouve seul les CLI installés par npm (`codex.cmd`) ; pour en imposer un, indiquer son chemin dans `%APPDATA%\stt-runner\config.toml` (`[clis] codex = "C:\\…\\codex.cmd"`). Sous Windows, l'annulation arrête le CLI sans signal propre : le scénario « annulation » vérifie alors seulement l'arrêt, et la reprise d'une session interrompue est à constater.
 
 ## Mettre à jour un adaptateur après une nouvelle version de CLI
 

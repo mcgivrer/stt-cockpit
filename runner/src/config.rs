@@ -38,10 +38,13 @@ fn default_slots() -> u32 {
 }
 
 impl Config {
+    /// `~/.config/stt-runner/config.toml` ; sous Windows `%APPDATA%\\stt-runner\\config.toml`.
     pub fn default_path() -> PathBuf {
-        let base = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
+        let windows = if cfg!(windows) { std::env::var_os("APPDATA").map(PathBuf::from) } else { None };
+        let base = windows
+            .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from))
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".config")))
             .unwrap_or_else(|| PathBuf::from("."));
         base.join("stt-runner").join("config.toml")
     }

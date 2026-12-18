@@ -31,7 +31,7 @@ npm test                               # serveur : 8 tests de bout en bout (runn
 npm run server                         # http://127.0.0.1:7420 ; premier lancement : créer l'admin (POST /api/v1/setup)
 
 cargo build -p stt-runner
-cargo test                             # 21 tests : commandes, lecture des flux, rejeu des flux réels enregistrés
+cargo test                             # 22 tests : commandes, lecture des flux, rejeu des flux réels enregistrés
 ```
 
 Vérifier que les CLI installés sur une machine respectent toujours le contrat des adaptateurs :
@@ -50,7 +50,7 @@ stt-runner --server https://cockpit.exemple.fr --join-token sttj_… --name atel
 stt-runner --probe        # liste les harnesses détectés sur cette machine
 ```
 
-Le runner écrit son jeton de machine (`sttm_…`) dans `~/.config/stt-runner/config.toml` (droits 0600) et efface le jeton d'enrôlement.
+Le runner écrit son jeton de machine (`sttm_…`) dans `~/.config/stt-runner/config.toml` (droits 0600 ; sous Windows `%APPDATA%\stt-runner\config.toml`) et efface le jeton d'enrôlement.
 
 ## Application Tauri
 

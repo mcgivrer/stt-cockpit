@@ -1,3 +1,2 @@
-WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to "/tmp/.tmplb7ELK/home/.codex" under the system temporary directory "/tmp". Set CODEX_HOME to an existing writable directory outside the system temporary directory.
-Reading additional input from stdin. Close stdin to start the turn.
-Error: Not logged in. Run `codex login` or set CODEX_API_KEY.
+WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to "/tmp/.tmpwvRHsX/home/.codex" under the system temporary directory "/tmp". Set CODEX_HOME to an existing writable directory outside the system temporary directory.
+Error: thread/resume: thread/resume failed: no rollout found for thread id 3f0c1a8e-2b7d-4c55-9e61-0a1b2c3d4e5f (code -32600)

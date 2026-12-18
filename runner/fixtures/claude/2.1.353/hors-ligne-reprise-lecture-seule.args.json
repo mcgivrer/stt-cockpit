@@ -13,8 +13,7 @@
     "--disallowedTools",
     "Edit,Write,NotebookEdit",
     "--permission-mode",
-    "dontAsk",
-    "Encore."
+    "dontAsk"
   ],
   "program": "claude"
 }

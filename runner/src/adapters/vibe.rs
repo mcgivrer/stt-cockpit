@@ -1,6 +1,6 @@
 //! Mistral Vibe (contrat relevé sur la 3.2.7, source publique `mistralai/mistral-vibe`, `docs/programmatic-mode.md`).
 //!
-//! - Commande : `vibe --prompt … --output streaming`. Chaque ligne est une entrée d'historique terminée :
+//! - Commande : `vibe --prompt-file <fichier> --output streaming`. Chaque ligne est une entrée d'historique terminée :
 //!   `{"type":"message","role":"user|assistant","content":[{"type":"text","text":…}],"sessionId":…}`,
 //!   `{"type":"reasoning",…}`, `{"type":"effect","detail":{"toolName":…},"state":{…}}`.
 //! - Session : le runner choisit l'UUID au premier tour (`--session-id`) et reprend avec `--resume`.
@@ -68,7 +68,10 @@ impl Adapter for Vibe {
         let _ = std::fs::create_dir_all(&scratch);
         let mut inv = Invocation { program: ctx.binary.clone(), cwd: ctx.workdir.clone(), ..Default::default() };
         let a = &mut inv.args;
-        a.extend(["--prompt".into(), req.prompt.clone(), "--output".into(), "streaming".into()]);
+        // Le prompt passe par un fichier : pas de limite de longueur ni d'échappement de ligne de commande.
+        let prompt_file = scratch.join("prompt.md");
+        let _ = std::fs::write(&prompt_file, &req.prompt);
+        a.extend(["--prompt-file".into(), prompt_file.to_string_lossy().into_owned(), "--output".into(), "streaming".into()]);
         a.extend(["--workdir".into(), ctx.workdir.to_string_lossy().into_owned(), "--trust".into()]);
         match &req.session_id {
             Some(id) => {
@@ -232,7 +235,8 @@ mod tests {
         assert_eq!(arg_after(&inv, "--session-id"), inv.session_id.as_deref());
         assert_eq!(arg_after(&inv, "--model"), Some("m1"));
         assert_eq!(arg_after(&inv, "--thinking"), Some("high"));
-        assert_eq!(arg_after(&inv, "--prompt"), Some("fais le test"));
+        let prompt = std::fs::read_to_string(arg_after(&inv, "--prompt-file").unwrap()).unwrap();
+        assert_eq!(prompt, "fais le test");
         assert!(inv.args.contains(&"--trust".to_string()) && inv.args.contains(&"--system-prompt-file".to_string()));
         assert!(inv.artifacts[0].ends_with("out/export.json"));
         let _ = std::fs::remove_dir_all(&inv.temp_files[0]);

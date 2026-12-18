@@ -14,10 +14,16 @@ impl Adapter for Codex {
         "codex"
     }
     fn credential_env(&self) -> &'static [&'static str] {
-        &["OPENAI_API_KEY", "CODEX_API_KEY"]
+        &["CODEX_API_KEY", "OPENAI_API_KEY"]
     }
     fn default_binary(&self) -> &'static str {
         "codex"
+    }
+
+    fn finish(&self, _inv: &Invocation, exit_code: Option<i32>, acc: &mut Acc) {
+        if exit_code != Some(0) && acc.error.is_none() {
+            acc.error = acc.warnings.last().cloned();
+        }
     }
 
     fn build(&self, req: &RunStart, ctx: &BuildCtx) -> Invocation {
@@ -35,7 +41,9 @@ impl Adapter for Codex {
         if let Some(id) = &req.session_id {
             a.extend(["resume".into(), id.clone()]);
         }
-        a.push(with_preamble(req));
+        // « - » : Codex lit le prompt sur l'entrée standard (préambule de persona compris).
+        a.push("-".into());
+        inv.stdin = Some(with_preamble(req));
         inv
     }
 
@@ -80,8 +88,15 @@ impl Adapter for Codex {
                     acc.usage.reasoning += u64_at(u, "reasoning_output_tokens");
                 }
             }
-            Some("turn.failed") | Some("error") => {
-                acc.error = Some(v.pointer("/error/message").or_else(|| v.get("message")).and_then(|x| x.as_str()).unwrap_or("Codex a signalé une erreur.").to_string());
+            Some("turn.failed") => {
+                acc.error = Some(v.pointer("/error/message").and_then(|x| x.as_str()).unwrap_or("Codex a signalé une erreur.").to_string());
+            }
+            // Un événement « error » n'est pas toujours fatal : Codex en émet pendant qu'il se reconnecte.
+            // Il n'explique l'échec que si le processus finit mal (voir `finish`).
+            Some("error") => {
+                let m = v.get("message").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                out.push(("status", json!({"stage": "warning", "message": m})));
+                acc.warnings.push(m);
             }
             _ => {}
         }
@@ -105,14 +120,28 @@ mod tests {
         assert!(sandbox < resume);
         assert!(inv.args.contains(&"--skip-git-repo-check".to_string()));
         assert!(inv.args.contains(&"model_reasoning_effort=xhigh".to_string()));
-        // Au tour suivant, le prompt de persona n'est pas répété.
-        assert_eq!(inv.args.last().unwrap(), "fais le test");
+        // Au tour suivant, le prompt de persona n'est pas répété ; le prompt passe par l'entrée standard.
+        assert_eq!(inv.args.last().unwrap(), "-");
+        assert_eq!(inv.stdin.as_deref(), Some("fais le test"));
+    }
+
+    #[test]
+    fn reconnect_errors_are_not_fatal() {
+        let mut acc = Acc::default();
+        Codex.parse_line(r#"{"type":"error","message":"Reconnecting... waiting for network"}"#, &mut acc);
+        Codex.parse_line(r#"{"type":"item.completed","item":{"type":"agent_message","text":"Fait."}}"#, &mut acc);
+        Codex.finish(&Invocation::default(), Some(0), &mut acc);
+        assert!(acc.error.is_none());
+        let mut ko = Acc::default();
+        Codex.parse_line(r#"{"type":"error","message":"Connexion impossible"}"#, &mut ko);
+        Codex.finish(&Invocation::default(), Some(1), &mut ko);
+        assert_eq!(ko.error.as_deref(), Some("Connexion impossible"));
     }
 
     #[test]
     fn first_turn_carries_persona_preamble() {
         let inv = Codex.build(&test_req("codex"), &test_ctx());
-        assert!(inv.args.last().unwrap().starts_with("SYS"));
+        assert!(inv.stdin.as_deref().unwrap().starts_with("SYS"));
     }
 
     #[test]

@@ -57,7 +57,8 @@ impl Adapter for Claude {
             "read-only" => a.extend(["--disallowedTools", "Edit,Write,NotebookEdit", "--permission-mode", "dontAsk"].map(String::from)),
             _ => a.extend(["--permission-mode", "acceptEdits"].map(String::from)),
         }
-        a.push(req.prompt.clone());
+        // Sans argument de prompt, `claude -p` lit le prompt sur l'entrée standard.
+        inv.stdin = Some(req.prompt.clone());
         inv
     }
 
@@ -131,7 +132,8 @@ mod tests {
         assert!(inv.args.contains(&"--append-system-prompt-file".to_string()));
         assert!(inv.args.windows(2).any(|w| w == ["--effort", "high"]));
         assert!(inv.args.windows(2).any(|w| w == ["--permission-mode", "acceptEdits"]));
-        assert_eq!(inv.args.last().unwrap(), "fais le test");
+        assert_eq!(inv.stdin.as_deref(), Some("fais le test"));
+        assert!(!inv.args.contains(&"fais le test".to_string()));
         for f in inv.temp_files {
             let _ = std::fs::remove_file(f);
         }

@@ -1,14 +1,14 @@
 {
   "args": [
-    "--prompt",
-    "Dis bonjour.",
+    "--prompt-file",
+    "/tmp/stt-vibe-c1/prompt.md",
     "--output",
     "streaming",
     "--workdir",
-    "/tmp/.tmpMpzMd4/work",
+    "/tmp/.tmpdcDr9D/work",
     "--trust",
     "--session-id",
-    "73619f3a-3a9f-4591-ba04-eaa0428350be",
+    "241fe634-9b92-4d3b-a972-e6c902ffc444",
     "--thinking",
     "high",
     "--system-prompt-file",

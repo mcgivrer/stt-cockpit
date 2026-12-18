@@ -4,11 +4,11 @@
   "scenario": "hors-ligne-premier-tour",
   "mode": "hors ligne",
   "exit_code": 1,
-  "status": "error",
+  "status": "cancelled",
   "initial_session_id": null,
-  "session_id": null,
+  "session_id": "01a28b2f-cc9d-7933-9fab-c920044dcfc6",
   "text_contains": [],
-  "error_contains": "WARNING: proceeding, even though we could not create PATH al",
+  "error_contains": "Reconnecting... waiting for network (Connection failed: erro",
   "usage_nonzero": false,
   "usage_cumulative": false
 }
