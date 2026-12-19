@@ -2,6 +2,8 @@
 
 Les dix-neuf écrans du cockpit, en 1280 pixels de large : maquettes HTML pour six d’entre eux, captures du prototype pour les autres, avec des données fictives. Le numéro de chaque écran est celui de sa famille de règles : l’écran 07 porte les règles `RG_07_01` et suivantes. La [spec des écrans](ecrans/index.html) détaille pour chacun les repères numérotés, les commandes, les règles et les contrôles. Chaque écran affiche son code en petit dans son coin inférieur droit, dans les maquettes comme dans le prototype : `RG_19` pour l’Accueil.
 
+La barre du haut est commune à tous les écrans après la connexion : projet courant, fil d’Ariane, compteurs du jour, loupe de la palette de commandes, sélecteur de thème, cloche des notifications et menu du compte. La palette s’ouvre aussi par Ctrl+K (⌘K sur Mac) et donne toutes les commandes permises au rôle (`RG_00_18`) ; le sélecteur de thème (soleil, lune, écran) règle la même préférence que Mon compte (`RG_00_15`).
+
 ## 01 · Connexion
 
 Authentifier la personne par mot de passe, ou par Google ou GitHub quand l’admin a activé le SSO. Rien du cockpit n’est visible avant la connexion : ni personas, ni machines, ni compteurs.
@@ -190,4 +192,4 @@ Route `/accueil` · rôle : Utilisateur, superviseur et admin · règles `RG_19`
 
 ![Écran 19, Accueil, avec le code RG_19 dans le coin inférieur droit](ecrans/img/accueil.webp)
 
-Figure 19. Accueil vu par un admin, filtre « Toute l’équipe » : sujets à cadrer, en cadrage avec un plan à valider, en réalisation avec leur avancement · capture du prototype.
+Figure 19. Accueil vu par un admin, filtre « Toute l’équipe » : sujets à cadrer, en cadrage avec un plan à valider, en réalisation avec leur avancement ; dans la barre du haut, la loupe de la palette de commandes (Ctrl+K) et le sélecteur de thème · capture du prototype.

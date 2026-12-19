@@ -131,7 +131,7 @@ Sur chaque machine, un binaire Rust unique sert de harness local. Il se connecte
 
 - `RG_22_05` Le runner ouvre une WebSocket TLS sortante sur le port 443. Il n’y a aucun port entrant à ouvrir, et il fonctionne derrière un NAT.
 - `RG_22_06` Les messages sont en JSON, typés et versionnés (`protocol: 1`). Le cockpit accepte la version courante et la précédente, ce qui permet de le mettre à jour avant les runners.
-- `RG_22_07` Le cockpit envoie `run.start`, `run.cancel`, `session.new`, `worktree.prepare`, `config.push`, `drain` et `update.offer`. Le runner n’exécute que ces commandes typées, jamais un shell arbitraire venu du cockpit.
+- `RG_22_07` Le cockpit envoie `run.start` (avec le schéma de sortie et le worktree à préparer), `run.cancel`, `merge.request`, `worktree.remove`, `config.push`, `drain` et `update.offer`. Le runner n’exécute que ces commandes typées et des commandes git typées, jamais un shell arbitraire venu du cockpit. Seule exception : la vérification avant fusion, `.stt/check`, qui vient du dépôt lui-même, comme une CI. Protocole en version 2 ; un runner d’une autre version est refusé avec la consigne de se mettre à jour.
 - `RG_22_08` Le runner envoie `hello`, avec sa version, son OS, son architecture, ses labels, ses slots libres et ses CLI (version, authentification, modèles disponibles).
 - `RG_22_09` Il envoie aussi un `heartbeat` toutes les 15 s, des `run.event` numérotés (texte, outils, usage), `run.ended` (rapport, usage, durées) et `update.status`.
 - `RG_22_10` Hors ligne, les exécutions en cours vont au bout. Les événements sont mis en tampon dans un SQLite local puis rejoués à la reconnexion grâce à leur numéro de séquence, donc aucune consommation n’est perdue.
@@ -204,7 +204,7 @@ pub struct RunOutcome {
 
 **Règles communes aux adaptateurs**
 
-- `RG_24_01` **Sortie structurée** : le plan de Camille et chaque rapport de fin de tâche passent par un schéma JSON. Claude et Antigravity prennent `--json-schema`, Codex `--output-schema` avec `-o`.
+- `RG_24_01` **Sortie structurée** : la réponse de Camille dans un fil de projet (`{reply, plan}`, `plan` à null quand elle pose des questions) et chaque rapport de fin de tâche suivent un schéma JSON. Claude Code le prend en ligne avec `--json-schema` et le rend dans `structured_output` ; Codex le prend en fichier avec `--output-schema`, en mode strict. Vibe 3.2.7 n’a pas d’option équivalente et Antigravity n’est pas encore validé : leur réponse se termine par un bloc JSON, que le cockpit lit. Le cockpit revalide toujours l’objet contre les schémas du pack, et n’affiche jamais l’objet brut dans le fil.
 - `RG_24_02` **Identifiant de session** : pour Claude et Mistral Vibe, le runner choisit l’UUID d’avance avec `--session-id`. Pour Codex, il lit l’id dans `thread.started`, et pour Antigravity le `conversation_id`.
 - `RG_24_03` **Cumul ou delta** : le banc de contrat tranche CLI par CLI. Claude Code et Mistral Vibe rapportent l’usage de l’exécution seule (vérifié en direct). Codex, à la reprise, y ajoute le total restauré du fil. Le runner garde sur disque le cumul par session et ne remonte que la différence pour les CLI cumulatifs. Un CLI non vérifié est traité par exécution : au pire, on surcompte.
 - `RG_24_04` **Budget** : Claude a `--max-budget-usd`. Pour les autres, le runner suit l’usage dans le flux et arrête le processus en cas de dépassement.
@@ -221,11 +221,11 @@ pub struct RunOutcome {
 Camille transforme une demande en plan de tâches, tu le valides, et le dispatcher l’exécute sur les runners. Chaque fin de tâche remonte à Camille, puis à toi.
 
 1. `RG_25_01` Un message sans mention, ou adressé à `@Camille`, lui parvient avec l’état du projet : lots ouverts, tâches, équipe disponible, budgets restants.
-2. `RG_25_02` Camille répond par un plan conforme à `plan.schema.json`. Chaque tâche y porte un titre, un brief, des critères d’acceptation, une persona, un effort, des dépendances et une estimation de charge humaine équivalente.
+2. `RG_25_02` Camille répond par un plan conforme à `plan.schema.json`. Chaque tâche y porte un titre, un brief, des critères d’acceptation, une persona, un effort, des dépendances et une estimation de charge humaine équivalente. Le plan arrive en sortie structurée (RG\_24\_01) ; un plan non conforme, ou dont une tâche sort de l’équipe, est signalé dans le fil sans rien créer.
 3. `RG_25_03` Le plan s’affiche dans le cockpit. Tu le valides, l’amendes ou le refuses, et ton temps de réponse est mesuré.
 4. `RG_25_04` Le dispatcher lance les tâches dont les dépendances sont terminées. Il en lance une seule à la fois par persona, car une session reste séquentielle, dans la limite des slots et des quotas.
 5. `RG_25_05` Chaque exécution reçoit un brief : la tâche, ses critères, les décisions d’architecture et les fichiers concernés, et la consigne de rendre un rapport.
-6. `RG_25_06` À la fin, la persona rend un rapport conforme à `report.schema.json`. Le runner l’envoie avec l’usage et les durées, le cockpit l’enregistre et prévient aussitôt Camille.
+6. `RG_25_06` À la fin, la persona rend un rapport conforme à `report.schema.json`, en sortie structurée (RG\_24\_01). Le runner l’envoie avec l’usage, les durées et le bilan git de l’exécution ; le cockpit l’enregistre et prévient aussitôt Camille. Sans rapport conforme, la tâche est bloquée.
 7. `RG_25_07` Camille te rend un compte court par tâche terminée : résultat, avancement du lot et consommation (tokens, équivalent coût, temps machine, temps humain).
 8. `RG_25_08` Une tâche qui modifie du code passe par Rémi avant d’être terminée. Une revue négative la renvoie à son auteur avec les corrections demandées.
 
@@ -261,9 +261,9 @@ Toute l’activité de l’équipe se passe dans un projet : fils, plans, tâche
 - `RG_33_03` Un superviseur crée des projets, gère et archive les siens. Un admin fait de même pour tous, et lui seul supprime un projet, une fois archivé. La suppression retire le projet du cockpit sans toucher au dépôt distant.
 - `RG_33_04` Seules les personas de l’équipe du projet répondent dans ses fils et reçoivent ses tâches ; une mention hors équipe est refusée.
 - `RG_33_05` Une tâche qui démarre crée la branche `persona/<persona>/<tâche>-<titre>` depuis la branche principale, et un worktree sur la machine qui l’exécute.
-- `RG_33_06` Le livrable est commité sur cette branche, dans le dossier du rôle : sources pour le code, `docs/adr/`, `docs/ux/`, `docs/maquettes/`, `docs/securite/`, `docs/revues/`, `docs/plans/`. L’auteur du commit est la persona ; le compte qui a demandé la tâche figure en co-auteur.
-- `RG_33_07` Une tâche avec relecteur passe en revue et ouvre une demande de fusion. Après la revue, le superviseur du projet ou un admin fusionne ; la tâche passe à fait et le worktree est nettoyé.
-- `RG_33_08` Une fusion en conflit ou avec des tests en échec est refusée, et une tâche de résolution est proposée à la persona auteur.
+- `RG_33_06` Le livrable est commité sur cette branche, dans le dossier du rôle : sources pour le code, `docs/adr/`, `docs/ux/`, `docs/maquettes/`, `docs/securite/`, `docs/revues/`, `docs/plans/`. L’auteur du commit est la persona ; le compte qui a demandé la tâche figure en co-auteur. Le runner commite et pousse après chaque exécution, même interrompue. Une modification hors du périmètre `paths` de la persona est annulée et signalée dans le fil de la tâche.
+- `RG_33_07` Une tâche avec relecteur passe en revue et ouvre une demande de fusion ; le relecteur lit sa branche. Après son verdict favorable, la revue est validée (RG\_33\_12) et le superviseur du projet ou un admin fusionne ; la tâche passe à fait et les worktrees de la tâche et de ses revues sont nettoyés. Une tâche sans relecteur qui a commité est fusionnée d’office, pour que les tâches qui en dépendent partent d’une branche principale qui la contient.
+- `RG_33_08` Une fusion en conflit, ou dont la vérification du dépôt (`.stt/check`) échoue, est refusée et rien n’est poussé. Une tâche de résolution est proposée à la persona auteur : même branche, même worktree, la branche principale déjà fusionnée dedans. Une fois la résolution faite, la fusion repart d’elle-même.
 - `RG_33_09` Le cockpit garde un clone de chaque dépôt pour l’explorateur, en lecture seule. Les identifiants du dépôt restent côté cockpit et runners.
 - `RG_33_10` Un projet archivé est en lecture seule : aucune exécution, fils et tâches figés. Il peut être restauré.
 - `RG_33_11` Toute tâche lancée appartient au projet où son plan a été validé, ou au projet du fil qui l’a demandée, et n’en change pas. Elle figure dans le kanban du projet, ouvert par l’onglet Tâches du projet ou par l’entrée Tâches de la navigation, avec sa branche, son worktree et sa demande de fusion.
