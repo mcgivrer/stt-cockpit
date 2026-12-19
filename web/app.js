@@ -99,6 +99,10 @@ function iconSvg(icon, color, size = 36, label = '') {
 }
 
 const SVG = {
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+  monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  caret: '<path d="M7 10l5 5 5-5"/>',
   install: '<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5v.5"/>',
   home: '<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/>',
@@ -773,6 +777,24 @@ const app = createApp({
     const meter = computed(() => store.usage);
     function logout() { store.session = null; userMenu.value = false; notifOpen.value = false; }
     const notifOpen = ref(false), nTab = ref('toutes');
+    // Thème d'affichage depuis la barre du haut : même préférence que dans Mon compte (RG_18).
+    const UI_MODES = [{ id: 'clair', label: 'Clair', icon: 'sun' }, { id: 'sombre', label: 'Sombre', icon: 'moon' }, { id: 'systeme', label: 'Système', icon: 'monitor' }];
+    const modeOpen = ref(false);
+    const uiMode = computed(() => UI_MODES.find(m => m.id === (me.value?.prefs?.theme || 'systeme')) || UI_MODES[2]);
+    const modeTitle = computed(() => `Thème : ${uiMode.value.label}` + (uiMode.value.id === 'systeme' ? ` (${uiTheme.value === 'light' ? 'clair' : 'sombre'} en ce moment)` : ''));
+    function toggleModes() {
+      modeOpen.value = !modeOpen.value; notifOpen.value = false; userMenu.value = false;
+      if (modeOpen.value) nextTick(() => document.querySelector('.menu.modes [aria-checked="true"]')?.focus());
+    }
+    function setUiMode(id) { if (me.value) me.value.prefs.theme = id; modeOpen.value = false; nextTick(() => document.querySelector('.mode-pick')?.focus()); }
+    function modeKey(e) {
+      const items = [...document.querySelectorAll('.menu.modes [role="menuitemradio"]')];
+      const i = items.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); modeOpen.value = false; document.querySelector('.mode-pick')?.focus(); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus(); }
+      else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); items[e.key === 'Home' ? 0 : items.length - 1]?.focus(); }
+      else if (e.key === 'Tab') modeOpen.value = false;
+    }
     const myNotifs = computed(() => (store.notifs || []).filter(n => forMe(n, me.value)));
     const unreadN = computed(() => myNotifs.value.filter(n => !n.read?.[me.value?.id]).length);
     const shownNotifs = computed(() => myNotifs.value.filter(n => nTab.value === 'toutes' || !n.read?.[me.value.id]).slice(0, 40));
@@ -785,7 +807,7 @@ const app = createApp({
       if (n.hash && !(ADMIN.includes(n.hash) && !isAdmin.value)) go(n.hash);
     }
     const projLabel = id => store.projects.find(p => p.id === id)?.name || id;
-    addEventListener('click', () => { notifOpen.value = false; });
+    addEventListener('click', () => { notifOpen.value = false; modeOpen.value = false; });
     function switchTo(u) { store.session = u.id; userMenu.value = false; u.seen = 'à l’instant'; toast(`Connecté en tant que ${u.name}.`); if (u.role !== 'admin' && ADMIN.includes(route.value)) go('accueil'); }
     function resetDemo() {
       dialog.value = { title: 'Réinitialiser la démo', text: 'Toutes les données de ce prototype dans ce navigateur reviennent à la configuration par défaut : personas, fils, machines et comptes.', ok: 'Réinitialiser', danger: true,
@@ -813,7 +835,7 @@ const app = createApp({
       if (v === 'compte') return rg(screenUi.compteSec);
       return SCREEN_RG[v] ? rg(SCREEN_RG[v]) : '';
     });
-    return { pwa, installApp, applyUpdate, installHelp, aboutOpen, screenCode, mySujets, notifOpen, nTab, unreadN, shownNotifs, readAll, openNotif, projLabel, relTime, projs, curProj, projName, needsProj, setProject, openTasks, lot, lateMachines, store, route, go, drawer, userMenu, dialog, me, isAdmin, view, crumbs, meter, logout, switchTo, resetDemo, toasts, ai, SVG, LOGO, fmtTok, fmtDur, active };
+    return { UI_MODES, modeOpen, uiMode, modeTitle, toggleModes, setUiMode, modeKey, uiTheme, pwa, installApp, applyUpdate, installHelp, aboutOpen, screenCode, mySujets, notifOpen, nTab, unreadN, shownNotifs, readAll, openNotif, projLabel, relTime, projs, curProj, projName, needsProj, setProject, openTasks, lot, lateMachines, store, route, go, drawer, userMenu, dialog, me, isAdmin, view, crumbs, meter, logout, switchTo, resetDemo, toasts, ai, SVG, LOGO, fmtTok, fmtDur, active };
   },
   template: `
 <login-screen v-if="!me"/>
@@ -861,7 +883,15 @@ const app = createApp({
       <div class="meter" title="Totaux de l’équipe aujourd’hui"><span>Aujourd’hui</span><span><b>{{ fmtTok(meter.tokens) }}</b> tokens</span><span><b>{{ fmtDur(meter.machineMs) }}</b> machine</span><span><b>{{ fmtDur(meter.humanMs) }}</b> humain</span></div>
       <div class="row nw claude-tools" style="margin-left:auto;gap:6px"><claude-people></claude-people><claude-comment></claude-comment><claude-share></claude-share></div>
       <div class="menu-wrap">
-        <button class="btn icon ghost bell" @click.stop="notifOpen=!notifOpen; userMenu=false" :aria-expanded="notifOpen" :aria-label="'Notifications' + (unreadN ? ', ' + unreadN + ' non lues' : '')" title="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.bell"></svg><span v-if="unreadN" class="nb">{{ unreadN > 9 ? '9+' : unreadN }}</span></button>
+        <button class="btn ghost mode-pick" @click.stop="toggleModes" :aria-expanded="modeOpen" aria-haspopup="menu" :aria-label="modeTitle" :title="modeTitle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" v-html="SVG[uiMode.icon]"></svg><svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" v-html="SVG.caret"></svg></button>
+        <div v-if="modeOpen" class="menu modes" role="menu" aria-label="Thème d’affichage" @click.stop @keydown="modeKey">
+          <button v-for="m in UI_MODES" :key="m.id" role="menuitemradio" :aria-checked="String(uiMode.id===m.id)" :class="{on: uiMode.id===m.id}" @click="setUiMode(m.id)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" v-html="SVG[m.icon]"></svg>{{ m.label }}<svg v-if="uiMode.id===m.id" class="tick" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" v-html="SVG.check"></svg></button>
+          <div class="sep"></div>
+          <div class="mh">Système suit le réglage de l’appareil ({{ uiTheme==='light' ? 'clair' : 'sombre' }} en ce moment).</div>
+        </div>
+      </div>
+      <div class="menu-wrap">
+        <button class="btn icon ghost bell" @click.stop="notifOpen=!notifOpen; userMenu=false; modeOpen=false" :aria-expanded="notifOpen" :aria-label="'Notifications' + (unreadN ? ', ' + unreadN + ' non lues' : '')" title="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.bell"></svg><span v-if="unreadN" class="nb">{{ unreadN > 9 ? '9+' : unreadN }}</span></button>
         <div v-if="notifOpen" class="menu notifs" role="dialog" aria-label="Notifications" @click.stop>
           <div class="nf-h"><b>Notifications</b><button class="btn sm ghost" @click="readAll" :disabled="!unreadN">Tout marquer comme lu</button></div>
           <div class="seg sm" role="group" aria-label="Filtre"><button :class="{on: nTab==='toutes'}" @click="nTab='toutes'">Toutes</button><button :class="{on: nTab==='nonlues'}" @click="nTab='nonlues'">Non lues · {{ unreadN }}</button></div>
@@ -875,7 +905,7 @@ const app = createApp({
         </div>
       </div>
       <div class="menu-wrap">
-        <button class="userchip" @click="userMenu=!userMenu; notifOpen=false" :aria-expanded="userMenu" aria-haspopup="menu">
+        <button class="userchip" @click.stop="userMenu=!userMenu; notifOpen=false; modeOpen=false" :aria-expanded="userMenu" aria-haspopup="menu">
           <user-av :u="me" sm/><span class="uname" style="font-weight:600">{{ me.name }}</span>
           <span class="badge" :class="roleCls(me.role)">{{ ROLES[me.role] }}</span>
         </button>
@@ -892,7 +922,7 @@ const app = createApp({
         </div>
       </div>
     </header>
-    <div class="content" :class="{fill: view==='equipe'}" @click="userMenu=false; notifOpen=false">
+    <div class="content" :class="{fill: view==='equipe'}" @click="userMenu=false; notifOpen=false; modeOpen=false">
       <div v-if="needsProj" class="card pad forbidden"><h1 class="h1">Aucun projet pour toi</h1><p class="sub">Toute l’activité de l’équipe se passe dans un projet. Un superviseur ou un admin doit t’ajouter comme membre d’un projet actif.</p><p><a class="btn" href="#projets">Voir les projets</a></p></div>
       <home-view v-else-if="view==='accueil'" :key="'home-' + me.id"/>
       <team-view v-else-if="view==='equipe'" :key="curProj"/>
