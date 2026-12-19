@@ -2,8 +2,14 @@
 // RG_25_01 à 09 (plan, validation, dispatcher, brief, rapport, compte rendu, revue, relance), RG_33_11 et 13 (tâches du projet,
 // demandes directes), RG_36_05 et 08 (sujet en réalisation).
 //
-// Plans et rapports arrivent comme un bloc ```json à la fin de la réponse de la persona, validé par les schémas du pack
-// (plan.schema.json, report.schema.json). Cela marche avec tous les CLI ; la sortie structurée native viendra en renfort (S2b).
+// Plans et rapports (S2b) : le serveur impose un schéma de sortie aux CLI qui savent le suivre (Claude Code `--json-schema`,
+// Codex `--output-schema`) ; pour les autres, il lit le dernier bloc ```json de la réponse. Dans les deux cas, l'objet est
+// revalidé par les schémas du pack (plan.schema.json, report.schema.json).
+//
+// Worktrees, branches et fusion (S3, RG_33_05 à 08, RG_33_12) : chaque tâche d'une persona qui écrit a sa branche
+// `persona/<persona>/<tâche>-<titre>` ; le runner commite et pousse après chaque exécution. La tâche relue attend la
+// validation humaine de sa revue, puis la fusion par le superviseur ou un admin. Une tâche sans relecteur est fusionnée
+// d'office. Conflit ou vérification en échec : une tâche de résolution part chez la persona auteur.
 
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -15,8 +21,9 @@ import { type Db, json, now, parse } from './db.ts';
 import type { Hub } from './hub.ts';
 import type { Persona, Personas } from './personas.ts';
 import { isLead, Problem, type Project, type Projects, type Sujets } from './projects.ts';
-import { EFFORTS, type Effort, type Usage } from './protocol.ts';
-import type { RunRow, Runs, ThreadRow } from './runs.ts';
+import { EFFORTS, type Effort, type Person, type RunnerToServer, type Usage, type Workspace } from './protocol.ts';
+import type { Repos } from './repos.ts';
+import type { RunExtras, RunOutput, RunRow, Runs, ThreadRow } from './runs.ts';
 
 const Ajv2020 = ((AjvModule as unknown as { default?: unknown }).default ?? AjvModule) as unknown as new (o: object) => { compile(s: object): ValidateFunction };
 
@@ -99,6 +106,45 @@ export interface TaskRow {
   updated_at: number;
   started_at: number | null;
   ended_at: number | null;
+  /** RG_33_05 : branche de la tâche (null pour une persona en lecture seule et pour les demandes directes). */
+  branch: string | null;
+  /** Dossier du worktree sur la machine, et la machine qui l'a. */
+  wt_key: string | null;
+  wt_machine: string | null;
+  head: string | null;
+  commits: number;
+  files: string[];
+  /** Demande de fusion : ouverte, revue-approuvee (relecteur), revue-validee (membre), a-fusionner, en-cours, fusionnee,
+   *  conflit, tests-ko, erreur. */
+  merge_state: MergeState | null;
+  merge_note: string | null;
+  review_ok_by: string | null;
+  merged_by: string | null;
+  merged_at: number | null;
+  /** Tâche de résolution : la tâche dont la fusion a échoué. */
+  resolves: string | null;
+}
+
+export type MergeState = 'ouverte' | 'revue-approuvee' | 'revue-validee' | 'a-fusionner' | 'en-cours' | 'fusionnee' | 'conflit' | 'tests-ko' | 'erreur';
+type MergeResult = Extract<RunnerToServer, { type: 'merge.result' }>;
+
+/** Schéma tel que les CLI l'acceptent : sans `$schema` ni `$id` (le mode strict d'OpenAI les refuse). */
+function cliSchema(s: Record<string, unknown>): Record<string, unknown> {
+  const { $schema: _a, $id: _b, ...rest } = s;
+  return rest;
+}
+
+/** « Ajouter la file d'attente » -> « ajouter-la-file-d-attente » (noms de branche). */
+export function slug(s: string, max = 40): string {
+  const out = s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, max)
+    .replace(/-+$/, '');
+  return out || 'tache';
 }
 
 /** Blocs JSON d'un texte, dans l'ordre : blocs ```json (ou ``` contenant un objet), sinon le texte entier s'il est un objet. */
@@ -139,10 +185,17 @@ export class Work {
   sujets: Sujets;
   runs: Runs;
   personas: Personas;
+  repos: Repos | null = null;
   validatePlan: ValidateFunction;
   validateReport: ValidateFunction;
+  validateLead: ValidateFunction;
   planSchema: string;
   reportSchema: string;
+  /** Schémas passés aux CLI : rapport de tâche, et réponse de la cheffe de projet `{reply, plan}`. */
+  reportOutput: Record<string, unknown>;
+  leadOutput: Record<string, unknown>;
+  /** Fusions envoyées à un runner : identifiant de la demande -> tâche et machine. */
+  private pendingMerges = new Map<string, { task_id: string; uuid: string }>();
   /** Vrai pendant que le serveur crée ses propres demandes à la cheffe de projet (compte rendu) : pas de contexte ajouté. */
   private internal = false;
 
@@ -160,12 +213,27 @@ export class Work {
     this.validateReport = ajv.compile(report);
     this.planSchema = JSON.stringify(plan);
     this.reportSchema = JSON.stringify(report);
+    this.reportOutput = cliSchema(report);
+    // Toutes les réponses de la cheffe de projet n'ont pas de plan : `plan` vaut null quand elle répond ou pose des questions.
+    this.leadOutput = {
+      title: 'Réponse de la cheffe de projet',
+      type: 'object',
+      additionalProperties: false,
+      required: ['reply', 'plan'],
+      properties: {
+        reply: { type: 'string', description: 'Ta réponse au DP, telle qu’il la lira dans le fil.' },
+        plan: { description: 'Le plan quand tu en proposes un, sinon null.', anyOf: [{ type: 'null' }, cliSchema(plan)] },
+      },
+    };
+    this.validateLead = ajv.compile(this.leadOutput);
   }
 
   /** Branche les points d'accroche dans les exécutions et les sujets. */
   install(): this {
     this.runs.hooks = {
       prompt: (thread, persona, prompt) => this.promptFor(thread, persona, prompt),
+      start: (run, persona) => this.extras(run, persona),
+      render: (run, text, structured) => this.render(run, text, structured),
       directRequest: (thread, persona, run) => this.directRequest(thread, persona, run),
       finished: (run) => this.finished(run),
     };
@@ -198,6 +266,8 @@ export class Work {
       deps: parse<string[]>(r.deps as string, []),
       report: parse<Report | null>(r.report as string | null, null),
       needs_review: !!r.needs_review,
+      files: parse<string[]>(r.files as string | null, []),
+      commits: (r.commits as number) ?? 0,
     };
   }
 
@@ -260,10 +330,11 @@ export class Work {
 
   // ---- contexte de la cheffe de projet (RG_25_01) ---------------------------------------------------------------------------
 
-  private promptFor(thread: ThreadRow, persona: Persona, prompt: string): string {
-    if (this.internal || !thread.project_id || !isLead(persona)) return prompt;
+  private promptFor(thread: ThreadRow, persona: Persona, prompt: string): { prompt: string; output: RunOutput } {
+    const plain = { prompt, output: null };
+    if (this.internal || !thread.project_id || !isLead(persona) || thread.kind === 'tache') return plain;
     const p = this.projects.get(thread.project_id);
-    if (!p) return prompt;
+    if (!p) return plain;
     const team = this.projects
       .team(p)
       .filter((x) => x.id !== persona.id)
@@ -274,19 +345,88 @@ export class Work {
       const open = ts.filter((t) => t.status !== 'terminee' && t.status !== 'annulee').map((t) => `  - ${t.code} ${t.title} (${t.assignee}) : ${t.status}`);
       return [`- ${l.code} ${l.title} : ${done}/${ts.length} tâches terminées`, ...open].join('\n');
     });
-    return [
+    const text = [
       `## État du projet ${p.name}`,
       `Équipe disponible :\n${team.join('\n') || '- (aucune autre persona)'}`,
       `Lots ouverts :\n${lots.join('\n') || '- (aucun)'}`,
       '',
-      'Quand tu proposes un plan, termine ta réponse par un bloc ```json qui contient l’objet du plan, conforme à ce schéma ; ' +
-        'les tâches ne vont qu’aux personas de l’équipe ci-dessus :',
+      'Quand tu proposes un plan, donne l’objet du plan conforme à ce schéma : dans le champ `plan` de ta sortie structurée ' +
+        'si ton outil t’en impose une, sinon dans un bloc ```json à la fin de ta réponse. Les tâches ne vont qu’aux personas de l’équipe ci-dessus :',
       this.planSchema,
       '',
       '---',
       '',
       prompt,
     ].join('\n');
+    return { prompt: text, output: 'lead' };
+  }
+
+  // ---- schéma de sortie et worktree d'une exécution (S2b, RG_33_05) -------------------------------------------------------
+
+  private extras(run: RunRow, persona: Persona): RunExtras {
+    return {
+      output_schema: run.output === 'lead' ? this.leadOutput : run.output === 'report' ? this.reportOutput : null,
+      workspace: this.workspaceFor(run, persona),
+    };
+  }
+
+  /** Auteur des commits d'une persona (RG_33_06). */
+  private personaPerson(p: Persona): Person {
+    return { name: p.name, email: `${p.id}@personas.stt` };
+  }
+
+  private userPerson(id: string | null): Person | null {
+    const u = id ? (this.db.prepare('SELECT name, email FROM users WHERE id = ?').get(id) as { name: string; email: string } | undefined) : undefined;
+    return u ? { name: u.name, email: u.email } : null;
+  }
+
+  /**
+   * Worktree d'une exécution de projet : branche de la tâche (persona qui écrit), copie de lecture de la branche relue
+   * (revue), sinon copie de lecture de la branche principale propre au fil. Hors projet : aucun.
+   */
+  private workspaceFor(run: RunRow, persona: Persona): Workspace | null {
+    const thread = this.runs.threadOf(run.thread_id);
+    const p = thread?.project_id ? this.projects.get(thread.project_id) : null;
+    if (!thread || !p) return null;
+    const base: Workspace = {
+      project_id: p.id,
+      repo_url: p.repo_url,
+      main_branch: p.main_branch,
+      key: `th-${thread.id.replace(/[^A-Za-z0-9]/g, '').slice(-16)}`,
+      mode: 'read',
+      branch: null,
+      ref: null,
+      sync_main: false,
+      author: null,
+      co_author: null,
+      commit_message: null,
+    };
+    const t = run.task_id ? this.task(run.task_id) : null;
+    if (!t || t.origin !== 'plan' || !t.wt_key) return base;
+    if (t.branch && persona.access !== 'read-only') {
+      return {
+        ...base,
+        key: t.wt_key,
+        mode: 'branch',
+        branch: t.branch,
+        sync_main: !!t.resolves,
+        author: this.personaPerson(persona),
+        co_author: this.userPerson(t.created_by),
+        commit_message: t.resolves ? `${t.code} · résolution de la fusion de ${t.branch}` : `${t.code} · ${t.title}`,
+      };
+    }
+    // Revue : le relecteur lit la branche de la tâche relue.
+    const reviewed = t.deps.map((d) => this.task(d)).find((d) => d && d.branch && d.status === 'en-revue' && this.isReviewOf(t, d));
+    return { ...base, key: t.wt_key, ref: reviewed?.branch ?? null };
+  }
+
+  /** Une sortie structurée n'est pas montrée brute : la réponse de la cheffe de projet, ou le résumé du rapport. */
+  private render(run: RunRow, text: string, structured: Record<string, unknown> | null): string {
+    const raw = text.trim();
+    if (!structured || (raw && !raw.startsWith('{') && !raw.startsWith('```'))) return text;
+    if (run.output === 'lead' && typeof structured.reply === 'string') return structured.reply;
+    if (run.output === 'report' && typeof structured.summary === 'string') return `Rapport de fin de tâche (${String(structured.status)}) : ${structured.summary}`;
+    return text;
   }
 
   // ---- plans (RG_25_02, RG_25_03) -----------------------------------------------------------------------------------------------
@@ -326,9 +466,16 @@ export class Work {
   private proposeFrom(run: RunRow, thread: ThreadRow): void {
     const p = this.projects.get(thread.project_id!);
     if (!p) return;
-    const blocks = extractJson(run.text ?? '').filter((b) => typeof b === 'object' && b !== null && 'tasks' in (b as object));
-    if (!blocks.length) return;
-    const data = blocks[blocks.length - 1] as PlanData;
+    let data: PlanData | null = null;
+    if (run.structured && this.validateLead(run.structured)) {
+      // Sortie structurée native : `plan` vaut null quand la cheffe de projet répond sans plan.
+      data = (run.structured as { plan: PlanData | null }).plan;
+      if (!data) return;
+    } else {
+      const blocks = extractJson(run.text ?? '').filter((b) => typeof b === 'object' && b !== null && 'tasks' in (b as object));
+      if (!blocks.length) return;
+      data = blocks[blocks.length - 1] as PlanData;
+    }
     if (!this.validatePlan(data)) {
       this.runs.addMessage({ thread_id: thread.id, from_kind: 'system', from_id: null, text: `Le plan proposé n’est pas conforme au schéma : ${errorsOf(this.validatePlan)}.`, run_id: run.id });
       return;
@@ -509,6 +656,12 @@ export class Work {
   /** RG_25_05 : chaque exécution reçoit un brief autonome et la consigne de rendre un rapport. */
   private start(t: TaskRow, p: Project, persona: Persona): void {
     const owner = t.created_by ?? p.supervisor_id;
+    // RG_33_05 : au premier démarrage, une persona qui écrit reçoit sa branche ; chaque tâche a son worktree.
+    if (!t.wt_key) {
+      const key = `t-${slug(t.code, 12)}-${t.id.replace(/[^A-Za-z0-9]/g, '').slice(-8)}`;
+      const branch = persona.access === 'read-only' ? null : `persona/${persona.id}/${slug(t.code, 12)}-${slug(t.title)}`;
+      t = this.setTask(t.id, { wt_key: key, branch });
+    }
     const threadId = t.thread_id ?? this.runs.createThread(owner, persona.id, `${t.code} · ${t.title}`, { project_id: p.id, kind: 'tache' }).id;
     const lot = this.lot(t.lot_id)!;
     const reviewed = t.deps.map((d) => this.task(d)!).filter((d) => d.status === 'en-revue' && this.isReviewOf(t, d));
@@ -522,12 +675,15 @@ export class Work {
       ...t.acceptance.map((a) => `- ${a}`),
       ...(reviewed.length ? ['', 'Tu relis :', ...reviewed.map((d) => `- ${d.code} · ${d.title} (${d.assignee}) : ${d.report?.summary ?? 'pas de rapport'}`)] : []),
       ...(t.feedback ? ['', 'Corrections demandées à la tentative précédente :', t.feedback] : []),
-      ...(persona.paths.length ? ['', `Fichiers et dossiers concernés : ${persona.paths.join(', ')}`] : []),
+      ...(t.branch && persona.access !== 'read-only'
+        ? ['', `Tu travailles sur la branche ${t.branch}, dans ton dossier de travail. Ne commite pas et ne pousse pas : le cockpit le fait à la fin de ton exécution.`]
+        : []),
+      ...(persona.paths.length ? ['', `Fichiers et dossiers concernés : ${persona.paths.join(', ')}. Les modifications hors de ce périmètre sont annulées.`] : []),
       '',
-      `Termine ta réponse par un bloc \`\`\`json contenant ton rapport de fin de tâche (task_id « ${t.code} »), conforme à ce schéma :`,
+      `Rends ton rapport de fin de tâche (task_id « ${t.code} ») conforme à ce schéma : en sortie structurée si ton outil t’en impose une, sinon dans un bloc \`\`\`json à la fin de ta réponse.`,
       this.reportSchema,
     ].join('\n');
-    const run = this.runs.createRun(owner, threadId, persona, clampTo(persona, t.effort), prompt, t.id);
+    const run = this.runs.createRun(owner, threadId, persona, clampTo(persona, t.effort), prompt, t.id, 'report');
     this.setTask(t.id, { status: 'en-cours', thread_id: threadId, run_id: run.id, started_at: now(), attempts: t.attempts + 1 });
     this.runs.dispatch(run.id);
   }
@@ -574,28 +730,65 @@ export class Work {
       this.setTask(t.id, { status: run.status === 'done' ? 'terminee' : run.status === 'cancelled' ? 'annulee' : 'echec', ended_at: ended });
       return;
     }
+    // RG_33_06 : bilan de la branche, quelle que soit l'issue de l'exécution (le travail partiel est commité aussi).
+    const g = run.git;
+    if (t.wt_key && run.machine_uuid) this.setTask(t.id, { wt_machine: run.machine_uuid });
+    if (g) {
+      this.setTask(t.id, { head: g.head, commits: g.commits, files: g.files });
+      if (g.rejected.length) {
+        this.runs.addMessage({ thread_id: run.thread_id, from_kind: 'system', from_id: null, run_id: run.id, text: `Modifications hors du périmètre de ${t.assignee}, annulées : ${g.rejected.join(', ')}.` });
+      }
+    }
     if (run.status !== 'done') {
       this.setTask(t.id, { status: run.status === 'cancelled' ? 'annulee' : 'echec', ended_at: ended, feedback: run.error ?? t.feedback });
       this.dispatch();
       return;
     }
-    const reports = extractJson(run.text ?? '').filter((b) => this.validateReport(b)) as Report[];
-    const report = reports[reports.length - 1];
+    if (g?.error) {
+      const why = `Le dépôt n’a pas pu être mis à jour : ${g.error}${g.conflicts.length ? ` (conflits restants : ${g.conflicts.join(', ')})` : ''}.`;
+      this.setTask(t.id, { status: 'bloquee', ended_at: ended, feedback: why });
+      this.runs.addMessage({ thread_id: run.thread_id, from_kind: 'system', from_id: null, text: why, run_id: run.id });
+      this.dispatch();
+      return;
+    }
+    // S2b : la sortie structurée native d'abord, sinon le dernier bloc JSON conforme de la réponse.
+    const structured = run.structured && this.validateReport(run.structured) ? (run.structured as unknown as Report) : null;
+    const report = structured ?? (extractJson(run.text ?? '').filter((b) => this.validateReport(b)) as Report[]).pop();
     if (!report) {
-      this.validateReport(extractJson(run.text ?? '').pop() ?? {});
+      this.validateReport(run.structured ?? extractJson(run.text ?? '').pop() ?? {});
       const why = `Rapport de fin de tâche absent ou non conforme (${errorsOf(this.validateReport) || 'aucun bloc JSON'}) : la tâche attend une vérification.`;
       this.setTask(t.id, { status: 'bloquee', ended_at: ended, feedback: why });
       this.runs.addMessage({ thread_id: run.thread_id, from_kind: 'system', from_id: null, text: why, run_id: run.id });
       this.dispatch();
       return;
     }
-    const next: TaskStatus = report.status === 'done' ? (t.needs_review ? 'en-revue' : 'terminee') : report.status === 'failed' ? 'echec' : 'bloquee';
-    let after = this.setTask(t.id, { status: next, report, ended_at: ended });
+    let after: TaskRow;
+    if (report.status !== 'done') {
+      after = this.setTask(t.id, { status: report.status === 'failed' ? 'echec' : 'bloquee', report, ended_at: ended });
+    } else if (t.resolves) {
+      // RG_33_08 : la résolution est faite sur la branche de la tâche d'origine, dont la fusion repart.
+      after = this.setTask(t.id, { status: 'terminee', report, ended_at: ended });
+      const origin = this.task(t.resolves);
+      if (origin && (origin.merge_state === 'conflit' || origin.merge_state === 'tests-ko')) {
+        this.requestMerge(this.setTask(origin.id, { merge_state: 'a-fusionner', merge_note: null, head: after.head, commits: after.commits, files: after.files }));
+      }
+    } else if (t.needs_review) {
+      // RG_33_07 : la tâche passe en revue, et sa branche fait l'objet d'une demande de fusion.
+      after = this.setTask(t.id, { status: 'en-revue', report, ended_at: ended, merge_state: this.task(t.id)!.commits > 0 ? (t.merge_state ?? 'ouverte') : null });
+    } else if (this.task(t.id)!.commits > 0) {
+      // Pas de relecteur : la branche est fusionnée d'office, après la vérification du dépôt.
+      after = this.setTask(t.id, { status: 'en-revue', report, ended_at: ended, merge_state: 'a-fusionner' });
+      this.requestMerge(after);
+    } else {
+      after = this.setTask(t.id, { status: 'terminee', report, ended_at: ended });
+    }
     // RG_25_08 : une revue tranche le sort de la tâche relue.
     for (const dep of t.deps.map((d) => this.task(d)!).filter((d) => d && d.status === 'en-revue' && this.isReviewOf(t, d))) {
       const verdict = report.review?.verdict;
-      if (verdict === 'approved' || verdict === 'approved_with_comments') {
-        this.setTask(dep.id, { status: 'terminee' });
+      if (report.status === 'done' && (verdict === 'approved' || verdict === 'approved_with_comments')) {
+        // RG_33_12 : une branche relue attend la validation humaine de la revue, puis la fusion.
+        if (dep.commits > 0) this.setTask(dep.id, { merge_state: 'revue-approuvee' });
+        else this.setTask(dep.id, { status: 'terminee' });
       } else if (verdict === 'changes_requested') {
         const findings = (report.review?.findings ?? []).map((f) => `- ${f.file}${f.line ? `:${f.line}` : ''} (${f.severity}) ${f.comment}${f.suggestion ? ` → ${f.suggestion}` : ''}`);
         this.setTask(dep.id, { status: 'prete', feedback: [report.summary, ...findings].join('\n') });
@@ -605,6 +798,167 @@ export class Work {
     }
     this.notifyLead(after, run);
     this.dispatch();
+  }
+
+  // ---- revue humaine et fusion (RG_33_07, RG_33_08, RG_33_12) --------------------------------------------------------------
+
+  /**
+   * RG_33_12 : un membre valide la revue d'une tâche. Venant du superviseur ou d'un admin, la branche part en fusion ;
+   * venant d'un autre membre, la revue validée attend la fusion du superviseur.
+   */
+  validateReview(u: User, id: string): TaskRow {
+    const t = this.task(id);
+    if (!t) throw new Problem(404, 'not_found', 'Tâche introuvable.');
+    const p = this.projects.writable(t.project_id, u);
+    if (!this.projects.canManage(p, u) && !this.isMember(p, u)) throw new Problem(404, 'not_found', 'Tâche introuvable.');
+    if (t.status !== 'en-revue' || !['ouverte', 'revue-approuvee', null].includes(t.merge_state)) {
+      throw new Problem(409, 'state', 'Cette tâche n’attend pas de validation de revue.');
+    }
+    if (!t.commits) {
+      const after = this.setTask(t.id, { status: 'terminee', review_ok_by: u.id, ended_at: now() });
+      this.dispatch();
+      return after;
+    }
+    if (!this.projects.canManage(p, u)) {
+      this.note(t, `Revue validée par ${u.name} : la fusion attend le superviseur du projet.`);
+      return this.setTask(t.id, { merge_state: 'revue-validee', review_ok_by: u.id });
+    }
+    const after = this.setTask(t.id, { merge_state: 'a-fusionner', review_ok_by: u.id, merged_by: u.id });
+    this.requestMerge(after);
+    return this.task(t.id)!;
+  }
+
+  /** Le superviseur du projet ou un admin fusionne une branche relue, ou relance une fusion refusée (RG_33_07). */
+  merge(u: User, id: string): TaskRow {
+    const t = this.task(id);
+    if (!t) throw new Problem(404, 'not_found', 'Tâche introuvable.');
+    const p = this.projects.writable(t.project_id, u);
+    if (!this.projects.canManage(p, u)) throw new Problem(403, 'forbidden', 'Seuls le superviseur du projet ou un admin fusionnent.');
+    if (!t.branch || !t.commits) throw new Problem(409, 'state', 'Cette tâche n’a pas de branche à fusionner.');
+    if (t.status !== 'en-revue' || !t.merge_state || ['a-fusionner', 'en-cours', 'fusionnee'].includes(t.merge_state)) {
+      throw new Problem(409, 'state', 'Cette tâche n’attend pas de fusion.');
+    }
+    const after = this.setTask(t.id, { merge_state: 'a-fusionner', merge_note: null, merged_by: u.id, review_ok_by: t.review_ok_by ?? u.id });
+    this.requestMerge(after);
+    return this.task(t.id)!;
+  }
+
+  private isMember(p: Project, u: User): boolean {
+    return !!this.db.prepare('SELECT 1 FROM project_members WHERE project_id = ? AND user_id = ?').get(p.id, u.id);
+  }
+
+  private note(t: TaskRow, text: string): void {
+    if (t.thread_id) this.runs.addMessage({ thread_id: t.thread_id, from_kind: 'system', from_id: null, text, meta: { card: 'merge', task_id: t.id } });
+  }
+
+  /** Envoie la fusion à une machine qui a git : celle du worktree de préférence. Sans machine, la fusion attend. */
+  private requestMerge(t: TaskRow): void {
+    const p = this.projects.get(t.project_id);
+    if (!p || !t.branch || t.merge_state !== 'a-fusionner') return;
+    const online = [...this.hub.runners.values()].filter((c) => c.git && c.socket.readyState === 1);
+    const conn = online.find((c) => c.uuid === t.wt_machine) ?? online.sort((a, b) => a.running.size / Math.max(1, a.slots) - b.running.size / Math.max(1, b.slots))[0];
+    if (!conn) return;
+    const persona = this.personas.get(t.assignee);
+    const author = this.userPerson(t.merged_by) ?? (persona ? this.personaPerson(persona) : { name: 'STT Cockpit', email: 'cockpit@stt.local' });
+    const req_id = `mg-${randomUUID()}`;
+    const sent = this.hub.sendRunner(conn.uuid, {
+      type: 'merge.request',
+      req_id,
+      project_id: p.id,
+      repo_url: p.repo_url,
+      main_branch: p.main_branch,
+      branch: t.branch,
+      message: `Fusion de ${t.code} · ${t.title} (${t.branch})`,
+      author,
+      check: true,
+    });
+    if (!sent) return;
+    this.pendingMerges.set(req_id, { task_id: t.id, uuid: conn.uuid });
+    this.setTask(t.id, { merge_state: 'en-cours' });
+  }
+
+  /** Fusions en attente d'une machine, ou perdues avec la machine qui les faisait : renvoyées. */
+  drainMerges(): void {
+    const live = new Set([...this.pendingMerges.values()].filter((m) => this.hub.runners.has(m.uuid)).map((m) => m.task_id));
+    for (const [k, m] of this.pendingMerges) if (!this.hub.runners.has(m.uuid)) this.pendingMerges.delete(k);
+    for (const r of this.db.prepare("SELECT id FROM tasks WHERE merge_state IN ('a-fusionner','en-cours')").all() as Array<{ id: string }>) {
+      if (live.has(r.id)) continue;
+      const t = this.task(r.id)!;
+      this.requestMerge(t.merge_state === 'en-cours' ? this.setTask(t.id, { merge_state: 'a-fusionner' }) : t);
+    }
+  }
+
+  onMergeResult(uuid: string, msg: MergeResult): void {
+    const pending = this.pendingMerges.get(msg.req_id);
+    if (!pending || pending.uuid !== uuid) return;
+    this.pendingMerges.delete(msg.req_id);
+    const t = this.task(pending.task_id);
+    if (!t || t.merge_state !== 'en-cours') return;
+    const p = this.projects.get(t.project_id);
+    if (msg.status === 'merged') {
+      const who = t.merged_by ? this.userPerson(t.merged_by)?.name : null;
+      const after = this.setTask(t.id, { status: 'terminee', merge_state: 'fusionnee', merged_at: now(), merge_note: msg.head, ended_at: t.ended_at ?? now() });
+      this.note(after, `Branche ${t.branch} fusionnée dans ${p?.main_branch ?? 'la branche principale'}${who ? ` par ${who}` : ' d’office (pas de relecteur)'}.`);
+      this.cleanWorktrees(after);
+      if (p) void this.repos?.refresh(p).catch(() => undefined);
+    } else {
+      const state: MergeState = msg.status === 'conflict' ? 'conflit' : msg.status === 'checks_failed' ? 'tests-ko' : 'erreur';
+      const detail = msg.status === 'conflict' ? `conflits : ${msg.conflicts.join(', ')}` : msg.output.slice(-1500);
+      const after = this.setTask(t.id, { merge_state: state, merge_note: detail });
+      const label = state === 'conflit' ? 'en conflit' : state === 'tests-ko' ? 'refusée : la vérification du dépôt échoue' : 'impossible';
+      this.note(after, `Fusion de ${t.branch} ${label} (${detail.split('\n')[0]}).`);
+      // RG_33_08 : une tâche de résolution est proposée à la persona auteur ; une erreur technique attend le superviseur.
+      if (state !== 'erreur') this.resolution(after, state, detail);
+    }
+    this.drainMerges();
+    this.dispatch();
+  }
+
+  private resolution(t: TaskRow, state: MergeState, detail: string): void {
+    const n = (this.db.prepare('SELECT COUNT(*) AS n FROM tasks WHERE resolves = ?').get(t.id) as { n: number }).n;
+    const id = `tk-${randomUUID()}`;
+    const brief = [
+      `La fusion de la branche ${t.branch} dans la branche principale a été refusée (${state === 'conflit' ? 'conflits' : 'vérification du dépôt en échec'}).`,
+      state === 'conflit' ? `Fichiers en conflit : ${detail.replace(/^conflits : /, '')}.` : `Sortie de la vérification :\n${detail}`,
+      'La branche principale est déjà fusionnée dans ta branche, dans ton dossier de travail. Résous les conflits ou corrige ce qui fait échouer la vérification, sans rien perdre des deux côtés.',
+      `Tâche d'origine : ${t.code} · ${t.title}.`,
+    ].join('\n\n');
+    const at = now();
+    this.db
+      .prepare(
+        `INSERT INTO tasks (id, project_id, lot_id, code, title, brief, acceptance, assignee, effort, deps, status, needs_review, origin, created_by, created_at, updated_at, branch, wt_key, resolves)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        id,
+        t.project_id,
+        t.lot_id,
+        `${t.code}-R${n + 1}`,
+        `Résoudre la fusion de ${t.code}`,
+        brief,
+        json(['La branche principale est fusionnée dans la branche, sans conflit', 'La vérification du dépôt passe']),
+        t.assignee,
+        t.effort,
+        '[]',
+        'prete',
+        0,
+        'plan',
+        t.created_by,
+        at,
+        at,
+        t.branch,
+        t.wt_key,
+        t.id,
+      );
+    this.announceTask(id);
+  }
+
+  /** Après la fusion : le worktree de la tâche et ceux de ses revues ne servent plus (RG_33_07). */
+  private cleanWorktrees(t: TaskRow): void {
+    const reviews = (this.db.prepare("SELECT * FROM tasks WHERE lot_id = ? AND deps LIKE ?").all(t.lot_id, `%${t.id}%`) as Array<Record<string, unknown>>).map((r) => this.taskOf(r));
+    for (const x of [t, ...reviews.filter((r) => this.isReviewOf(r, t))]) {
+      if (x.wt_key && x.wt_machine) this.hub.sendRunner(x.wt_machine, { type: 'worktree.remove', project_id: t.project_id, key: x.wt_key });
+    }
   }
 
   /** RG_25_06 / 07 : la cheffe de projet reçoit le rapport et les chiffres du serveur, et rend compte dans le fil du plan. */

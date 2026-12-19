@@ -1,7 +1,8 @@
 // Protocole entre le serveur et les runners (WebSocket /ws/runner, JSON, une trame par message).
-// Version 1. Toute évolution incompatible incrémente PROTOCOL_VERSION ; le serveur refuse les runners d'une autre version.
+// Version 2 (sortie structurée, worktrees, fusion). Toute évolution incompatible incrémente PROTOCOL_VERSION ;
+// le serveur refuse les runners d'une autre version. Miroir : runner/src/protocol.rs.
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export const PROVIDERS = ['claude', 'codex', 'agy', 'vibe', 'ollama'] as const;
 export type Provider = (typeof PROVIDERS)[number];
@@ -27,6 +28,40 @@ export interface Usage {
   reasoning: number;
 }
 
+export interface Person {
+  name: string;
+  email: string;
+}
+
+/** Worktree d'une exécution de projet (RG_33_05). `branch` : branche de travail commitée et poussée ; `read` : copie détachée. */
+export interface Workspace {
+  project_id: string;
+  repo_url: string;
+  main_branch: string;
+  /** Dossier du worktree, stable pour une tâche ou un fil : la session du CLI y est rattachée. */
+  key: string;
+  mode: 'branch' | 'read';
+  branch: string | null;
+  ref: string | null;
+  sync_main: boolean;
+  author: Person | null;
+  co_author: Person | null;
+  commit_message: string | null;
+}
+
+export interface GitResult {
+  branch: string | null;
+  head: string | null;
+  base: string | null;
+  commits: number;
+  files: string[];
+  committed: boolean;
+  pushed: boolean;
+  rejected: string[];
+  conflicts: string[];
+  error: string | null;
+}
+
 export const ZERO_USAGE: Usage = { input: 0, cached_input: 0, cache_write: 0, output: 0, reasoning: 0 };
 
 // runner -> serveur
@@ -42,6 +77,8 @@ export type RunnerToServer =
       labels: string[];
       slots: number;
       harnesses: HarnessProbe[];
+      /** Version de git ; sans git, la machine ne reçoit pas d'exécution de projet. */
+      git: string | null;
     }
   | { type: 'heartbeat'; running: string[] }
   | { type: 'run.event'; run_id: string; seq: number; kind: 'text' | 'tool' | 'status' | 'raw'; data: unknown }
@@ -55,6 +92,17 @@ export type RunnerToServer =
       wall_ms: number;
       cost_usd: number | null;
       error: string | null;
+      /** Sortie structurée native du CLI, quand il a reçu un schéma et sait le suivre. */
+      structured: Record<string, unknown> | null;
+      git: GitResult | null;
+    }
+  | {
+      type: 'merge.result';
+      req_id: string;
+      status: 'merged' | 'conflict' | 'checks_failed' | 'error';
+      head: string | null;
+      conflicts: string[];
+      output: string;
     };
 
 // serveur -> runner
@@ -71,13 +119,29 @@ export interface RunStart {
   system_prompt: string;
   prompt: string;
   max_usd: number | null;
+  output_schema: Record<string, unknown> | null;
+  workspace: Workspace | null;
+}
+
+export interface MergeRequest {
+  type: 'merge.request';
+  req_id: string;
+  project_id: string;
+  repo_url: string;
+  main_branch: string;
+  branch: string;
+  message: string;
+  author: Person;
+  check: boolean;
 }
 
 export type ServerToRunner =
   | { type: 'welcome'; machine_uuid: string; machine_token: string | null; heartbeat_s: number }
   | { type: 'reject'; reason: string }
   | RunStart
-  | { type: 'run.cancel'; run_id: string };
+  | { type: 'run.cancel'; run_id: string }
+  | MergeRequest
+  | { type: 'worktree.remove'; project_id: string; key: string };
 
 // serveur -> clients (web, Tauri)
 export type ClientEvent =

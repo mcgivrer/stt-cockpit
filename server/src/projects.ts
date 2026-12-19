@@ -35,6 +35,7 @@ export interface Project {
 
 const PROJECT_ID = /^[a-z0-9][a-z0-9-]{1,47}$/; // RG_33_01 : minuscules, chiffres, tirets
 const REPO = /^(https:\/\/[^\s]+|ssh:\/\/[^\s]+|[\w.-]+@[\w.-]+:[^\s]+)$/; // https ou ssh (ssh:// ou git@hôte:chemin)
+const FILE_REPO = /^file:\/\/\/[^\s]+$/; // dépôt local : tests, ou serveur et runners sur la même machine
 const BRANCH = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,100}$/;
 
 const norm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
@@ -45,6 +46,9 @@ export class Projects {
   db: Db;
   hub: Hub;
   personas: Personas;
+
+  /** Accepte aussi les dépôts `file:///…` (STT_ALLOW_FILE_REPOS=1) : seulement quand serveur et runners partagent le disque. */
+  allowFileRepos = false;
 
   constructor(db: Db, hub: Hub, personas: Personas) {
     this.db = db;
@@ -105,7 +109,10 @@ export class Projects {
   private check(body: Partial<Project>, creating: boolean): void {
     if (creating && !PROJECT_ID.test(body.id ?? '')) throw new Problem(400, 'invalid', 'Identifiant invalide : 2 à 48 caractères, minuscules, chiffres et tirets.');
     if (body.name !== undefined && !String(body.name).trim()) throw new Problem(400, 'invalid', 'Nom requis.');
-    if (body.repo_url !== undefined && !REPO.test(String(body.repo_url))) throw new Problem(400, 'invalid', 'Dépôt invalide : adresse https ou ssh attendue.');
+    const url = String(body.repo_url ?? '');
+    if (body.repo_url !== undefined && !REPO.test(url) && !(this.allowFileRepos && FILE_REPO.test(url))) {
+      throw new Problem(400, 'invalid', 'Dépôt invalide : adresse https ou ssh attendue.');
+    }
     if (body.main_branch !== undefined && !BRANCH.test(String(body.main_branch))) throw new Problem(400, 'invalid', 'Branche principale invalide.');
     for (const m of body.members ?? []) if (!this.userRole(m)) throw new Problem(400, 'invalid', `Compte inconnu ou inactif : ${m}.`);
     for (const pid of body.personas ?? []) if (!this.personas.get(pid)) throw new Problem(400, 'invalid', `Persona inconnue : ${pid}.`);

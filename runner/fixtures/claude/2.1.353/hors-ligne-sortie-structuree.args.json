@@ -1,0 +1,23 @@
+{
+  "args": [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--session-id",
+    "28881c86-a986-4787-9b24-618274c41edd",
+    "--append-system-prompt-file",
+    "/tmp/stt-prompt-c4.md",
+    "--effort",
+    "low",
+    "--max-budget-usd",
+    "0.5",
+    "--json-schema",
+    "{\"additionalProperties\":false,\"properties\":{\"mot\":{\"type\":\"string\"},\"nombre\":{\"type\":\"integer\"}},\"required\":[\"mot\",\"nombre\"],\"type\":\"object\"}",
+    "--disallowedTools",
+    "Edit,Write,NotebookEdit",
+    "--permission-mode",
+    "dontAsk"
+  ],
+  "program": "/home/claude/clis/node_modules/.bin/claude"
+}

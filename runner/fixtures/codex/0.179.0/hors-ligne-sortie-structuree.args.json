@@ -1,0 +1,17 @@
+{
+  "args": [
+    "exec",
+    "--json",
+    "-C",
+    "/tmp/.tmpanooSz/work",
+    "--sandbox",
+    "read-only",
+    "--skip-git-repo-check",
+    "-c",
+    "model_reasoning_effort=low",
+    "--output-schema",
+    "/tmp/stt-schema-c4.json",
+    "-"
+  ],
+  "program": "/home/claude/clis/node_modules/.bin/codex"
+}

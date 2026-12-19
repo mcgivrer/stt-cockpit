@@ -15,7 +15,7 @@ claude:
     next_turn: [--resume, "{session_id}"]
     model: [--model, "{model}"]
     effort: [--effort, "{effort}"]
-    structured: [--json-schema, "{schema_json}"]   # résultat dans structured_output du message result
+    structured: [--json-schema, "{schema_json}"]   # schéma en ligne ; résultat dans structured_output du message result (contrat : sortie structurée)
     budget: [--max-budget-usd, "{usd}"]
     prompt: ["{prompt}"]
   access:
@@ -42,7 +42,7 @@ codex:
     # Les options se placent avant `resume`. La reprise réutilise le répertoire et la sandbox de la session.
     first_turn: [-C, "{workdir}", --sandbox, "{sandbox}", --skip-git-repo-check]   # le répertoire n'est pas toujours un dépôt git
     next_turn: [resume, "{session_id}"]
-    structured: [--output-schema, "{schema_file}", -o, "{output_file}"]
+    structured: [--output-schema, "{schema_file}"]   # mode strict ; la réponse finale (agent_message) est l'objet JSON
     prompt: ["{prompt}"]
   access:
     read-only: { sandbox: read-only }
@@ -64,7 +64,7 @@ agy:
     model: [--model, "{model}"]          # un modèle inconnu fait échouer la commande
     effort: [--effort, "{effort}"]
     next_turn: [--conversation, "{session_id}"]
-    structured: [--json-schema, "{schema_file}"]
+    structured: [--json-schema, "{schema_file}"]   # non branché : adaptateur pas encore validé, le serveur lit le bloc JSON
     timeout: [--print-timeout, "{timeout}"]
   access:
     read-only: [--sandbox]

@@ -1,0 +1,16 @@
+{
+  "provider": "codex",
+  "cli_version": "0.179.0",
+  "scenario": "hors-ligne-sortie-structuree",
+  "mode": "hors ligne",
+  "exit_code": 1,
+  "status": "cancelled",
+  "initial_session_id": null,
+  "session_id": "01a28ba4-8883-7820-b6c0-3bce2ac8f84a",
+  "text_contains": [],
+  "error_contains": "Reconnecting... waiting for network (Connection failed: erro",
+  "usage_nonzero": false,
+  "usage_cumulative": false,
+  "structured_requested": true,
+  "structured_present": false
+}

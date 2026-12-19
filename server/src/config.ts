@@ -15,6 +15,8 @@ export interface Config {
   sessionHours: number;
   enrollmentHours: number;
   heartbeatSeconds: number;
+  /** Dépôts `file:///…` acceptés : serveur et runners sur la même machine (tests, poste unique). */
+  allowFileRepos: boolean;
   version: string;
 }
 
@@ -40,6 +42,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     sessionHours: Number(env.STT_SESSION_HOURS ?? 12),
     enrollmentHours: Number(env.STT_ENROLLMENT_HOURS ?? 24),
     heartbeatSeconds: Number(env.STT_HEARTBEAT_S ?? 15),
+    allowFileRepos: env.STT_ALLOW_FILE_REPOS === '1',
     version: '0.1.0',
   };
   return { ...cfg, ...overrides };

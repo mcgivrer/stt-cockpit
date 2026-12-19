@@ -18,18 +18,33 @@ Le cockpit orchestre des agents répartis sur plusieurs machines. Le serveur ne 
 
 Un projet (RG_33) réunit un dépôt, un superviseur, des membres et une équipe de personas ; le serveur filtre chaque requête et chaque événement selon qui voit le projet. Ses fils sont privés (un compte et une persona), commun (fil de réunion) ou de cadrage (sujet). Un sujet (RG_36) est un besoin confié à un membre ; son état se déduit des données (à cadrer, en cadrage, en réalisation) sauf « clos » et « abandonné ». Avancement des lots : `docs/lots-serveur.md`.
 
-## Protocole v1 (WebSocket `/ws/runner`, JSON)
+## Dépôts, worktrees et fusion (lot S3)
+
+Le runner tient un clone nu de chaque projet (`<dossier de travail>/stt-projets/<projet>/repo.git`) et un worktree par tâche ou par fil (`…/wt/<clé>`). Toute exécution dans un fil de projet travaille dans un worktree ; une machine sans git ne reçoit donc pas ces exécutions.
+
+- **Mode `branch`** : tâche de plan d'une persona qui écrit. Branche `persona/<persona>/<tâche>-<titre>` créée depuis la branche principale (RG_33_05). Après l'exécution, le runner annule ce qui sort du périmètre `paths` de la persona, commite (auteur : la persona, co-auteur : le compte qui a lancé la tâche, RG_33_06) et pousse.
+- **Mode `read`** : copie détachée, sans commit. Une revue lit la branche de la tâche relue ; les autres exécutions (fils privés, cadrage, réunion, persona en lecture seule) lisent la branche principale, dans un worktree propre au fil.
+- **Fusion** : `merge.request` part vers la machine du worktree (ou une autre qui a git). Le runner fusionne sans avance rapide dans un worktree détaché, lance `.stt/check` (script du dépôt, s'il existe), puis pousse la branche principale. Conflit ou vérification en échec : rien n'est poussé, et le serveur crée une tâche de résolution pour la persona auteur, sur la même branche, la branche principale déjà fusionnée dans le worktree (RG_33_08). Après la fusion, `worktree.remove` nettoie le worktree de la tâche et ceux de ses revues.
+- **Revue** (RG_33_07, RG_33_12) : la tâche relue reste « en revue » avec une demande de fusion ouverte. Le verdict du relecteur l'approuve ; un membre valide alors la revue, et le superviseur ou un admin fusionne (directement si c'est lui qui valide). Une tâche sans relecteur qui a commité est fusionnée d'office.
+- **Explorateur** (RG_33_09) : le serveur garde un clone miroir de chaque dépôt (`<données>/repos/<projet>.git`), mis à jour au plus toutes les 30 s et après chaque fusion. Il sert l'arbre, les fichiers et le diff des branches de tâches. Les identifiants du dépôt sont ceux du compte qui fait tourner le serveur, et ceux de chaque machine pour les runners.
+- **Commandes** : uniquement des commandes git typées, jamais de shell venu du cockpit (RG_22_07). Seule exception, `.stt/check`, qui vient du dépôt lui-même, comme une CI.
+
+## Sortie structurée (lot S2b)
+
+Le serveur passe un schéma de sortie aux exécutions qui en attendent une : `{reply, plan}` pour la cheffe de projet dans un fil de projet, le rapport de fin de tâche pour une tâche. Claude Code (`--json-schema`) et Codex (`--output-schema`, mode strict) le suivent nativement ; pour Vibe et Antigravity, le serveur lit le dernier bloc ```json de la réponse. L'objet est toujours revalidé par les schémas du pack. Le fil n'affiche pas l'objet brut : la réponse de la cheffe de projet, ou le résumé du rapport.
+
+## Protocole v2 (WebSocket `/ws/runner`, JSON)
 
 | Sens | Messages |
 |---|---|
-| runner → serveur | `hello`, `heartbeat`, `run.event`, `run.ended` |
-| serveur → runner | `welcome`, `reject`, `run.start`, `run.cancel` |
+| runner → serveur | `hello` (avec la version de `git`), `heartbeat`, `run.event`, `run.ended` (avec `structured` et `git`), `merge.result` |
+| serveur → runner | `welcome`, `reject`, `run.start` (avec `output_schema` et `workspace`), `run.cancel`, `merge.request`, `worktree.remove` |
 
-Authentification : en-tête `Authorization: Bearer <jeton>` à l'ouverture. Premier message : `hello` (10 s maximum). Un runner d'une autre version de protocole est rejeté.
+Authentification : en-tête `Authorization: Bearer <jeton>` à l'ouverture. Premier message : `hello` (10 s maximum). Un runner d'une autre version de protocole est rejeté, avec la consigne de mettre à jour le runner ou le serveur.
 
 ## Clients
 
-REST sous `/api/v1` et WebSocket `/ws/client?token=…` (événements `message.created`, `run.updated`, `run.event`, `machine.updated`, `persona.updated`). L'application Tauri et le navigateur utilisent la même API.
+REST sous `/api/v1` et WebSocket `/ws/client?token=…` (événements `message.created`, `run.updated`, `run.event`, `machine.updated`, `persona.updated`, `project.updated`, `project.deleted`, `sujet.updated`, `plan.updated`, `task.updated`). L'application Tauri et le navigateur utilisent la même API.
 
 ## Harnesses
 

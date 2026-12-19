@@ -12,6 +12,8 @@ export interface MachineRow {
   version: string | null;
   labels: string[];
   harnesses: HarnessProbe[];
+  /** Version de git de la machine en ligne. */
+  git: string | null;
   owner_id: string | null;
   reserved: boolean;
   slots: number;
@@ -111,6 +113,7 @@ export class Machines {
       labels: parse<string[]>(r.labels as string, []),
       // Les harness d'une machine en ligne viennent de la dernière sonde ; hors ligne, de la dernière connue.
       harnesses: conn ? conn.harnesses : parse<HarnessProbe[]>(r.harnesses as string, []),
+      git: conn ? conn.git : null,
       owner_id: (r.owner_id as string) ?? null,
       reserved: !!r.reserved,
       slots: r.slots as number,

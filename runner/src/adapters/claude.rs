@@ -3,7 +3,7 @@
 //! Le prompt système est enregistré au premier tour et réutilisé tel quel aux reprises (`--system-prompt-snapshot`, actif par défaut).
 //! Sans identifiants, le CLI sort avec le code 0 et un `result` en `is_error: true` (`api_error: "no_credential"`).
 
-use super::{json_line, u64_at, Acc, Adapter, BuildCtx, Event, Invocation};
+use super::{cli_schema, json_line, u64_at, Acc, Adapter, BuildCtx, Event, Invocation};
 use crate::protocol::RunStart;
 use serde_json::json;
 
@@ -21,6 +21,9 @@ impl Adapter for Claude {
     }
     fn credential_env(&self) -> &'static [&'static str] {
         &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
+    }
+    fn structured_output(&self) -> bool {
+        true
     }
     fn default_binary(&self) -> &'static str {
         "claude"
@@ -58,6 +61,11 @@ impl Adapter for Claude {
         a.extend(["--effort".into(), req.effort.clone()]);
         if let Some(usd) = req.max_usd {
             a.extend(["--max-budget-usd".into(), format!("{usd}")]);
+        }
+        // Sortie structurée : le schéma passe en ligne, la réponse arrive dans `structured_output` du `result`.
+        if let Some(schema) = &req.output_schema {
+            a.extend(["--json-schema".into(), cli_schema(schema).to_string()]);
+            inv.structured = true;
         }
         match req.access.as_str() {
             "read-only" => a.extend(["--disallowedTools", "Edit,Write,NotebookEdit", "--permission-mode", "dontAsk"].map(String::from)),
@@ -97,6 +105,7 @@ impl Adapter for Claude {
                 acc.session_id = v.get("session_id").and_then(|x| x.as_str()).map(String::from).or(acc.session_id.take());
                 acc.final_text = v.get("result").and_then(|x| x.as_str()).map(String::from);
                 acc.cost_usd = v.get("total_cost_usd").and_then(|x| x.as_f64());
+                acc.structured = v.get("structured_output").filter(|x| x.is_object()).cloned();
                 if let Some(u) = v.get("usage") {
                     // Chez Anthropic, input_tokens exclut le cache : le harness définit input comme l'entrée totale.
                     let cache_read = u64_at(u, "cache_read_input_tokens");
@@ -130,6 +139,20 @@ impl Adapter for Claude {
 mod tests {
     use super::super::{test_ctx, test_req};
     use super::*;
+
+    #[test]
+    fn structured_output_schema_inline_and_result_read() {
+        let mut r = test_req("claude");
+        r.output_schema = Some(json!({"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": {"a": {"type": "string"}}}));
+        let inv = Claude.build(&r, &test_ctx());
+        let i = inv.args.iter().position(|a| a == "--json-schema").expect("--json-schema");
+        let schema: serde_json::Value = serde_json::from_str(&inv.args[i + 1]).unwrap();
+        assert!(schema.get("$schema").is_none() && schema["type"] == "object");
+        assert!(inv.structured);
+        let mut acc = Acc::default();
+        Claude.parse_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s","structured_output":{"a":"x"},"usage":{"input_tokens":1,"output_tokens":1}}"#, &mut acc);
+        assert_eq!(acc.structured, Some(json!({"a": "x"})));
+    }
 
     #[test]
     fn first_turn_picks_session_and_prompt_file() {

@@ -30,6 +30,8 @@ pub struct Invocation {
     pub stdin: Option<String>,
     /// Identifiant de session connu avant le lancement (Claude Code l'impose, les autres le découvrent dans le flux).
     pub session_id: Option<String>,
+    /// Vrai si le CLI a reçu un schéma de sortie : `finish` lit alors la réponse structurée.
+    pub structured: bool,
 }
 
 pub struct BuildCtx {
@@ -53,6 +55,8 @@ pub struct Acc {
     pub usage_cumulative: bool,
     /// Avertissements du CLI (options ignorées, configuration incomplète).
     pub warnings: Vec<String>,
+    /// Réponse structurée du CLI (schéma imposé), déjà validée par lui.
+    pub structured: Option<serde_json::Value>,
 }
 
 pub type Event = (&'static str, serde_json::Value);
@@ -92,10 +96,44 @@ pub trait Adapter: Send + Sync {
     fn contract_model(&self) -> Option<&'static str> {
         None
     }
+    /// Vrai si l'adaptateur transmet `output_schema` au CLI (sortie structurée native) ; sinon le serveur lit le bloc JSON.
+    fn structured_output(&self) -> bool {
+        false
+    }
     /// Commande à donner à l'utilisateur pour mettre le CLI à jour.
     fn upgrade_hint(&self) -> &'static str {
         "mettre le CLI à jour"
     }
+}
+
+/// Schéma tel que les CLI l'acceptent : sans les mots-clés de document (`$schema`, `$id`) que le mode strict d'OpenAI refuse.
+pub fn cli_schema(schema: &serde_json::Value) -> serde_json::Value {
+    let mut s = schema.clone();
+    if let Some(o) = s.as_object_mut() {
+        o.remove("$schema");
+        o.remove("$id");
+    }
+    s
+}
+
+/// Dernier objet JSON d'une réponse : texte entier, ou dernier bloc ```json.
+pub fn json_object_in(text: &str) -> Option<serde_json::Value> {
+    let t = text.trim();
+    if let Ok(v @ serde_json::Value::Object(_)) = serde_json::from_str::<serde_json::Value>(t) {
+        return Some(v);
+    }
+    let mut last = None;
+    let mut rest = t;
+    while let Some(start) = rest.find("```") {
+        let after = &rest[start + 3..];
+        let body_start = after.find('\n').map(|i| i + 1).unwrap_or(after.len());
+        let Some(end) = after[body_start..].find("```") else { break };
+        if let Ok(v @ serde_json::Value::Object(_)) = serde_json::from_str::<serde_json::Value>(after[body_start..body_start + end].trim()) {
+            last = Some(v);
+        }
+        rest = &after[body_start + end + 3..];
+    }
+    last
 }
 
 /// « 2.1.346 (Claude Code) », « vibe 3.2.7 » -> [2, 1, 346], [3, 2, 7].
@@ -231,6 +269,8 @@ pub(crate) fn test_req(provider: &str) -> RunStart {
         system_prompt: "SYS".into(),
         prompt: "fais le test".into(),
         max_usd: Some(2.0),
+        output_schema: None,
+        workspace: None,
     }
 }
 

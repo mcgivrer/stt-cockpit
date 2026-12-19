@@ -54,6 +54,7 @@ const helloFor = (uuid: string, harnesses = [{ provider: 'ollama', ok: true, ver
   labels: ['linux'],
   slots: 1,
   harnesses,
+  git: '2.43.0',
 });
 
 describe('serveur STT Cockpit', () => {

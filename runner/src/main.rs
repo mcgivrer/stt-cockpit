@@ -5,6 +5,7 @@ mod adapters;
 mod config;
 mod contract;
 mod exec;
+mod git;
 mod protocol;
 mod state;
 
@@ -77,7 +78,7 @@ async fn main() -> Result<()> {
         // Le banc n'a besoin que des chemins de binaires : pas de serveur ni d'enrôlement.
         let clis = Config::load(&path).map(|c| c.clis).unwrap_or_default();
         if live {
-            eprintln!("Scénarios réels : chaque CLI testé reçoit 6 petites demandes (plafond {max_usd} $ chacune quand le CLI le permet).");
+            eprintln!("Scénarios réels : chaque CLI testé reçoit 6 ou 7 petites demandes (plafond {max_usd} $ chacune quand le CLI le permet).");
         }
         let ok = contract::run(&clis, contract::ContractArgs { providers, live, record, model, max_usd }).await?;
         std::process::exit(if ok { 0 } else { 1 });
@@ -154,6 +155,7 @@ async fn session(cfg: &mut Config, cfg_path: &PathBuf) -> Result<Outcome> {
     for (a, bin) in registry.iter() {
         harnesses.push(adapters::probe(a.as_ref(), bin).await);
     }
+    let git_version = git::version().await;
     let name = cfg.name.clone().unwrap_or_else(|| hostname());
     let hello = ToServer::Hello {
         protocol: PROTOCOL_VERSION,
@@ -165,6 +167,7 @@ async fn session(cfg: &mut Config, cfg_path: &PathBuf) -> Result<Outcome> {
         labels: cfg.labels.clone(),
         slots: cfg.slots,
         harnesses,
+        git: git_version,
     };
     tx.send(Message::text(serde_json::to_string(&hello)?)).await?;
 
@@ -173,6 +176,8 @@ async fn session(cfg: &mut Config, cfg_path: &PathBuf) -> Result<Outcome> {
     // Cumul d'usage par session, gardé sur disque : sert au delta des CLI qui rapportent un total.
     let usages = Arc::new(Mutex::new(state::SessionUsage::load(&cfg_path.with_file_name("sessions.json"))));
     let workdir = cfg.workdir.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let repos = git::root_of(&workdir);
+    let locks = git::Locks::default();
     let mut heartbeat = Duration::from_secs(15);
     let mut ticker = tokio::time::interval(heartbeat);
     let mut accepted = false;
@@ -199,25 +204,75 @@ async fn session(cfg: &mut Config, cfg_path: &PathBuf) -> Result<Outcome> {
                     Ok(FromServer::Reject { reason }) => return Ok(Outcome::Rejected(reason)),
                     Ok(FromServer::RunStart(r)) => {
                         let Some((idx, _)) = registry.iter().enumerate().find(|(_, (a, _))| a.provider() == r.provider) else {
-                            let _ = out_tx.send(ToServer::RunEnded { run_id: r.run_id, status: "error".into(), session_id: None, text: String::new(), usage: Usage::default(), wall_ms: 0, cost_usd: None, error: Some(format!("fournisseur {} inconnu de ce runner", r.provider)) });
+                            let _ = out_tx.send(ended_error(r.run_id, format!("fournisseur {} inconnu de ce runner", r.provider)));
                             continue;
                         };
                         let (ctx_tx, ctx_rx) = oneshot::channel();
                         running.lock().unwrap().insert(r.run_id.clone(), Running { cancel: ctx_tx });
                         let (reg, out, run, use_map) = (registry.clone(), out_tx.clone(), running.clone(), usages.clone());
-                        let wd = workdir.clone();
+                        let (wd, root, locks) = (workdir.clone(), repos.clone(), locks.clone());
                         tokio::spawn(async move {
                             let (adapter, bin) = &reg[idx];
-                            let prev = r.session_id.as_deref().map(|s| use_map.lock().unwrap().get(s)).unwrap_or_default();
+                            let mut r = r;
                             let run_id = r.run_id.clone();
-                            let opts = exec::ExecOpts { binary: bin.clone(), workdir: wd, env_override: None, record: None, timeout: None };
+                            // RG_33_05 : une exécution de projet travaille dans son worktree.
+                            let mut cwd = wd;
+                            if let Some(ws) = r.workspace.clone() {
+                                let lock = locks.of(&ws.project_id);
+                                let prepared = { let _g = lock.lock().await; git::prepare(&root, &ws).await };
+                                match prepared {
+                                    Ok((path, conflicts)) => {
+                                        if !conflicts.is_empty() {
+                                            r.prompt.push_str(&format!(
+                                                "\n\nLa branche principale vient d'être fusionnée dans ta branche ; fichiers en conflit : {}. Résous les marqueurs de conflit, sans rien perdre des deux côtés.",
+                                                conflicts.join(", ")
+                                            ));
+                                        }
+                                        cwd = path;
+                                    }
+                                    Err(e) => {
+                                        run.lock().unwrap().remove(&run_id);
+                                        let _ = out.send(ended_error(run_id, format!("préparation du worktree impossible : {e:#}")));
+                                        return;
+                                    }
+                                }
+                            }
+                            let prev = r.session_id.as_deref().map(|s| use_map.lock().unwrap().get(s)).unwrap_or_default();
+                            let opts = exec::ExecOpts { binary: bin.clone(), workdir: cwd.clone(), env_override: None, record: None, timeout: None };
                             let outcome = exec::execute(adapter.as_ref(), &r, opts, Some(out.clone()), ctx_rx).await;
-                            let ended = outcome.into_message(run_id.clone(), &prev);
+                            // RG_33_06 : le livrable est commité sur la branche de la tâche et poussé.
+                            let git_result = match &r.workspace {
+                                Some(ws) if ws.mode == "branch" => {
+                                    let lock = locks.of(&ws.project_id);
+                                    let _g = lock.lock().await;
+                                    Some(git::finish(&root, ws, &cwd, &r.paths, outcome.status).await)
+                                }
+                                _ => None,
+                            };
+                            let ended = outcome.into_message(run_id.clone(), &prev, git_result);
                             if let ToServer::RunEnded { session_id: Some(sid), usage, .. } = &ended {
                                 use_map.lock().unwrap().add(sid, usage);
                             }
                             run.lock().unwrap().remove(&run_id);
                             let _ = out.send(ended);
+                        });
+                    }
+                    Ok(FromServer::MergeRequest(m)) => {
+                        let (out, root, locks) = (out_tx.clone(), repos.clone(), locks.clone());
+                        tokio::spawn(async move {
+                            let lock = locks.of(&m.project_id);
+                            let o = { let _g = lock.lock().await; git::merge(&root, &m).await };
+                            let _ = out.send(ToServer::MergeResult { req_id: m.req_id, status: o.status.into(), head: o.head, conflicts: o.conflicts, output: o.output });
+                        });
+                    }
+                    Ok(FromServer::WorktreeRemove { project_id, key }) => {
+                        let (root, locks) = (repos.clone(), locks.clone());
+                        tokio::spawn(async move {
+                            let lock = locks.of(&project_id);
+                            let _g = lock.lock().await;
+                            if let Err(e) = git::remove(&root, &project_id, &key).await {
+                                tracing::warn!("suppression du worktree {key} : {e:#}");
+                            }
                         });
                     }
                     Ok(FromServer::RunCancel { run_id }) => {
@@ -239,6 +294,10 @@ async fn session(cfg: &mut Config, cfg_path: &PathBuf) -> Result<Outcome> {
             }
         }
     }
+}
+
+fn ended_error(run_id: String, error: String) -> ToServer {
+    ToServer::RunEnded { run_id, status: "error".into(), session_id: None, text: String::new(), usage: Usage::default(), wall_ms: 0, cost_usd: None, error: Some(error), structured: None, git: None }
 }
 
 fn hostname() -> String {

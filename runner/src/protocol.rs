@@ -1,8 +1,8 @@
-//! Protocole serveur <-> runner, version 1. Miroir de `server/src/protocol.ts` : toute évolution se fait des deux côtés.
+//! Protocole serveur <-> runner, version 2 (v2 : sortie structurée, worktrees, fusion). Miroir de `server/src/protocol.ts` : toute évolution se fait des deux côtés.
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Usage {
@@ -36,6 +36,79 @@ pub struct HarnessProbe {
     pub error: Option<String>,
 }
 
+/// Auteur ou co-auteur d'un commit.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Person {
+    pub name: String,
+    pub email: String,
+}
+
+/// Où travaille l'agent : un worktree du dépôt du projet (RG_33_05). Absent hors projet : dossier de travail du runner.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Workspace {
+    pub project_id: String,
+    pub repo_url: String,
+    pub main_branch: String,
+    /// Nom du dossier du worktree, stable pour une tâche ou un fil : la session du CLI y est rattachée.
+    pub key: String,
+    /// `branch` : branche de travail, commitée et poussée après l'exécution ; `read` : copie détachée de `git_ref`, rien n'est commité.
+    pub mode: String,
+    #[serde(default)]
+    pub branch: Option<String>,
+    /// Branche lue en mode `read` (défaut : la branche principale).
+    #[serde(default, rename = "ref")]
+    pub git_ref: Option<String>,
+    /// Fusionne la branche principale dans la branche de travail avant l'exécution (tâche de résolution, RG_33_08).
+    #[serde(default)]
+    pub sync_main: bool,
+    #[serde(default)]
+    pub author: Option<Person>,
+    #[serde(default)]
+    pub co_author: Option<Person>,
+    #[serde(default)]
+    pub commit_message: Option<String>,
+}
+
+/// Ce que l'exécution a laissé dans le dépôt.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct GitResult {
+    pub branch: Option<String>,
+    pub head: Option<String>,
+    /// Point de départ de la branche (merge-base avec la branche principale).
+    pub base: Option<String>,
+    /// Commits de la branche absents de la branche principale.
+    pub commits: u32,
+    /// Fichiers modifiés par la branche depuis `base`.
+    pub files: Vec<String>,
+    /// Vrai si cette exécution a produit un commit.
+    pub committed: bool,
+    pub pushed: bool,
+    /// Fichiers modifiés hors du périmètre `paths` de la persona : remis en l'état, non commités.
+    pub rejected: Vec<String>,
+    /// Conflits laissés à résoudre par `sync_main`.
+    pub conflicts: Vec<String>,
+    pub error: Option<String>,
+}
+
+/// Demande de fusion d'une branche dans la branche principale (RG_33_07, RG_33_08).
+#[derive(Debug, Clone, Deserialize)]
+pub struct MergeRequest {
+    pub req_id: String,
+    pub project_id: String,
+    pub repo_url: String,
+    pub main_branch: String,
+    pub branch: String,
+    pub message: String,
+    pub author: Person,
+    /// Lance la vérification du dépôt (`.stt/check`) sur le résultat avant de pousser.
+    #[serde(default = "yes")]
+    pub check: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
 /// runner -> serveur
 #[derive(Debug, Serialize)]
 #[serde(tag = "type")]
@@ -51,6 +124,8 @@ pub enum ToServer {
         labels: Vec<String>,
         slots: u32,
         harnesses: Vec<HarnessProbe>,
+        /// Version de git sur la machine ; sans git, pas de tâche dans un worktree.
+        git: Option<String>,
     },
     #[serde(rename = "heartbeat")]
     Heartbeat { running: Vec<String> },
@@ -66,6 +141,19 @@ pub enum ToServer {
         wall_ms: u64,
         cost_usd: Option<f64>,
         error: Option<String>,
+        /// Sortie structurée native du CLI (`--json-schema`, `--output-schema`), validée par le CLI.
+        structured: Option<serde_json::Value>,
+        git: Option<GitResult>,
+    },
+    #[serde(rename = "merge.result")]
+    MergeResult {
+        req_id: String,
+        /// merged | conflict | checks_failed | error
+        status: String,
+        head: Option<String>,
+        conflicts: Vec<String>,
+        /// Fin de la sortie de la vérification ou de l'erreur.
+        output: String,
     },
 }
 
@@ -77,13 +165,18 @@ pub struct RunStart {
     pub model: Option<String>,
     pub effort: String,
     pub access: String,
+    /// Périmètre d'écriture dans le worktree ; vide : tout le dépôt.
     #[serde(default)]
-    #[allow(dead_code)] // sera utilisé avec les worktrees
     pub paths: Vec<String>,
     pub session_id: Option<String>,
     pub system_prompt: String,
     pub prompt: String,
     pub max_usd: Option<f64>,
+    /// Schéma JSON imposé à la réponse finale, quand le CLI sait le faire.
+    #[serde(default)]
+    pub output_schema: Option<serde_json::Value>,
+    #[serde(default)]
+    pub workspace: Option<Workspace>,
 }
 
 /// serveur -> runner
@@ -98,6 +191,11 @@ pub enum FromServer {
     RunStart(RunStart),
     #[serde(rename = "run.cancel")]
     RunCancel { run_id: String },
+    #[serde(rename = "merge.request")]
+    MergeRequest(MergeRequest),
+    /// Supprime un worktree devenu inutile (tâche fusionnée ou close).
+    #[serde(rename = "worktree.remove")]
+    WorktreeRemove { project_id: String, key: String },
 }
 
 #[cfg(test)]
@@ -117,6 +215,26 @@ mod tests {
         let j = r#"{"type":"run.start","run_id":"r1","persona_id":"lea","provider":"vibe","model":null,"effort":"high","access":"write","paths":["src/"],"session_id":null,"system_prompt":"s","prompt":"p","max_usd":4.0}"#;
         match serde_json::from_str::<FromServer>(j).unwrap() {
             FromServer::RunStart(r) => assert_eq!((r.provider.as_str(), r.max_usd), ("vibe", Some(4.0))),
+            _ => panic!("mauvais type"),
+        }
+    }
+
+    #[test]
+    fn parses_v2_run_start_and_merge() {
+        let j = r#"{"type":"run.start","run_id":"r1","persona_id":"lea","provider":"claude","model":null,"effort":"high","access":"write","paths":[],"session_id":null,"system_prompt":"s","prompt":"p","max_usd":null,
+            "output_schema":{"type":"object"},
+            "workspace":{"project_id":"stt","repo_url":"git@x:y.git","main_branch":"main","key":"t-t1","mode":"branch","branch":"persona/lea/t1-x","ref":null,"sync_main":false,
+                         "author":{"name":"Léa","email":"lea@personas.stt"},"co_author":null,"commit_message":"T1"}}"#;
+        match serde_json::from_str::<FromServer>(j).unwrap() {
+            FromServer::RunStart(r) => {
+                let w = r.workspace.unwrap();
+                assert_eq!((w.mode.as_str(), w.branch.as_deref(), r.output_schema.is_some()), ("branch", Some("persona/lea/t1-x"), true));
+            }
+            _ => panic!("mauvais type"),
+        }
+        let m = r#"{"type":"merge.request","req_id":"m1","project_id":"stt","repo_url":"u","main_branch":"main","branch":"b","message":"m","author":{"name":"A","email":"a@b"}}"#;
+        match serde_json::from_str::<FromServer>(m).unwrap() {
+            FromServer::MergeRequest(r) => assert!(r.check),
             _ => panic!("mauvais type"),
         }
     }

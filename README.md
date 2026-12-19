@@ -27,11 +27,11 @@ Prérequis : Node ≥ 22.18, Rust stable.
 
 ```sh
 npm install
-npm test                               # serveur : 20 tests (runner Rust compris s'il est compilé)
+npm test                               # serveur : 36 tests (runner Rust compris s'il est compilé)
 npm run server                         # http://127.0.0.1:7420 ; premier lancement : créer l'admin (POST /api/v1/setup)
 
 cargo build -p stt-runner
-cargo test                             # 22 tests : commandes, lecture des flux, rejeu des flux réels enregistrés
+cargo test                             # 30 tests : commandes, lecture des flux, rejeu des flux réels, git (worktrees, fusion)
 ```
 
 Vérifier que les CLI installés sur une machine respectent toujours le contrat des adaptateurs :
@@ -50,6 +50,8 @@ stt-runner --server https://cockpit.exemple.fr --join-token sttj_… --name atel
 stt-runner --probe        # liste les harnesses détectés sur cette machine
 ```
 
+Une machine qui doit travailler sur les projets a besoin de `git` (version annoncée au serveur) et d'un accès au dépôt de chaque projet (clé SSH ou gestionnaire d'identifiants git). Les dépôts vont sous `stt-projets/` dans le dossier de travail du runner (`workdir` dans sa configuration, sinon le répertoire courant).
+
 Le runner écrit son jeton de machine (`sttm_…`) dans `~/.config/stt-runner/config.toml` (droits 0600 ; sous Windows `%APPDATA%\stt-runner\config.toml`) et efface le jeton d'enrôlement.
 
 ## Application Tauri
@@ -61,6 +63,7 @@ Le runner écrit son jeton de machine (`sttm_…`) dans `~/.config/stt-runner/co
 - Jetons Bearer (pas de cookies) ; mots de passe hachés en scrypt ; rôles `user`, `superviseur`, `admin`.
 - Le serveur écoute sur 127.0.0.1 par défaut ; l'exposer derrière un proxy TLS.
 - CORS : seules les origines Tauri et `STT_CORS_ORIGINS` sont acceptées.
+- Dépôts : https ou ssh. `STT_ALLOW_FILE_REPOS=1` accepte aussi `file:///…`, seulement quand serveur et runners partagent le disque (tests, poste unique).
 - Les agents tournent avec les droits du runner : un harness en écriture agit sur le disque de la machine. Restreindre l'accès (`read-only`, `docs-only`, `write`) par persona.
 
 Voir `docs/architecture.md`, `docs/api.md`, `docs/lots-serveur.md` (avancement de l'extension du serveur) et `docs/adr/`.

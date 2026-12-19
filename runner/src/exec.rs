@@ -1,7 +1,7 @@
 //! Exécution d'un run : lance le CLI, lit son flux ligne à ligne, relaie les événements, gère l'annulation.
 
 use crate::adapters::{Acc, Adapter, BuildCtx, Invocation, StopSignal};
-use crate::protocol::{RunStart, ToServer, Usage};
+use crate::protocol::{GitResult, RunStart, ToServer, Usage};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -33,7 +33,7 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    pub fn into_message(self, run_id: String, prev: &Usage) -> ToServer {
+    pub fn into_message(self, run_id: String, prev: &Usage, git: Option<GitResult>) -> ToServer {
         let acc = self.acc;
         ToServer::RunEnded {
             run_id,
@@ -44,6 +44,8 @@ impl Outcome {
             wall_ms: self.wall_ms,
             cost_usd: acc.cost_usd,
             error: if self.status == "error" { acc.error.clone() } else { None },
+            structured: if self.status == "done" { acc.structured.clone() } else { None },
+            git,
         }
     }
 }

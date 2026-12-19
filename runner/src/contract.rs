@@ -58,6 +58,12 @@ pub struct Expect {
     pub usage_nonzero: bool,
     #[serde(default)]
     pub usage_cumulative: bool,
+    /// Un schéma de sortie a été passé au CLI.
+    #[serde(default)]
+    pub structured_requested: bool,
+    /// La réponse structurée a été lue.
+    #[serde(default)]
+    pub structured_present: bool,
 }
 
 const ARG_ERRORS: &[&str] = &["unknown option", "unexpected argument", "error: invalid value", "For more information, try '--help'", "unrecognized"];
@@ -87,7 +93,19 @@ fn req(run_id: &str, provider: &str, model: Option<String>, access: &str, effort
         ),
         prompt: prompt.into(),
         max_usd: Some(max_usd),
+        output_schema: None,
+        workspace: None,
     }
+}
+
+/// Schéma du scénario « sortie structurée » : format strict, accepté par Claude Code et Codex.
+fn contract_schema() -> serde_json::Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["mot", "nombre"],
+        "properties": { "mot": { "type": "string" }, "nombre": { "type": "integer" } }
+    })
 }
 
 async fn run_one(adapter: &dyn Adapter, binary: &str, r: &RunStart, workdir: &Path, env: Option<Vec<(String, String)>>, record: Option<PathBuf>, timeout: Duration, cancel_after: Option<Duration>) -> Outcome {
@@ -126,6 +144,8 @@ fn write_expect(prefix: &Path, provider: &str, version: &str, scenario: &str, mo
         error_contains: o.acc.error.as_ref().map(|e| e.chars().take(60).collect()),
         usage_nonzero: o.acc.usage.input > 0 && o.acc.usage.output > 0,
         usage_cumulative: o.acc.usage_cumulative,
+        structured_requested: o.invocation.structured,
+        structured_present: o.acc.structured.is_some(),
     };
     let _ = std::fs::write(prefix.with_extension("expect.json"), serde_json::to_string_pretty(&e).unwrap_or_default());
     if !o.stderr_tail.is_empty() {
@@ -162,11 +182,17 @@ pub async fn offline(adapter: &dyn Adapter, binary: &str, version: &str, record:
     let _ = std::fs::create_dir_all(&work);
     let p = adapter.provider();
     let fake_session = "3f0c1a8e-2b7d-4c55-9e61-0a1b2c3d4e5f".to_string();
-    let cases = [
+    let mut cases = vec![
         ("hors-ligne-premier-tour", req("c1", p, None, "write", "high", None, "Dis bonjour.", 0.5)),
         ("hors-ligne-reprise-lecture-seule", req("c2", p, None, "read-only", "low", Some(fake_session.clone()), "Encore.", 0.5)),
         ("hors-ligne-docs-effort-max", req("c3", p, None, "docs-only", "max", None, "Dis bonjour.", 0.5)),
     ];
+    if adapter.structured_output() {
+        // Le schéma passé au CLI doit être accepté (option et format) : premier tour, le CLI le lit au démarrage.
+        let mut r = req("c4", p, None, "read-only", "low", None, "Réponds.", 0.5);
+        r.output_schema = Some(contract_schema());
+        cases.push(("hors-ligne-sortie-structuree", r));
+    }
     let mut checks = vec![];
     for (name, r) in cases {
         let prefix = record.map(|d| d.join(name));
@@ -285,7 +311,24 @@ pub async fn live(adapter: &dyn Adapter, binary: &str, version: &str, args: &Con
         write_expect(&pre, p, version, "direct-ecriture", "direct", &o4, vec![]);
     }
 
-    // 5. Annulation : arrêt propre en moins de 25 s.
+    // 5. Sortie structurée : la réponse finale suit le schéma imposé (plans et rapports de tâche).
+    if adapter.structured_output() {
+        let mut r6 = req("l6", p, model.clone(), "read-only", "low", None, &format!("Sans outil, réponds avec le mot {CODEWORD} et le nombre 42."), usd);
+        r6.output_schema = Some(contract_schema());
+        let o6 = run_one(adapter, binary, &r6, &work, None, rec("direct-sortie-structuree"), long, None).await;
+        let s = o6.acc.structured.clone();
+        let good = s.as_ref().is_some_and(|v| v.get("mot").and_then(|x| x.as_str()).is_some_and(|m| m.contains(CODEWORD)) && v.get("nombre").and_then(|x| x.as_i64()) == Some(42));
+        checks.push(match (o6.status, &s) {
+            ("done", Some(v)) => check("sortie structurée : objet conforme", Some(good), v.to_string()),
+            ("done", None) => check("sortie structurée : objet conforme", Some(false), "aucune réponse structurée lue"),
+            (st, _) => check("sortie structurée : objet conforme", None, format!("indécidable : exécution {st} {}", o6.acc.error.clone().unwrap_or_default())),
+        });
+        if let Some(pre) = rec("direct-sortie-structuree") {
+            write_expect(&pre, p, version, "direct-sortie-structuree", "direct", &o6, vec![]);
+        }
+    }
+
+    // 6. Annulation : arrêt propre en moins de 25 s.
     let r5 = req("l5", p, model.clone(), "read-only", "low", None, "Sans outil, écris les nombres de 1 à 400 en toutes lettres, un par ligne.", usd);
     let o5 = run_one(adapter, binary, &r5, &work, None, rec("direct-annulation"), long, Some(Duration::from_secs(6))).await;
     checks.push(check("annulation : arrêt propre", Some(o5.status == "cancelled" && o5.wall_ms < 31_000), format!("{} en {} ms, code {:?}", o5.status, o5.wall_ms, o5.exit_code)));
@@ -363,7 +406,7 @@ pub fn replay(adapter: &dyn Adapter, jsonl: &Path) -> Result<Vec<String>> {
     for line in std::fs::read_to_string(jsonl)?.lines().filter(|l| !l.trim().is_empty()) {
         adapter.parse_line(line, &mut acc);
     }
-    let mut inv = Invocation::default();
+    let mut inv = Invocation { structured: expect.structured_requested, ..Default::default() };
     let export = jsonl.with_extension("export.json");
     if export.exists() {
         inv.artifacts.push(export);
@@ -397,6 +440,9 @@ pub fn replay(adapter: &dyn Adapter, jsonl: &Path) -> Result<Vec<String>> {
         if !acc.error.as_deref().unwrap_or("").contains(e.as_str()) {
             gaps.push(format!("erreur {:?} au lieu de « {e} »", acc.error));
         }
+    }
+    if expect.structured_present && acc.structured.is_none() {
+        gaps.push("réponse structurée non lue".into());
     }
     if expect.usage_nonzero && !(acc.usage.input > 0 && acc.usage.output > 0) {
         gaps.push("usage nul".into());

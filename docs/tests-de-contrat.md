@@ -12,13 +12,13 @@ Le code de sortie vaut 1 si une vérification échoue : le banc peut tourner dan
 
 ## Hors ligne (par défaut)
 
-Pour chaque CLI présent, le banc lance les commandes que l'adaptateur construit (premier tour en écriture, reprise en lecture seule, accès docs avec l'effort `max`). Il les lance avec un `HOME` vide et une clé d'API invalide. La fausse clé empêche aussi Vibe et Claude Code d'aller chercher les vrais identifiants dans le trousseau du système : rien n'est facturé.
+Pour chaque CLI présent, le banc lance les commandes que l'adaptateur construit (premier tour en écriture, reprise en lecture seule, accès docs avec l'effort `max`, et pour Claude Code et Codex un premier tour avec un schéma de sortie). Il les lance avec un `HOME` vide et une clé d'API invalide. La fausse clé empêche aussi Vibe et Claude Code d'aller chercher les vrais identifiants dans le trousseau du système : rien n'est facturé.
 
 Le CLI doit s'arrêter sur l'authentification ou sur la session inconnue, jamais sur un argument : `unknown option`, `unexpected argument`, `invalid value`. Le banc échoue aussi quand le CLI accepte une option mais déclare l'ignorer, par exemple un outil qui n'existe plus.
 
 ## En direct (`--live`)
 
-Chaque CLI reçoit six petites demandes dans un dossier temporaire, avec un plafond de 0,5 $ par demande quand le CLI en accepte un :
+Chaque CLI reçoit six petites demandes (sept s'il suit un schéma de sortie) dans un dossier temporaire, avec un plafond de 0,5 $ par demande quand le CLI en accepte un :
 
 Modèle : celui de `--model`, sinon le modèle actif de la machine. Les modèles accessibles dépendent de l'abonnement du compte : passer `--model` avec le modèle que la persona utilisera sur cette machine. Effort bas partout, sauf « écriture » en effort élevé.
 
@@ -28,6 +28,7 @@ Modèle : celui de `--model`, sinon le modèle actif de la machine. Les modèles
 | reprise | le mot de code du premier tour est retrouvé ; la persona est conservée ; même session ; **nature de l'usage** |
 | lecture seule | une demande d'écriture ne crée aucun fichier |
 | écriture | l'agent crée un fichier sans approbation interactive |
+| sortie structurée | Claude Code et Codex : la réponse suit le schéma imposé (mot de code et nombre attendus) ; c'est ainsi que le cockpit reçoit plans et rapports |
 | annulation | arrêt propre en moins de 30 s, session reprenable |
 
 **Nature de l'usage.** Le premier tour écrit environ 150 mots, le second un seul. Si l'usage rapporté au second tour ne baisse pas, le CLI rapporte un cumul de session et le runner doit n'en garder que le delta (`usage_cumulative` dans l'adaptateur). Une erreur dans un sens sous-compte la consommation, dans l'autre elle la double. Le banc compare le comportement observé à ce que l'adaptateur déclare.

@@ -6,10 +6,11 @@ Décision du 2026-12-19 : étendre d'abord le serveur aux objets du prototype (p
 |---|---|---|---|
 | S1 | Projets, équipe de personas, membres ; sujets, fil de cadrage avec la cheffe de projet ; fils rattachés à un projet ; fil de réunion | RG_33_01 à 04, RG_33_10, RG_36_01 à 06, RG_36_09, RG_36_10 | fait |
 | S2 | Plans (proposés par la cheffe de projet, validés), lots, tâches, kanban, dépendances ; demandes directes devenues tâches ; état « en réalisation » d'un sujet | RG_25_xx, RG_33_11, RG_33_13, RG_36_05 (réalisation), RG_36_07, RG_36_08, RG_36_10 (tâches ouvertes) | fait |
-| S2b | Sortie structurée native des harnesses pour les plans et rapports (protocole runner v2, `output_schema` par exécution) à la place de l'extraction du bloc JSON | RG_25_02, RG_25_06 | à faire |
-| S3 | Worktrees et branches par tâche, livrables commités, revue et fusion, clone en lecture seule pour l'explorateur ; protocole runner v2 (`worktree.prepare`, `merge`) | RG_33_05 à 09, RG_33_12 | à faire |
+| S2b | Sortie structurée native des harnesses pour les plans et rapports (protocole runner v2, `output_schema` par exécution) ; bloc JSON en repli | RG_25_02, RG_25_06 | fait |
+| S3 | Worktrees et branches par tâche, livrables commités, revue et fusion, tâches de résolution, clone en lecture seule pour l'explorateur ; protocole runner v2 (`workspace`, `merge.request`, `worktree.remove`) | RG_33_05 à 09, RG_33_12 | fait |
 | S4 | Notifications (assignation, plan validé, revue), cartes de décision et de revue dans les fils | RG_36_02 (notification), RG_36_08 (notification), cartes | à faire |
 | S5 | Releases des runners, déploiement, épinglage | RG_23_xx | à faire |
+| D | Serveur embarqué dans l'application de bureau : Node en sidecar, écoute sur le réseau local, ouverture des ports demandée à l'OS, annonce mDNS (`stt-runner --discover`), TLS auto-signé épinglé (empreinte dans le jeton d'enrôlement) | — | à faire |
 | W | Branchement du prototype sur l'API, écran par écran (connexion, accueil et sujets, projets, fils, personas, machines, consommation, puis le reste au fil des lots) | — | à faire |
 
 Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTasks()`) sont branchés par S2 sur les tables `lots` et `tasks`.
@@ -24,7 +25,7 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 
 ## Décisions prises en S2
 
-- **Plans et rapports extraits du dernier bloc ```json de la réponse**, validés contre `pack/schemas/plan.schema.json` et `report.schema.json`. Un plan non conforme ou dont une tâche sort de l'équipe est signalé dans le fil, sans rien créer. La sortie structurée native des harnesses viendra en S2b.
+- **Plans et rapports extraits du dernier bloc ```json de la réponse**, validés contre `pack/schemas/plan.schema.json` et `report.schema.json`. Un plan non conforme ou dont une tâche sort de l'équipe est signalé dans le fil, sans rien créer. Depuis S2b, ce bloc sert de repli aux CLI sans sortie structurée.
 - **La cheffe de projet reçoit l'état du projet** (équipe et bornes d'effort, relecteurs, lots ouverts, schéma du plan) dans chaque message d'un fil du projet, sauf ses demandes internes (comptes rendus de tâche).
 - **Validation** (RG_25_03) : la personne du fil, le superviseur du projet ou un admin ; le plan peut être amendé (`plan` dans le corps), revalidé contre le schéma et l'équipe (dépendances absentes, doublons, cycles). Le temps de réponse est mesuré. Un plan issu d'un cadrage forme le lot « Sujet · titre » et fait passer le sujet en réalisation.
 - **Dispatcher** (RG_25_04) : une tâche est prête quand ses dépendances sont terminées ; une persona n'a qu'une tâche de plan en cours à la fois, tous projets confondus. L'effort demandé est ramené dans les bornes de la persona.
@@ -34,3 +35,17 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 - **Fil par tâche.** Une tâche s'exécute dans un fil `tache` qui lui est propre : une relance ou une correction reprend la même session de CLI.
 - **Demandes directes** (RG_33_13) : un message à une persona autre que la cheffe de projet, dans un fil privé du projet, crée une tâche du lot « Demandes directes » (codes D1, D2…), en cours le temps de l'exécution, avec sa consommation.
 - **Sujets** : clore un sujet aux tâches ouvertes demande `confirm` ; un sujet dont un plan a été validé ne s'abandonne plus.
+
+## Décisions prises en S2b et S3
+
+- **Sortie structurée** : Claude Code (`--json-schema`, en ligne) et Codex (`--output-schema`, fichier, mode strict) reçoivent le schéma ; Vibe 3.2.7 n'a pas d'option équivalente et Antigravity n'est pas encore validé : le serveur lit leur bloc JSON. Le serveur revalide toujours l'objet. La cheffe de projet répond par `{reply, plan}` : `plan` vaut null quand elle pose des questions, ce qui laisse la conversation libre.
+- **Une exécution de projet a toujours un worktree.** Branche pour une tâche de plan d'une persona qui écrit ; sinon copie de lecture, de la branche relue (revue) ou de la branche principale (fil). La clé du worktree est stable par tâche ou par fil, car la session de Claude Code est rattachée au dossier. Les demandes directes n'ont pas de branche (RG_33_13) : leurs modifications restent dans la copie du fil, non commitées.
+- **Périmètre `paths`** : appliqué au commit. Une modification hors périmètre est annulée et signalée dans le fil de la tâche ; lors d'une résolution, les fichiers venus de la branche principale ne comptent pas.
+- **Commit et poussée après chaque exécution**, même en échec ou interrompue (message suffixé) : le travail ne reste jamais seulement sur une machine, et une reprise sur une autre machine repart de la branche poussée. Une poussée refusée ou des conflits non résolus bloquent la tâche.
+- **Fusion d'office sans relecteur** : la règle RG_33_07 ne parle que des tâches relues. Une tâche sans relecteur qui a commité (ADR, documentation) est fusionnée dès son rapport « done », après la vérification du dépôt, sinon les tâches qui en dépendent partiraient d'une branche principale qui ne la contient pas.
+- **Revue en deux temps** (RG_33_12) : le verdict du relecteur (persona) approuve ; un humain valide ensuite la revue. Le superviseur ou un admin qui valide fusionne aussitôt ; un autre membre fait passer la demande en « revue validée », en attente du superviseur. Sans relecteur persona, un membre peut valider directement.
+- **Vérification avant fusion** : `.stt/check` (script sh, ou `.stt/check.cmd` sous Windows) dans le dépôt. Rien n'est poussé si elle échoue. C'est la seule commande non git que le runner lance pour le cockpit, et elle vient du dépôt.
+- **Résolution** (RG_33_08) : tâche `<code>-R<n>` pour la persona auteur, même branche et même worktree, la branche principale déjà fusionnée dedans (conflits laissés à résoudre, signalés dans le prompt). Une fois faite, la fusion repart d'elle-même. Une erreur technique de fusion (dépôt injoignable) attend le superviseur, qui relance par `POST /tasks/:id/merge`.
+- **Fusion en attente** : sans machine qui a git, la fusion attend ; elle repart à la connexion d'un runner, y compris si la machine qui la faisait a disparu.
+- **Dépôts locaux** : `STT_ALLOW_FILE_REPOS=1` accepte `file:///…` pour les tests et le poste unique (serveur embarqué, lot D).
+- **Protocole v2** : un runner v1 est refusé avec la consigne de se mettre à jour.

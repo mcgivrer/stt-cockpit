@@ -55,8 +55,23 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 | POST | `/tasks/:id/retry` | superviseur, admin, personne qui a validé le plan (ou fait la demande directe) | tâche de plan en échec, bloquée ou annulée ; `{assignee?}` : autre persona de l'équipe |
 | POST | `/tasks/:id/cancel` | idem | annule la tâche et son exécution en cours |
 | POST | `/tasks/:id/close` | superviseur, admin | clôture à la main une tâche qui n'est pas en cours |
+| POST | `/tasks/:id/review` | membre, superviseur, admin | `{action: "validate"}` (RG_33_12) : valide la revue ; venant du superviseur ou d'un admin, la branche part en fusion, sinon elle attend le superviseur |
+| POST | `/tasks/:id/merge` | superviseur, admin | fusionne une branche en revue, ou relance une fusion refusée (conflit, vérification, erreur) |
+| GET | `/tasks/:id/diff` | qui voit le projet | diff de la branche depuis son point de départ : `files` (`status`, `path`), `patch` (200 Ko au plus), `truncated` |
 
-Statuts d'une tâche : `a-faire`, `prete`, `en-cours`, `en-revue`, `terminee`, `bloquee`, `echec`, `annulee`. Origine : `plan` ou `direct`.
+Statuts d'une tâche : `a-faire`, `prete`, `en-cours`, `en-revue` (travail livré, en attente de revue ou de fusion), `terminee`, `bloquee`, `echec`, `annulee`. Origine : `plan` ou `direct`.
+
+Champs git d'une tâche (lot S3) : `branch`, `wt_key`, `wt_machine`, `head`, `commits`, `files`, `merge_state` (`ouverte`, `revue-approuvee`, `revue-validee`, `a-fusionner`, `en-cours`, `fusionnee`, `conflit`, `tests-ko`, `erreur`), `merge_note` (conflits ou sortie de la vérification), `review_ok_by`, `merged_by`, `merged_at`, `resolves` (tâche de résolution : la tâche d'origine).
+
+## Explorateur du dépôt (lot S3, RG_33_09)
+
+Lecture seule, depuis le clone du cockpit (mis à jour au plus toutes les 30 s). 503 `repo_unavailable` si le dépôt est injoignable depuis le serveur.
+
+| Méthode | Chemin | Droits | Usage |
+|---|---|---|---|
+| GET | `/projects/:id/repo/branches` | qui voit le projet | branches, du plus récent commit au plus ancien |
+| GET | `/projects/:id/repo/tree` | idem | `?ref=` (défaut : branche principale) `&path=` : entrées `dir`, `file`, `link`, `submodule` |
+| GET | `/projects/:id/repo/file` | idem | `?ref=&path=` : contenu (1 Mo au plus, `truncated`), `binary` sans contenu |
 
 ## Fils et exécutions
 

@@ -1,3 +1,5 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
@@ -11,6 +13,7 @@ import { Machines } from './machines.ts';
 import { type Persona, Personas } from './personas.ts';
 import { Work } from './plans.ts';
 import { Problem, Projects, Sujets } from './projects.ts';
+import { Repos } from './repos.ts';
 import { PROTOCOL_VERSION, type RunnerToServer } from './protocol.ts';
 import { Runs } from './runs.ts';
 
@@ -26,6 +29,7 @@ export interface App {
   projects: Projects;
   sujets: Sujets;
   work: Work;
+  repos: Repos;
   close(): Promise<void>;
 }
 
@@ -42,9 +46,14 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   personas.seedIfEmpty();
   const runs = new Runs(db, hub, machines, personas);
   const projects = new Projects(db, hub, personas);
+  projects.allowFileRepos = config.allowFileRepos;
   runs.projects = projects;
   const sujets = new Sujets(db, hub, projects, runs);
   const work = new Work(db, hub, projects, sujets, runs, personas, config.packDir).install();
+  // RG_33_09 : clones en lecture seule pour l'explorateur ; base en mémoire (tests) : dossier temporaire supprimé à l'arrêt.
+  const reposDir = config.dataDir === ':memory:' ? mkdtempSync(join(tmpdir(), 'stt-repos-')) : join(config.dataDir, 'repos');
+  const repos = new Repos(reposDir);
+  work.repos = repos;
 
   const fastify = Fastify({ logger: process.env.STT_LOG === '1' ? { level: 'info' } : false, bodyLimit: 1_000_000 });
   fastify.decorateRequest('user', null);
@@ -245,6 +254,32 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   }));
   fastify.post<{ Params: { id: string } }>('/api/v1/tasks/:id/cancel', { preHandler: user }, async (req) => ({ task: work.cancel(req.user!, req.params.id) }));
   fastify.post<{ Params: { id: string } }>('/api/v1/tasks/:id/close', { preHandler: user }, async (req) => ({ task: work.close(req.user!, req.params.id) }));
+  // RG_33_12 : validation humaine de la revue ; RG_33_07 : fusion par le superviseur ou un admin.
+  fastify.post<{ Params: { id: string }; Body: { action?: string } }>('/api/v1/tasks/:id/review', { preHandler: user }, async (req) => {
+    if ((req.body?.action ?? 'validate') !== 'validate') throw new Problem(400, 'invalid', 'Action : validate.');
+    return { task: work.validateReview(req.user!, req.params.id) };
+  });
+  fastify.post<{ Params: { id: string } }>('/api/v1/tasks/:id/merge', { preHandler: user }, async (req) => ({ task: work.merge(req.user!, req.params.id) }));
+  fastify.get<{ Params: { id: string } }>('/api/v1/tasks/:id/diff', { preHandler: user }, async (req) => {
+    const t = work.getTask(req.user!, req.params.id);
+    if (!t.branch) throw new Problem(404, 'not_found', 'Cette tâche n’a pas de branche.');
+    const p = projects.get(t.project_id)!;
+    return { branch: t.branch, main_branch: p.main_branch, ...(await repos.diff(p, t.branch)) };
+  });
+
+  // ---- explorateur du dépôt (RG_33_09, RG_34_06) ------------------------------------------------------------------------------
+  const visible = (id: string, u: { id: string; role: string }) => {
+    const p = projects.get(id);
+    if (!p || !projects.canSee(p, u as never)) throw new Problem(404, 'not_found', 'Projet introuvable.');
+    return p;
+  };
+  fastify.get<{ Params: { id: string } }>('/api/v1/projects/:id/repo/branches', { preHandler: user }, async (req) => ({ branches: await repos.branches(visible(req.params.id, req.user!)) }));
+  fastify.get<{ Params: { id: string }; Querystring: { ref?: string; path?: string } }>('/api/v1/projects/:id/repo/tree', { preHandler: user }, async (req) =>
+    repos.tree(visible(req.params.id, req.user!), req.query.ref, req.query.path),
+  );
+  fastify.get<{ Params: { id: string }; Querystring: { ref?: string; path?: string } }>('/api/v1/projects/:id/repo/file', { preHandler: user }, async (req) =>
+    repos.file(visible(req.params.id, req.user!), req.query.ref, req.query.path),
+  );
 
   // ---- sujets (RG_36) --------------------------------------------------------------------------------------------------------
   fastify.get<{ Querystring: { project?: string; assignee?: string; state?: string; q?: string } }>('/api/v1/sujets', { preHandler: user }, async (req) => ({
@@ -342,7 +377,8 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
       if (!uuid) {
         if (msg.type !== 'hello') return socket.close(4400, 'hello attendu');
         if (msg.protocol !== PROTOCOL_VERSION) {
-          socket.send(JSON.stringify({ type: 'reject', reason: `Protocole ${msg.protocol} non pris en charge (serveur : ${PROTOCOL_VERSION}).` }));
+          const hint = msg.protocol < PROTOCOL_VERSION ? ' Mettez stt-runner à jour.' : ' Mettez le serveur à jour.';
+          socket.send(JSON.stringify({ type: 'reject', reason: `Protocole ${msg.protocol} non pris en charge (serveur : ${PROTOCOL_VERSION}).${hint}` }));
           return socket.close(4426, 'protocole');
         }
         let machineToken: string | null = null;
@@ -362,10 +398,11 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
         const old = hub.runners.get(uuid);
         if (old) old.socket.close(4409, 'remplacée');
         machines.touch(uuid, msg);
-        hub.runners.set(uuid, { uuid, name: msg.name, socket, labels: msg.labels, slots: msg.slots, harnesses: msg.harnesses, running: new Set(), lastSeen: now() });
+        hub.runners.set(uuid, { uuid, name: msg.name, socket, labels: msg.labels, slots: msg.slots, harnesses: msg.harnesses, git: msg.git ?? null, running: new Set(), lastSeen: now() });
         socket.send(JSON.stringify({ type: 'welcome', machine_uuid: uuid, machine_token: machineToken, heartbeat_s: config.heartbeatSeconds }));
         hub.broadcast({ type: 'machine.updated', machine: machines.get(uuid) });
         runs.drainQueue();
+        work.drainMerges();
         return;
       }
       const conn = hub.runners.get(uuid);
@@ -376,6 +413,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
         for (const id of [...conn.running]) if (!msg.running.includes(id)) conn.running.delete(id);
       } else if (msg.type === 'run.event') runs.onEvent(uuid, msg);
       else if (msg.type === 'run.ended') runs.onEnded(uuid, msg);
+      else if (msg.type === 'merge.result') work.onMergeResult(uuid, msg);
     });
 
     const gone = () => {
@@ -406,6 +444,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     fastify,
     config,
     db,
+    repos,
     auth,
     hub,
     machines,
@@ -421,6 +460,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
       for (const c of hub.clients) c.socket.close(1001, 'arrêt');
       await fastify.close();
       db.close();
+      if (config.dataDir === ':memory:') rmSync(reposDir, { recursive: true, force: true });
     },
   };
 }

@@ -232,6 +232,24 @@ const MIGRATIONS: string[] = [
   CREATE INDEX tasks_assignee ON tasks(assignee, status);
   ALTER TABLE runs ADD COLUMN task_id TEXT;
   `,
+  // 5 : sortie structurée (S2b), worktrees, branches et fusion des tâches (S3, RG_33_05 à 08, RG_33_12).
+  `
+  ALTER TABLE runs ADD COLUMN output TEXT;
+  ALTER TABLE runs ADD COLUMN structured TEXT;
+  ALTER TABLE runs ADD COLUMN git TEXT;
+  ALTER TABLE tasks ADD COLUMN branch TEXT;
+  ALTER TABLE tasks ADD COLUMN wt_key TEXT;
+  ALTER TABLE tasks ADD COLUMN wt_machine TEXT;
+  ALTER TABLE tasks ADD COLUMN head TEXT;
+  ALTER TABLE tasks ADD COLUMN commits INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE tasks ADD COLUMN files TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE tasks ADD COLUMN merge_state TEXT;
+  ALTER TABLE tasks ADD COLUMN merge_note TEXT;
+  ALTER TABLE tasks ADD COLUMN review_ok_by TEXT;
+  ALTER TABLE tasks ADD COLUMN merged_by TEXT;
+  ALTER TABLE tasks ADD COLUMN merged_at INTEGER;
+  ALTER TABLE tasks ADD COLUMN resolves TEXT;
+  `,
 ];
 
 export function openDb(file: string): Db {

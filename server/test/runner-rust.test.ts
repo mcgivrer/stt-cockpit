@@ -1,8 +1,8 @@
 // Test de bout en bout : le vrai binaire Rust (adaptateur factice) se connecte au vrai serveur, s'enrôle et exécute un run.
 // Prérequis : `cargo build -p stt-runner`. Le test est ignoré si le binaire est absent.
 import assert from 'node:assert/strict';
-import { type ChildProcess, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -12,6 +12,8 @@ const bin = new URL('../../target/debug/stt-runner', import.meta.url).pathname;
 let app: App;
 let base: string;
 let child: ChildProcess | null = null;
+let token = '';
+let dir = '';
 
 const api = async (path: string, init: { method?: string; token?: string; body?: unknown } = {}) => {
   const res = await fetch(base + path, {
@@ -34,7 +36,7 @@ const until = async <T>(fn: () => Promise<T | null | false>, ms = 8000): Promise
 
 describe('runner Rust <-> serveur', { skip: !existsSync(bin) }, () => {
   before(async () => {
-    app = await buildApp({ dataDir: ':memory:', webDir: null, port: 0, host: '127.0.0.1' });
+    app = await buildApp({ dataDir: ':memory:', webDir: null, port: 0, host: '127.0.0.1', allowFileRepos: true });
     await app.fastify.listen({ host: '127.0.0.1', port: 0 });
     base = `http://127.0.0.1:${(app.fastify.server.address() as { port: number }).port}`;
   });
@@ -49,14 +51,15 @@ describe('runner Rust <-> serveur', { skip: !existsSync(bin) }, () => {
 
   it("s'enrôle, exécute un run factice et garde la session au tour suivant", async () => {
     await api('/api/v1/setup', { body: { email: 'f@exemple.fr', name: 'F', password: 'Un-mot-de-passe-solide-42' } });
-    const token = (await api('/api/v1/auth/login', { body: { email: 'f@exemple.fr', password: 'Un-mot-de-passe-solide-42' } })).json.token;
+    token = (await api('/api/v1/auth/login', { body: { email: 'f@exemple.fr', password: 'Un-mot-de-passe-solide-42' } })).json.token;
     const lea = (await api('/api/v1/personas', { token })).json.personas.find((p: any) => p.id === 'lea');
     await api('/api/v1/personas/lea', { method: 'PUT', token, body: { ...lea, provider: 'ollama', model: null } });
     const joinToken = (await api('/api/v1/machines/enrollments', { token, body: { label: 'e2e' } })).json.token;
 
-    const dir = mkdtempSync(join_(tmpdir()));
+    dir = mkdtempSync(join_(tmpdir(), 'stt-runner-'));
     const cfg = join_(dir, 'runner.toml');
-    child = spawn(bin, ['--config', cfg, '--server', base, '--join-token', joinToken, '--name', 'rust-e2e', '--mock'], { stdio: 'inherit' });
+    // Dossier de travail du runner : son répertoire courant (les dépôts des projets vont dans stt-projets/).
+    child = spawn(bin, ['--config', cfg, '--server', base, '--join-token', joinToken, '--name', 'rust-e2e', '--mock'], { stdio: 'inherit', cwd: dir });
 
     await until(async () => (await api('/api/v1/machines', { token })).json.machines?.find((m: any) => m.name === 'rust-e2e' && m.online));
     assert.match(readFileSync(cfg, 'utf8'), /machine_token = "sttm_/); // jeton de machine écrit, jeton d'enrôlement effacé
@@ -73,6 +76,52 @@ describe('runner Rust <-> serveur', { skip: !existsSync(bin) }, () => {
       return m.length >= 2 ? m : null;
     });
     assert.equal(msgs.length, 2);
+  });
+
+  it('S3 : une tâche écrit sur sa branche, le runner commite, pousse et fusionne dans le dépôt', async () => {
+    const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const origin = join_(dir, 'origin.git');
+    mkdirSync(origin);
+    git(origin, 'init', '--quiet', '--bare', '-b', 'main');
+    const seed = join_(dir, 'seed');
+    mkdirSync(join_(seed, 'src'), { recursive: true });
+    git(seed, 'init', '--quiet', '-b', 'main');
+    writeFileSync(join_(seed, 'src', 'lib.rs'), '// départ\n');
+    git(seed, 'add', '-A');
+    git(seed, 'commit', '--quiet', '-m', 'départ');
+    git(seed, 'push', '--quiet', origin, 'main');
+
+    const all = (await api('/api/v1/personas', { token })).json.personas;
+    const camille = all.find((p: any) => p.id === 'camille');
+    await api('/api/v1/personas/camille', { method: 'PUT', token, body: { ...camille, provider: 'ollama', model: null } });
+    assert.equal((await api('/api/v1/projects', { token, body: { id: 'e2e', name: 'E2E', repo_url: `file://${origin}`, personas: ['camille', 'lea'] } })).status, 201);
+    const th = (await api('/api/v1/projects/e2e/threads', { token, body: { persona_id: 'camille' } })).json.thread;
+    const plan = {
+      lot: { id: 'L1', title: 'Essai', goal: 'Un fichier livré.', is_new: true },
+      summary: 'Une tâche.',
+      tasks: [{ id: 'T1', title: 'Premier fichier', brief: 'Écris un fichier.', acceptance: ['Fichier présent'], assignee: 'lea', effort: 'medium', depends_on: [], estimate_human_h: 1, needs_review: false }],
+      risks: [],
+      questions_for_dp: [],
+    };
+    await api(`/api/v1/threads/${th.id}/messages`, { token, body: { text: `Voici le plan.\nMOCK-PLAN: ${JSON.stringify(plan)}` } });
+    const proposed = await until(async () => (await api('/api/v1/projects/e2e/plans', { token })).json.plans?.find((p: any) => p.status === 'proposee'));
+    assert.equal((await api(`/api/v1/plans/${proposed.id}/decision`, { token, body: { action: 'validate' } })).status, 200);
+
+    // Sans relecteur, la branche est fusionnée d'office après la vérification du dépôt.
+    const t1 = await until(async () => (await api('/api/v1/projects/e2e/tasks', { token })).json.tasks.find((t: any) => t.code === 'T1' && t.merge_state === 'fusionnee'), 30_000);
+    assert.equal(t1.status, 'terminee');
+    assert.equal(t1.branch, 'persona/lea/t1-premier-fichier');
+    assert.equal(t1.commits, 1);
+    assert.match(t1.files[0], /^src\/mock-[a-z0-9]+\.txt$/);
+    const files = execFileSync('git', ['--git-dir', origin, 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' });
+    assert.ok(files.includes(t1.files[0]), files);
+    const log = execFileSync('git', ['--git-dir', origin, 'log', '--topo-order', '--format=%an <%ae>%n%B', '-3', 'main'], { encoding: 'utf8' });
+    assert.match(log, /Léa <lea@personas\.stt>\nT1 · Premier fichier\n\nCo-authored-by: F <f@exemple\.fr>/);
+    assert.match(log, /Fusion de T1 · Premier fichier \(persona\/lea\/t1-premier-fichier\)/);
+    // Le worktree de la tâche est nettoyé ; l'explorateur voit le fichier dans la branche principale.
+    await until(async () => !existsSync(join_(dir, 'stt-projets', 'e2e', 'wt', t1.wt_key)));
+    const tree = (await api('/api/v1/projects/e2e/repo/tree?path=src', { token })).json;
+    assert.ok(tree.entries.some((e: any) => `src/${e.name}` === t1.files[0]), JSON.stringify(tree));
   });
 });
 

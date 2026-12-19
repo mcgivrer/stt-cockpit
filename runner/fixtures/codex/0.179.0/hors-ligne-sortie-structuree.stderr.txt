@@ -1,0 +1,16 @@
+WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to "/tmp/.tmpanooSz/home/.codex" under the system temporary directory "/tmp". Set CODEX_HOME to an existing writable directory outside the system temporary directory.
+2026-12-19T00:12:29.513457Z ERROR codex_models_manager::manager: failed to refresh available models: Connection failed: error sending request
+2026-12-19T00:12:29.660166Z ERROR codex_models_manager::manager: failed to refresh available models: Connection failed: error sending request
+2026-12-19T00:12:33.617619Z ERROR codex_models_manager::manager: failed to refresh available models: Connection failed: error sending request
+WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.
+- To review requests yourself, run this turn from the TUI.
+- To change the thread's saved reviewer, pass `--config 'approvals_reviewer="auto_review"'` to `codex exec resume`.
+- To disable approval prompts for this and future turns, pass `--config 'approval_policy="never"'` to `codex exec resume`.
+2026-12-19T00:12:33.884965Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown
+2026-12-19T00:12:38.046476Z ERROR codex_models_manager::manager: failed to refresh available models: Connection failed: error sending request
+2026-12-19T00:12:38.339897Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown
+2026-12-19T00:12:38.781957Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown
+2026-12-19T00:12:39.414181Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown
+2026-12-19T00:12:40.509036Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown
+2026-12-19T00:12:42.424769Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown
+2026-12-19T00:12:46.133830Z ERROR codex_api::endpoint::responses_websocket: failed to connect to Responses WebSocket stage=Unknown

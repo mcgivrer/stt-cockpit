@@ -8,6 +8,8 @@ export interface RunnerConn {
   labels: string[];
   slots: number;
   harnesses: HarnessProbe[];
+  /** Version de git de la machine (protocole 2) ; null : pas d'exécution dans un worktree. */
+  git: string | null;
   running: Set<string>;
   lastSeen: number;
 }

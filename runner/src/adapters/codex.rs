@@ -3,7 +3,7 @@
 //! Usage : `turn.completed` porte le delta du total du fil vu par ce processus ; à la reprise, le total restauré depuis le
 //! journal y entre aussi, donc l'usage d'un tour repris est cumulatif (à confirmer par le scénario « reprise » du contrat).
 
-use super::{json_line, u64_at, with_preamble, Acc, Adapter, BuildCtx, Event, Invocation};
+use super::{cli_schema, json_line, json_object_in, u64_at, with_preamble, Acc, Adapter, BuildCtx, Event, Invocation};
 use crate::protocol::RunStart;
 use serde_json::json;
 
@@ -22,13 +22,20 @@ impl Adapter for Codex {
     fn credential_env(&self) -> &'static [&'static str] {
         &["CODEX_API_KEY", "OPENAI_API_KEY"]
     }
+    fn structured_output(&self) -> bool {
+        true
+    }
     fn default_binary(&self) -> &'static str {
         "codex"
     }
 
-    fn finish(&self, _inv: &Invocation, exit_code: Option<i32>, acc: &mut Acc) {
+    fn finish(&self, inv: &Invocation, exit_code: Option<i32>, acc: &mut Acc) {
         if exit_code != Some(0) && acc.error.is_none() {
             acc.error = acc.warnings.last().cloned();
+        }
+        // Avec `--output-schema`, la réponse finale est l'objet JSON lui-même.
+        if inv.structured && acc.error.is_none() {
+            acc.structured = acc.final_text.as_deref().and_then(json_object_in);
         }
     }
 
@@ -44,6 +51,15 @@ impl Adapter for Codex {
         // Codex plafonne l'effort à xhigh.
         let effort = if req.effort == "max" { "xhigh" } else { req.effort.as_str() };
         a.extend(["-c".into(), format!("model_reasoning_effort={effort}")]);
+        // Sortie structurée : schéma en fichier, en mode strict (toutes les propriétés requises, absences à null).
+        if let Some(schema) = &req.output_schema {
+            let f = ctx.tmp.join(format!("stt-schema-{}.json", req.run_id));
+            if std::fs::write(&f, cli_schema(schema).to_string()).is_ok() {
+                a.extend(["--output-schema".into(), f.to_string_lossy().into_owned()]);
+                inv.temp_files.push(f);
+                inv.structured = true;
+            }
+        }
         if let Some(id) = &req.session_id {
             a.extend(["resume".into(), id.clone()]);
         }
@@ -114,6 +130,26 @@ impl Adapter for Codex {
 mod tests {
     use super::super::{test_ctx, test_req};
     use super::*;
+
+    #[test]
+    fn structured_output_schema_file_before_resume_and_final_message_parsed() {
+        let mut r = test_req("codex");
+        r.session_id = Some("th1".into());
+        r.output_schema = Some(json!({"$id": "x", "type": "object"}));
+        let inv = Codex.build(&r, &test_ctx());
+        let i = inv.args.iter().position(|a| a == "--output-schema").expect("--output-schema");
+        let resume = inv.args.iter().position(|a| a == "resume").unwrap();
+        assert!(i < resume);
+        let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&inv.args[i + 1]).unwrap()).unwrap();
+        assert_eq!(written, json!({"type": "object"}));
+        let mut acc = Acc::default();
+        Codex.parse_line(r#"{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"{\"a\": 1}"}}"#, &mut acc);
+        Codex.finish(&inv, Some(0), &mut acc);
+        assert_eq!(acc.structured, Some(json!({"a": 1})));
+        for f in &inv.temp_files {
+            let _ = std::fs::remove_file(f);
+        }
+    }
 
     #[test]
     fn options_go_before_resume_and_effort_is_capped() {

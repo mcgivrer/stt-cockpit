@@ -63,7 +63,16 @@ export class FakeRunner {
     return this.inbox.filter((m) => m.type === 'run.start');
   }
 
-  end(runId: string, text: string, opts: { status?: string; session?: string; usage?: Partial<Record<string, number>> } = {}) {
+  /** Bilan git simulé d'une exécution en mode branche. */
+  static git(o: Partial<Record<string, unknown>> = {}) {
+    return { branch: null, head: 'abc123', base: 'base000', commits: 1, files: ['src/a.rs'], committed: true, pushed: true, rejected: [], conflicts: [], error: null, ...o };
+  }
+
+  end(
+    runId: string,
+    text: string,
+    opts: { status?: string; session?: string; usage?: Partial<Record<string, number>>; structured?: unknown; git?: unknown } = {},
+  ) {
     this.ws.send(
       JSON.stringify({
         type: 'run.ended',
@@ -75,12 +84,23 @@ export class FakeRunner {
         wall_ms: 1000,
         cost_usd: 0.01,
         error: opts.status === 'error' ? 'échec simulé' : null,
+        structured: opts.structured ?? null,
+        git: opts.git ?? null,
       }),
     );
   }
+
+  /** Prochaine demande de fusion envoyée à ce runner. */
+  mergeRequest(ms = 4000): Promise<any> {
+    return this.next((m) => m.type === 'merge.request', ms);
+  }
+
+  mergeResult(reqId: string, status: string, o: { head?: string; conflicts?: string[]; output?: string } = {}) {
+    this.ws.send(JSON.stringify({ type: 'merge.result', req_id: reqId, status, head: o.head ?? null, conflicts: o.conflicts ?? [], output: o.output ?? '' }));
+  }
 }
 
-export async function connectRunner(wsBase: string, token: string, uuid: string, providers: string[] = ['ollama'], slots = 1): Promise<FakeRunner> {
+export async function connectRunner(wsBase: string, token: string, uuid: string, providers: string[] = ['ollama'], slots = 1, git: string | null = '2.43.0'): Promise<FakeRunner> {
   const ws = new WebSocket(`${wsBase}/ws/runner`, { headers: { authorization: `Bearer ${token}` } });
   await new Promise((r, j) => {
     ws.once('open', r);
@@ -99,6 +119,7 @@ export async function connectRunner(wsBase: string, token: string, uuid: string,
       labels: [],
       slots,
       harnesses: providers.map((provider) => ({ provider, ok: true, version: '1', models: [], error: null })),
+      git,
     }),
   );
   await runner.next((m) => m.type === 'welcome');

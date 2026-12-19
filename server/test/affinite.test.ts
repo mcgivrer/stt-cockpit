@@ -70,7 +70,7 @@ const connect = async (token: string, uuid: string, name: string): Promise<FakeR
   const runner = new FakeRunner(ws, uuid);
   ws.send(JSON.stringify({
     type: 'hello', protocol: PROTOCOL_VERSION, uuid, name, version: '0.1.0', os: 'linux', arch: 'x86_64', labels: [], slots: 1,
-    harnesses: [{ provider: 'ollama', ok: true, version: '1', models: [], error: null }],
+    harnesses: [{ provider: 'ollama', ok: true, version: '1', models: [], error: null }], git: '2.43.0',
   }));
   await runner.next((m) => m.type === 'welcome');
   return runner;

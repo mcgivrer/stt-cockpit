@@ -4,7 +4,7 @@ import type { Hub, RunnerConn } from './hub.ts';
 import type { Machines } from './machines.ts';
 import { type Persona, type Personas, clampEffort, parseMentions } from './personas.ts';
 import type { Projects } from './projects.ts';
-import type { Effort, Provider, RunnerToServer, Usage } from './protocol.ts';
+import type { Effort, GitResult, Provider, RunnerToServer, Usage, Workspace } from './protocol.ts';
 
 type Ended = Extract<RunnerToServer, { type: 'run.ended' }>;
 
@@ -26,15 +26,33 @@ export interface RunRow {
   wall_ms: number | null;
   error: string | null;
   task_id: string | null;
+  /** Réponse attendue : `lead` (réponse et plan éventuel de la cheffe de projet), `report` (rapport de fin de tâche). */
+  output: RunOutput;
+  /** Sortie structurée native rendue par le CLI. */
+  structured: Record<string, unknown> | null;
+  /** Bilan git de l'exécution (worktree en mode branche). */
+  git: GitResult | null;
   created_at: number;
   started_at: number | null;
   ended_at: number | null;
 }
 
+export type RunOutput = 'lead' | 'report' | null;
+
+/** Ce qu'une exécution emporte en plus de son prompt : schéma de sortie et worktree. */
+export interface RunExtras {
+  output_schema: Record<string, unknown> | null;
+  workspace: Workspace | null;
+}
+
 /** Points d'accroche du travail planifié (plans, tâches) : branchés par `Work`, sans dépendance circulaire. */
 export interface RunHooks {
-  /** Contexte ajouté au prompt d'une persona (état du projet pour la cheffe de projet, RG_25_01). */
-  prompt?(thread: ThreadRow, persona: Persona, prompt: string): string;
+  /** Contexte ajouté au prompt d'une persona (état du projet pour la cheffe de projet, RG_25_01) et réponse attendue. */
+  prompt?(thread: ThreadRow, persona: Persona, prompt: string): { prompt: string; output: RunOutput };
+  /** Au moment d'envoyer l'exécution : schéma de sortie (S2b) et worktree (RG_33_05). */
+  start?(run: RunRow, persona: Persona): RunExtras;
+  /** Texte affiché dans le fil pour une réponse (une sortie structurée n'est pas montrée brute). */
+  render?(run: RunRow, text: string, structured: Record<string, unknown> | null): string;
   /** Une demande directe vient d'être créée (RG_33_13). */
   directRequest?(thread: ThreadRow, persona: Persona, run: RunRow): void;
   /** Une exécution est finie (terminée, en échec ou annulée), après la réponse postée dans le fil. */
@@ -196,16 +214,17 @@ export class Runs {
 
   // ---- exécutions -------------------------------------------------------------------------------------------------
 
-  createRun(userId: string, threadId: string, persona: Persona, effort: Effort, prompt: string, taskId: string | null = null): RunRow {
+  createRun(userId: string, threadId: string, persona: Persona, effort: Effort, prompt: string, taskId: string | null = null, output: RunOutput = null): RunRow {
     const id = `run-${randomUUID()}`;
     const thread = this.threadOf(threadId);
-    const full = thread && this.hooks.prompt ? this.hooks.prompt(thread, persona, prompt) : prompt;
+    let full = prompt;
+    if (thread && this.hooks.prompt && output === null) ({ prompt: full, output } = this.hooks.prompt(thread, persona, prompt));
     this.db
       .prepare(
-        `INSERT INTO runs (id, thread_id, persona_id, user_id, provider, model, effort, status, prompt, task_id, created_at)
-         VALUES (?,?,?,?,?,?,?,'queued',?,?,?)`,
+        `INSERT INTO runs (id, thread_id, persona_id, user_id, provider, model, effort, status, prompt, task_id, output, created_at)
+         VALUES (?,?,?,?,?,?,?,'queued',?,?,?,?)`,
       )
-      .run(id, threadId, persona.id, userId, persona.provider, persona.model, effort, full, taskId, now());
+      .run(id, threadId, persona.id, userId, persona.provider, persona.model, effort, full, taskId, output, now());
     const run = this.getRun(id)!;
     this.hub.broadcast({ type: 'run.updated', run }, { userIds: this.audienceOf(threadId) });
     void userId;
@@ -215,7 +234,12 @@ export class Runs {
   getRun(id: string): RunRow | null {
     const r = this.db.prepare('SELECT * FROM runs WHERE id = ?').get(id) as Record<string, unknown> | undefined;
     if (!r) return null;
-    return { ...(r as unknown as RunRow), usage: parse<Usage | null>(r.usage as string | null, null) };
+    return {
+      ...(r as unknown as RunRow),
+      usage: parse<Usage | null>(r.usage as string | null, null),
+      structured: parse<Record<string, unknown> | null>(r.structured as string | null, null),
+      git: parse<GitResult | null>(r.git as string | null, null),
+    };
   }
 
   private setRun(id: string, patch: Record<string, unknown>): RunRow {
@@ -236,8 +260,9 @@ export class Runs {
   // ---- placement ----------------------------------------------------------------------------------------------------
 
   // Machine éligible : en ligne, harness du fournisseur opérationnel, réservation et placement respectés (créneau libre à part).
-  private eligible(conn: RunnerConn, run: RunRow, persona: Persona): boolean {
+  private eligible(conn: RunnerConn, run: RunRow, persona: Persona, needsGit = false): boolean {
     if (conn.socket.readyState !== 1) return false;
+    if (needsGit && !conn.git) return false;
     const h = conn.harnesses.find((x) => x.provider === run.provider);
     if (!h || !h.ok) return false;
     const row = this.machines.get(conn.uuid);
@@ -254,8 +279,8 @@ export class Runs {
   }
 
   // Parmi les machines éligibles avec un créneau libre : la moins chargée ; à égalité, celle de l'utilisateur.
-  private pickMachine(run: RunRow, persona: Persona): RunnerConn | null {
-    const candidates = [...this.hub.runners.values()].filter((c) => this.eligible(c, run, persona) && this.hasSlot(c));
+  private pickMachine(run: RunRow, persona: Persona, needsGit: boolean): RunnerConn | null {
+    const candidates = [...this.hub.runners.values()].filter((c) => this.eligible(c, run, persona, needsGit) && this.hasSlot(c));
     candidates.sort((a, b) => {
       const la = a.running.size / this.slotsOf(a);
       const lb = b.running.size / this.slotsOf(b);
@@ -270,17 +295,18 @@ export class Runs {
   // Choix de la machine et de la session à reprendre.
   // - La machine qui détient la session est éligible : on y va, ou on attend qu'elle se libère.
   // - Elle a disparu ou n'est plus éligible : nouvelle session sur une autre machine (le contexte du fil est perdu pour le CLI).
-  private placement(run: RunRow, persona: Persona): { conn: RunnerConn; sessionId: string | null } | 'wait' | null {
+  // Une exécution de projet a besoin de git sur la machine (worktree).
+  private placement(run: RunRow, persona: Persona, needsGit: boolean): { conn: RunnerConn; sessionId: string | null } | 'wait' | null {
     const session = this.db
       .prepare('SELECT session_id, machine_uuid FROM persona_sessions WHERE persona_id = ? AND user_id = ? AND thread_id = ? AND version = ? AND provider = ?')
       .get(persona.id, run.user_id, run.thread_id, persona.version, run.provider) as { session_id: string; machine_uuid: string | null } | undefined;
     if (session?.machine_uuid) {
       const home = this.hub.runners.get(session.machine_uuid);
-      if (home && this.eligible(home, run, persona)) {
+      if (home && this.eligible(home, run, persona, needsGit)) {
         return this.hasSlot(home) ? { conn: home, sessionId: session.session_id } : 'wait';
       }
     }
-    const conn = this.pickMachine(run, persona);
+    const conn = this.pickMachine(run, persona, needsGit);
     if (!conn) return null;
     // Session d'avant la migration 2 (machine inconnue) : reprise tentée là où l'on va.
     const sessionId = session && !session.machine_uuid ? session.session_id : null;
@@ -299,7 +325,14 @@ export class Runs {
       this.fail(run, 'Persona introuvable.');
       return false;
     }
-    const place = this.placement(run, persona);
+    let extras: RunExtras = { output_schema: null, workspace: null };
+    try {
+      extras = this.hooks.start?.(run, persona) ?? extras;
+    } catch (e) {
+      this.fail(run, e instanceof Error ? e.message : String(e));
+      return false;
+    }
+    const place = this.placement(run, persona, !!extras.workspace);
     if (!place || place === 'wait') return false;
     const { conn, sessionId } = place;
     const sent = this.hub.sendRunner(conn.uuid, {
@@ -315,6 +348,8 @@ export class Runs {
       system_prompt: this.personas.systemPrompt(persona),
       prompt: run.prompt,
       max_usd: persona.budget?.usd_equiv_per_task ?? null,
+      output_schema: extras.output_schema,
+      workspace: extras.workspace,
     });
     if (!sent) return false;
     conn.running.add(run.id);
@@ -353,6 +388,8 @@ export class Runs {
       cost_usd: msg.cost_usd,
       wall_ms: msg.wall_ms,
       error: msg.error,
+      structured: msg.structured ?? null,
+      git: msg.git ?? null,
       ended_at: now(),
     });
     const persona = this.personas.get(run.persona_id);
@@ -364,7 +401,8 @@ export class Runs {
         )
         .run(persona.id, run.user_id, run.thread_id, persona.version, run.provider, msg.session_id, uuid);
     }
-    const body = msg.status === 'done' ? msg.text : msg.status === 'cancelled' ? 'Exécution interrompue.' : `Échec : ${msg.error ?? 'erreur inconnue'}`;
+    const shown = this.hooks.render ? this.hooks.render(updated, msg.text, msg.structured ?? null) : msg.text;
+    const body = msg.status === 'done' ? shown : msg.status === 'cancelled' ? 'Exécution interrompue.' : `Échec : ${msg.error ?? 'erreur inconnue'}`;
     this.addMessage(
       {
         thread_id: run.thread_id,
