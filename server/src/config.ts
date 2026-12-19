@@ -17,6 +17,11 @@ export interface Config {
   heartbeatSeconds: number;
   /** Dépôts `file:///…` acceptés : serveur et runners sur la même machine (tests, poste unique). */
   allowFileRepos: boolean;
+  /** Écoute réseau local en HTTPS (lot D) : port (0 = au choix du système), adresse, certificat et clé PEM. */
+  lanPort: number | null;
+  lanHost: string;
+  tlsCert: string | null;
+  tlsKey: string | null;
   version: string;
 }
 
@@ -43,6 +48,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     enrollmentHours: Number(env.STT_ENROLLMENT_HOURS ?? 24),
     heartbeatSeconds: Number(env.STT_HEARTBEAT_S ?? 15),
     allowFileRepos: env.STT_ALLOW_FILE_REPOS === '1',
+    lanPort: env.STT_LAN_PORT ? Number(env.STT_LAN_PORT) : null,
+    lanHost: env.STT_LAN_HOST ?? '0.0.0.0',
+    tlsCert: env.STT_TLS_CERT ?? null,
+    tlsKey: env.STT_TLS_KEY ?? null,
     version: '0.1.0',
   };
   return { ...cfg, ...overrides };

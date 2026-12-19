@@ -1,8 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Page de connexion locale et interface servie par le serveur du cockpit",
-  "windows": ["main"],
-  "remote": { "urls": ["http://*", "https://*"] },
-  "permissions": ["core:default"]
+  "description": "Interface locale de l'application (connexion, serveur embarqué, réseau local) : seule à pouvoir appeler ses commandes",
+  "windows": ["main", "serveur"],
+  "permissions": [
+    "core:default",
+    "allow-check-server",
+    "allow-open-server",
+    "allow-embedded-state",
+    "allow-start-embedded",
+    "allow-stop-embedded",
+    "allow-firewall-status",
+    "allow-open-firewall"
+  ]
 }

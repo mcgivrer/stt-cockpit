@@ -1,16 +1,24 @@
 //! Client de bureau : la partie serveur du cockpit reste un service HTTP/WebSocket (`/api/v1`, `/ws/client`).
 //! L'application Tauri s'y connecte de deux façons :
 //!   1. serveur distant : l'adresse est vérifiée (`/api/v1/info`), puis la fenêtre affiche l'interface servie par ce serveur ;
-//!   2. serveur local : l'application lance `node server/src/main.ts` en processus fils sur 127.0.0.1 et s'y connecte.
-//! La fenêtre ne reçoit aucun droit de bureau : `capabilities/default.json` ne donne que `core:default`.
+//!   2. serveur embarqué (lot D) : l'application lance le serveur regroupé avec son Node (sidecar) sur 127.0.0.1, peut
+//!      l'ouvrir au réseau local en HTTPS (certificat auto-signé, empreinte épinglée par les runners), l'annonce en mDNS,
+//!      et demande au système d'ouvrir le pare-feu. En développement, il peut lancer le serveur d'un dépôt cloné.
+//!
+//! Seule l'interface locale (`ui/`) peut appeler ces commandes : les pages servies par un serveur n'ont que `core:default`
+//! (voir `build.rs` et `capabilities/`).
 
+mod embedded;
+
+use embedded::{EmbeddedInfo, FirewallStatus, LanInfo, Layout, Running, LAN_PORT, LOCAL_PORT};
 use serde::Serialize;
-use std::sync::Mutex;
-use tauri::{Manager, State};
-use tokio::process::{Child, Command};
+use std::path::PathBuf;
+use std::time::Duration;
+use tauri::menu::{Menu, MenuItem, Submenu};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 
 #[derive(Default)]
-struct LocalServer(Mutex<Option<Child>>);
+struct Embedded(tokio::sync::Mutex<Option<Running>>);
 
 #[derive(Serialize)]
 struct ServerInfo {
@@ -30,8 +38,8 @@ fn normalize(raw: &str) -> Result<String, String> {
     Ok(u.origin().ascii_serialization())
 }
 
-async fn probe(base: &str) -> Result<ServerInfo, String> {
-    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(6)).build().map_err(|e| e.to_string())?;
+async fn info_json(base: &str) -> Result<serde_json::Value, String> {
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(6)).build().map_err(|e| e.to_string())?;
     let v: serde_json::Value = client
         .get(format!("{base}/api/v1/info"))
         .send()
@@ -45,6 +53,11 @@ async fn probe(base: &str) -> Result<ServerInfo, String> {
     if v.get("protocol").is_none() {
         return Err("ce serveur ne répond pas comme un cockpit STT".into());
     }
+    Ok(v)
+}
+
+async fn probe(base: &str) -> Result<ServerInfo, String> {
+    let v = info_json(base).await?;
     Ok(ServerInfo {
         url: base.to_string(),
         name: v.get("name").and_then(|x| x.as_str()).map(String::from),
@@ -58,64 +71,168 @@ async fn check_server(url: String) -> Result<ServerInfo, String> {
     probe(&normalize(&url)?).await
 }
 
-/// Vérifie le serveur puis y emmène la fenêtre.
+/// Vérifie le serveur puis y emmène la fenêtre principale (aussi depuis la fenêtre « serveur », qui se ferme alors).
 #[tauri::command]
-async fn open_server(window: tauri::WebviewWindow, url: String) -> Result<ServerInfo, String> {
+async fn open_server(app: AppHandle, window: tauri::WebviewWindow, url: String) -> Result<ServerInfo, String> {
     let info = probe(&normalize(&url)?).await?;
     let target: url::Url = info.url.parse().map_err(|e: url::ParseError| e.to_string())?;
-    window.navigate(target).map_err(|e| e.to_string())?;
+    let main = app.get_webview_window("main").ok_or("fenêtre principale introuvable")?;
+    main.navigate(target).map_err(|e| e.to_string())?;
+    if window.label() != "main" {
+        let _ = window.close();
+        let _ = main.set_focus();
+    }
     Ok(info)
 }
 
-/// Lance le serveur en local. `project_dir` contient le dossier `server/` du dépôt ; Node 22.18 ou plus est requis.
-#[tauri::command]
-async fn start_local_server(state: State<'_, LocalServer>, project_dir: String, port: Option<u16>) -> Result<String, String> {
-    let port = port.unwrap_or(7420);
-    let base = format!("http://127.0.0.1:{port}");
-    if probe(&base).await.is_ok() {
-        return Ok(base); // déjà en marche
-    }
-    let child = Command::new("node")
-        .arg("server/src/main.ts")
-        .current_dir(&project_dir)
-        .env("STT_HOST", "127.0.0.1")
-        .env("STT_PORT", port.to_string())
-        .env("STT_WEB_DIR", "web")
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| format!("lancement de node impossible : {e}"))?;
-    *state.0.lock().unwrap() = Some(child);
-    for _ in 0..40 {
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-        if probe(&base).await.is_ok() {
-            return Ok(base);
-        }
-    }
-    Err("le serveur local n'a pas répondu en 10 s".into())
+#[derive(Serialize)]
+struct EmbeddedState {
+    /// Le serveur regroupé et son Node sont livrés avec l'application.
+    bundled: bool,
+    /// Pourquoi ils ne le sont pas (construction sans `npm run desktop:prepare`).
+    detail: Option<String>,
+    running: Option<EmbeddedInfo>,
+}
+
+fn bundled_layout(app: &AppHandle) -> Result<Layout, String> {
+    let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
+    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    Layout::bundled(&resources, data)
 }
 
 #[tauri::command]
-fn stop_local_server(state: State<'_, LocalServer>) {
-    if let Some(mut c) = state.0.lock().unwrap().take() {
-        let _ = c.start_kill();
+async fn embedded_state(app: AppHandle, state: State<'_, Embedded>) -> Result<EmbeddedState, String> {
+    let check = bundled_layout(&app).and_then(|l| l.check());
+    Ok(EmbeddedState { bundled: check.is_ok(), detail: check.err(), running: state.0.lock().await.as_ref().map(|r| r.info.clone()) })
+}
+
+/// Port local : 7420 s'il est libre (la session de la fenêtre y reste attachée d'un lancement à l'autre), sinon un port libre.
+fn local_port() -> Result<u16, String> {
+    if std::net::TcpListener::bind(("127.0.0.1", LOCAL_PORT)).is_ok() {
+        return Ok(LOCAL_PORT);
     }
+    let l = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
+    Ok(l.local_addr().map_err(|e| e.to_string())?.port())
+}
+
+/// Démarre le serveur embarqué (ou celui d'un dépôt, `project_dir`), ouvert au réseau local si `lan`.
+/// Déjà en marche dans le même mode : renvoie son état ; sinon il est arrêté puis relancé.
+#[tauri::command]
+async fn start_embedded(app: AppHandle, state: State<'_, Embedded>, lan: bool, project_dir: Option<String>) -> Result<EmbeddedInfo, String> {
+    let mut slot = state.0.lock().await;
+    let layout = match project_dir.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+        Some(dir) => Layout::repo(&PathBuf::from(dir)),
+        None => bundled_layout(&app)?,
+    };
+    layout.check()?;
+    if let Some(r) = slot.as_ref() {
+        if r.info.lan.is_some() == lan && r.entry == layout.entry {
+            return Ok(r.info.clone());
+        }
+    }
+    if let Some(r) = slot.take() {
+        embedded::stop(r).await;
+    }
+
+    let port = local_port()?;
+    let tls = if lan { Some(embedded::ensure_certificate(&layout.data.join("tls"))?) } else { None };
+    let (mut child, log) = embedded::spawn(&layout, port, tls.as_ref().map(|(c, k, _)| (LAN_PORT, c.as_path(), k.as_path())))?;
+    let base = format!("http://127.0.0.1:{port}");
+    let mut info = None;
+    for _ in 0..80 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        if let Ok(Some(status)) = child.try_wait() {
+            return Err(format!("le serveur s'est arrêté au démarrage ({status}) :\n{}", embedded::log_tail(&log, 12)));
+        }
+        if let Ok(v) = info_json(&base).await {
+            info = Some(v);
+            break;
+        }
+    }
+    let Some(v) = info else {
+        let _ = child.start_kill();
+        return Err(format!("le serveur n'a pas répondu en 20 s :\n{}", embedded::log_tail(&log, 12)));
+    };
+
+    let lan_info: Option<LanInfo> = v.get("lan").filter(|x| !x.is_null()).and_then(|x| serde_json::from_value(x.clone()).ok());
+    if lan && lan_info.is_none() {
+        let _ = child.start_kill();
+        return Err(format!("le serveur n'a pas ouvert l'écoute réseau local :\n{}", embedded::log_tail(&log, 12)));
+    }
+    let announcer = lan_info.as_ref().and_then(|l| {
+        let protocol = v.get("protocol").and_then(|p| p.as_u64()).unwrap_or(0) as u32;
+        embedded::announce(l, protocol, v.get("version").and_then(|x| x.as_str()).unwrap_or(""))
+    });
+    let info = EmbeddedInfo { url: base, lan: lan_info, announced: announcer.is_some(), log: log.display().to_string() };
+    *slot = Some(Running { child, announcer, info: info.clone(), entry: layout.entry, node: layout.node });
+    Ok(info)
+}
+
+#[tauri::command]
+async fn stop_embedded(state: State<'_, Embedded>) -> Result<(), String> {
+    if let Some(r) = state.0.lock().await.take() {
+        embedded::stop(r).await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn firewall_status(state: State<'_, Embedded>) -> Result<FirewallStatus, String> {
+    let port = state.0.lock().await.as_ref().and_then(|r| r.info.lan.as_ref().map(|l| l.port)).unwrap_or(LAN_PORT);
+    Ok(embedded::firewall_status(port).await)
+}
+
+/// Demande au système d'ouvrir le port du réseau local (et l'annonce mDNS) : UAC sous Windows, polkit sous Linux.
+#[tauri::command]
+async fn open_firewall(app: AppHandle, state: State<'_, Embedded>) -> Result<FirewallStatus, String> {
+    let (port, node) = match state.0.lock().await.as_ref() {
+        Some(r) => (r.info.lan.as_ref().map(|l| l.port).unwrap_or(LAN_PORT), r.node.clone()),
+        None => (LAN_PORT, bundled_layout(&app)?.node),
+    };
+    Ok(embedded::open_firewall(port, &embedded::resolve_program(&node)).await)
+}
+
+/// Fenêtre « Serveur et réseau local » : la même page que l'accueil, ouverte quand la fenêtre principale montre déjà le cockpit.
+fn show_server_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("serveur") {
+        let _ = w.set_focus();
+        return;
+    }
+    let _ = WebviewWindowBuilder::new(app, "serveur", WebviewUrl::App("index.html?fenetre=serveur".into()))
+        .title("STT Cockpit — serveur et réseau local")
+        .inner_size(560.0, 720.0)
+        .min_inner_size(420.0, 520.0)
+        .build();
+}
+
+fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    // Le menu par défaut garde les raccourcis d'édition (copier, coller…) indispensables sous macOS.
+    let m = Menu::default(app)?;
+    let server = MenuItem::with_id(app, "serveur", "Serveur et réseau local…", true, Some("CmdOrCtrl+Shift+S"))?;
+    m.append(&Submenu::with_items(app, "Serveur", true, &[&server])?)?;
+    Ok(m)
 }
 
 pub fn run() {
-    tauri::Builder::default()
-        .manage(LocalServer::default())
-        .invoke_handler(tauri::generate_handler![check_server, open_server, start_local_server, stop_local_server])
-        .on_window_event(|w, ev| {
-            if let tauri::WindowEvent::Destroyed = ev {
-                if let Some(s) = w.app_handle().try_state::<LocalServer>() {
-                    if let Some(mut c) = s.0.lock().unwrap().take() {
-                        let _ = c.start_kill();
-                    }
-                }
+    let app = tauri::Builder::default()
+        .manage(Embedded::default())
+        .menu(menu)
+        .on_menu_event(|app, ev| {
+            if ev.id() == "serveur" {
+                show_server_window(app);
             }
         })
-        .run(tauri::generate_context!())
+        .invoke_handler(tauri::generate_handler![check_server, open_server, embedded_state, start_embedded, stop_embedded, firewall_status, open_firewall])
+        .build(tauri::generate_context!())
         .expect("erreur au lancement de STT Cockpit");
+    app.run(|app, ev| {
+        if let RunEvent::Exit = ev {
+            // Arrêt propre du serveur embarqué : entrée standard fermée, attente, puis arrêt forcé.
+            if let Some(r) = app.try_state::<Embedded>().and_then(|s| s.0.try_lock().ok().and_then(|mut g| g.take())) {
+                tauri::async_runtime::block_on(embedded::stop(r));
+            }
+        }
+    });
 }
 
 #[cfg(test)]

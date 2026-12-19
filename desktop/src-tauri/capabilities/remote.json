@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "remote",
+  "description": "Interface servie par le serveur du cockpit (embarqué ou distant) : aucune commande de l'application",
+  "windows": ["main"],
+  "remote": { "urls": ["http://*", "https://*"] },
+  "permissions": ["core:default"]
+}

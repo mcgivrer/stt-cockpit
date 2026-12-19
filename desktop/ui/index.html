@@ -7,65 +7,209 @@
 <style>
   :root { color-scheme: dark; --bg:#0b1220; --panel:#0f1a30; --line:#25375c; --ink:#e8edf5; --muted:#8ea0c4; --amber:#ffb454; --cyan:#5eead4; --err:#ff8a80 }
   * { box-sizing: border-box }
-  body { margin:0; min-height:100vh; display:grid; place-items:center; background:var(--bg); color:var(--ink); font:15px/1.6 Inter, system-ui, sans-serif }
-  main { width:min(30rem, 92vw); background:var(--panel); border:1px solid var(--line); padding:28px }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:var(--bg); color:var(--ink); font:15px/1.6 Inter, system-ui, sans-serif; padding:24px 0 }
+  main { width:min(34rem, 92vw); background:var(--panel); border:1px solid var(--line); padding:28px }
   h1 { margin:0 0 4px; font:800 20px "JetBrains Mono", ui-monospace, monospace; color:var(--amber) }
-  p { margin:0 0 18px; color:var(--muted) }
-  label { display:block; font:12px "JetBrains Mono", monospace; color:var(--cyan); margin:14px 0 6px; text-transform:uppercase; letter-spacing:.08em }
-  input { width:100%; padding:10px 12px; background:#0b1220; border:1px solid var(--line); color:var(--ink); font:inherit }
-  input:focus-visible, button:focus-visible { outline:2px solid var(--amber); outline-offset:2px }
-  .row { display:flex; gap:10px; margin-top:16px }
-  button { flex:1; padding:10px 14px; background:var(--amber); color:#0b1220; border:0; font:700 13px "JetBrains Mono", monospace; cursor:pointer }
+  h2 { margin:26px 0 4px; font:700 13px "JetBrains Mono", ui-monospace, monospace; color:var(--ink); text-transform:uppercase; letter-spacing:.08em }
+  h2:first-of-type { margin-top:18px }
+  p { margin:0 0 12px; color:var(--muted) }
+  label.field { display:block; font:12px "JetBrains Mono", monospace; color:var(--cyan); margin:14px 0 6px; text-transform:uppercase; letter-spacing:.08em }
+  input[type=text], input:not([type]) { width:100%; padding:10px 12px; background:#0b1220; border:1px solid var(--line); color:var(--ink); font:inherit }
+  .check { display:flex; gap:10px; align-items:flex-start; margin:10px 0 0; color:var(--ink); cursor:pointer }
+  .check input { margin-top:5px; accent-color:var(--amber) }
+  .check small { display:block; color:var(--muted) }
+  input:focus-visible, button:focus-visible, summary:focus-visible { outline:2px solid var(--amber); outline-offset:2px }
+  .row { display:flex; gap:10px; margin-top:16px; flex-wrap:wrap }
+  button { flex:1; padding:10px 14px; background:var(--amber); color:#0b1220; border:0; font:700 13px "JetBrains Mono", monospace; cursor:pointer; min-width:9rem }
   button.alt { background:transparent; color:var(--ink); border:1px solid var(--line) }
+  button.small { flex:0 0 auto; min-width:0; padding:4px 10px; font-size:12px }
   button:disabled { opacity:.5; cursor:wait }
-  #msg { min-height:1.6em; margin-top:14px; font-size:13px } .err { color:var(--err) } .ok { color:var(--cyan) }
+  #msg { min-height:1.6em; margin-top:14px; font-size:13px; white-space:pre-wrap } .err { color:var(--err) } .ok { color:var(--cyan) }
   details { margin-top:22px; border-top:1px solid var(--line); padding-top:14px } summary { cursor:pointer; color:var(--muted) }
+  .sep { border-top:1px solid var(--line); margin-top:24px }
+  dl { margin:14px 0 0; display:grid; grid-template-columns:8.5rem 1fr; gap:6px 12px; font-size:13px }
+  dt { font:12px "JetBrains Mono", monospace; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; padding-top:2px }
+  dd { margin:0; overflow-wrap:anywhere }
+  dd code { word-break:break-all }
+  code { font:12px "JetBrains Mono", ui-monospace, monospace; color:var(--cyan) }
+  .state { font:700 12px "JetBrains Mono", monospace; text-transform:uppercase; letter-spacing:.06em }
+  .state.ouvert, .state.aucun { color:var(--cyan) } .state.ferme { color:var(--err) } .state.a-confirmer { color:var(--amber) } .state.systeme { color:var(--muted) }
+  [hidden] { display:none !important }
 </style>
 </head>
 <body>
 <main>
   <h1>STT Cockpit</h1>
-  <p>Connectez-vous au serveur de votre parc de runners.</p>
-  <form id="f">
-    <label for="url">Adresse du serveur</label>
-    <input id="url" autocomplete="url" placeholder="https://cockpit.exemple.fr" required>
-    <div class="row"><button id="go">Se connecter</button></div>
-  </form>
-  <details>
-    <summary>Lancer le serveur sur cette machine</summary>
-    <label for="dir">Dossier du dépôt (contient server/)</label>
+  <p id="intro">Lancez le serveur sur cette machine, ou connectez-vous à celui de votre parc de runners.</p>
+
+  <section id="embedded" hidden>
+    <h2>Serveur sur cette machine</h2>
+    <p>Le serveur est livré avec l'application ; ses données restent dans votre profil.</p>
+    <label class="check"><input type="checkbox" id="lan"> <span>Ouvrir au réseau local
+      <small>HTTPS sur le port 7443, certificat propre à cette machine. Les runners des autres machines s'y connectent et le trouvent par mDNS.</small></span></label>
+    <label class="check"><input type="checkbox" id="auto"> <span>Démarrer au lancement de l'application</span></label>
+    <div class="row">
+      <button type="button" id="start">Démarrer</button>
+      <button type="button" class="alt" id="stop" hidden>Arrêter le serveur</button>
+    </div>
+  </section>
+
+  <section id="status" hidden>
+    <dl>
+      <dt>Cockpit</dt><dd><code id="s-url"></code></dd>
+      <dt>Réseau local</dt><dd id="s-lan"></dd>
+      <dt>Empreinte</dt><dd id="s-fp-row"><code id="s-fp"></code> <button type="button" class="alt small" id="copy">Copier</button></dd>
+      <dt>Annonce mDNS</dt><dd id="s-mdns"></dd>
+      <dt>Pare-feu</dt><dd><span class="state" id="fw-state"></span> <span id="fw-detail"></span>
+        <div class="row" id="fw-row" hidden><button type="button" class="alt" id="fw-open">Autoriser sur le pare-feu</button></div></dd>
+    </dl>
+    <p style="margin-top:12px" id="s-hint" hidden>Le code d'enrôlement d'une machine (Machines → Ajouter une machine) porte cette empreinte : le runner la vérifie à chaque connexion.</p>
+    <div class="row"><button type="button" id="open">Ouvrir le cockpit</button></div>
+  </section>
+
+  <section id="remote">
+    <div class="sep" id="remote-sep" hidden></div>
+    <h2>Serveur distant</h2>
+    <form id="f">
+      <label class="field" for="url">Adresse du serveur</label>
+      <input id="url" autocomplete="url" placeholder="https://cockpit.exemple.fr" required>
+      <div class="row"><button id="go">Se connecter</button></div>
+    </form>
+  </section>
+
+  <details id="dev">
+    <summary>Développement : lancer le serveur d'un dépôt</summary>
+    <label class="field" for="dir">Dossier du dépôt (contient server/)</label>
     <input id="dir" placeholder="/home/moi/stt-cockpit">
     <div class="row"><button type="button" class="alt" id="local">Démarrer et ouvrir</button></div>
   </details>
+
   <div id="msg" role="status" aria-live="polite"></div>
 </main>
 <script>
   const { invoke } = window.__TAURI__.core;
   const $ = (id) => document.getElementById(id);
   const say = (t, cls) => { $('msg').textContent = t; $('msg').className = cls || ''; };
-  $('url').value = localStorage.getItem('stt.server') || '';
-  $('dir').value = localStorage.getItem('stt.dir') || '';
+  const store = {
+    get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+    set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* stockage indisponible */ } },
+  };
+  // Ouverte depuis le menu « Serveur et réseau local… » : la fenêtre principale montre déjà le cockpit.
+  const panel = new URLSearchParams(location.search).get('fenetre') === 'serveur';
+  let running = null;
 
-  $('f').addEventListener('submit', async (e) => {
+  $('url').value = store.get('stt.server') || '';
+  $('dir').value = store.get('stt.dir') || '';
+  $('lan').checked = store.get('stt.lan') === '1';
+  $('auto').checked = store.get('stt.auto') === '1';
+  $('lan').addEventListener('change', () => store.set('stt.lan', $('lan').checked ? '1' : '0'));
+  $('auto').addEventListener('change', () => store.set('stt.auto', $('auto').checked ? '1' : '0'));
+
+  async function open(url) {
+    const info = await invoke('open_server', { url });
+    say('Connecté à ' + info.url, 'ok');
+    return info;
+  }
+
+  async function refreshFirewall() {
+    if (!running || !running.lan) return;
+    $('fw-state').textContent = '…'; $('fw-state').className = 'state'; $('fw-detail').textContent = 'vérification';
+    try { showFirewall(await invoke('firewall_status')); } catch (err) { $('fw-detail').textContent = String(err); }
+  }
+  function showFirewall(fw) {
+    const labels = { ouvert: 'ouvert', ferme: 'fermé', aucun: 'aucun', systeme: 'géré par le système', 'a-confirmer': 'à autoriser' };
+    $('fw-state').textContent = labels[fw.state] || fw.state;
+    $('fw-state').className = 'state ' + fw.state;
+    $('fw-detail').textContent = ' — ' + fw.detail;
+    $('fw-row').hidden = !fw.can_open;
+  }
+
+  function show(info) {
+    running = info;
+    $('stop').hidden = !info; $('status').hidden = !info;
+    $('start').textContent = info ? 'Appliquer' : 'Démarrer';
+    if (!info) return;
+    $('s-url').textContent = info.url;
+    const lan = info.lan;
+    $('s-lan').innerHTML = '';
+    if (lan) {
+      const urls = lan.urls.length ? lan.urls : ['port ' + lan.port + ' (aucune interface réseau trouvée)'];
+      for (const u of urls) { const c = document.createElement('code'); c.textContent = u; $('s-lan').append(c, document.createElement('br')); }
+    } else {
+      $('s-lan').textContent = 'fermé : seule cette machine joint le serveur';
+    }
+    $('s-fp').textContent = lan ? lan.fingerprint : '';
+    $('s-fp-row').previousElementSibling.hidden = $('s-fp-row').hidden = !lan;
+    $('s-mdns').previousElementSibling.hidden = $('s-mdns').hidden = !lan;
+    $('s-mdns').textContent = info.announced ? 'active : les runners lancés avec --discover le trouvent seuls' : 'indisponible : donnez l’adresse aux runners';
+    $('fw-state').closest('dd').hidden = $('fw-state').closest('dd').previousElementSibling.hidden = !lan;
+    $('s-hint').hidden = !lan;
+    refreshFirewall();
+  }
+
+  async function start(projectDir) {
+    const lan = $('lan').checked;
+    say(lan ? 'Démarrage du serveur et ouverture au réseau local…' : 'Démarrage du serveur…');
+    const info = await invoke('start_embedded', { lan, projectDir: projectDir || null });
+    show(info);
+    say('Serveur démarré.', 'ok');
+    return info;
+  }
+
+  async function busy(button, fn) {
+    button.disabled = true;
+    try { await fn(); } catch (err) { say(String(err), 'err'); }
+    button.disabled = false;
+  }
+
+  $('start').addEventListener('click', () => busy($('start'), async () => {
+    const info = await start();
+    // Sans réseau local, rien à vérifier : on ouvre directement le cockpit.
+    if (!info.lan && !panel) await open(info.url);
+  }));
+  $('stop').addEventListener('click', () => busy($('stop'), async () => {
+    await invoke('stop_embedded');
+    show(null);
+    say('Serveur arrêté.');
+  }));
+  $('open').addEventListener('click', () => busy($('open'), () => open(running.url)));
+  $('fw-open').addEventListener('click', () => busy($('fw-open'), async () => {
+    say('Le système va demander l’autorisation…');
+    showFirewall(await invoke('open_firewall'));
+    say('');
+  }));
+  $('copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('s-fp').textContent); say('Empreinte copiée.', 'ok'); }
+    catch { getSelection().selectAllChildren($('s-fp')); say('Empreinte sélectionnée : copiez-la avec Ctrl+C.'); }
+  });
+
+  $('f').addEventListener('submit', (e) => {
     e.preventDefault();
-    $('go').disabled = true; say('Vérification…');
-    try {
-      const info = await invoke('open_server', { url: $('url').value });
-      localStorage.setItem('stt.server', info.url);
-      say('Connecté à ' + info.url, 'ok');
-    } catch (err) { say(String(err), 'err'); }
-    $('go').disabled = false;
+    busy($('go'), async () => {
+      say('Vérification…');
+      const info = await open($('url').value);
+      store.set('stt.server', info.url);
+    });
   });
 
-  $('local').addEventListener('click', async () => {
-    $('local').disabled = true; say('Démarrage du serveur local…');
-    try {
-      localStorage.setItem('stt.dir', $('dir').value);
-      const base = await invoke('start_local_server', { projectDir: $('dir').value, port: null });
-      await invoke('open_server', { url: base });
-    } catch (err) { say(String(err), 'err'); }
-    $('local').disabled = false;
-  });
+  $('local').addEventListener('click', () => busy($('local'), async () => {
+    store.set('stt.dir', $('dir').value);
+    const info = await start($('dir').value);
+    if (!panel) await open(info.url);
+  }));
+
+  (async () => {
+    let st;
+    try { st = await invoke('embedded_state'); } catch (err) { say(String(err), 'err'); return; }
+    $('embedded').hidden = !st.bundled;
+    $('remote-sep').hidden = !st.bundled;
+    if (!st.bundled) $('intro').textContent = 'Connectez-vous au serveur de votre parc de runners.';
+    if (st.running) { $('lan').checked = !!st.running.lan; show(st.running); }
+    if (panel) { document.title = 'STT Cockpit — serveur et réseau local'; return; }
+    if (st.bundled && !st.running && $('auto').checked) {
+      busy($('start'), async () => { const info = await start(); await open(info.url); });
+    }
+  })();
 </script>
 </body>
 </html>

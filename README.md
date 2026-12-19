@@ -16,9 +16,10 @@ Harnesses pris en charge : **Claude Code**, **Codex**, **Antigravity (agy)**, **
 |---|---|---|
 | `server/` | API REST, WebSocket clients et runners, SQLite, répartiteur ; projets et sujets (lot S1) | fonctionnel, testé |
 | `runner/` | Agent Rust d'une machine, adaptateurs par CLI, banc de contrat | fonctionnel ; contrat hors ligne validé sur Claude Code, Codex, Vibe |
-| `desktop/` | Application Tauri 2 : client d'un serveur distant ou local | écrite, **non compilée** (voir ci-dessous) |
+| `desktop/` | Application Tauri 2 : client d'un serveur distant, ou serveur embarqué (Node en sidecar) ouvert au réseau local | compilée et vérifiée sous Linux ; Windows et macOS à vérifier |
 | `pack/` | Personas, prompts, schémas, config des fournisseurs | repris de la spécification |
 | `web/` | Prototype d'interface (données simulées) | à brancher sur l'API |
+| `crates/stt-net/` | Réseau local partagé par le runner et l'application : TLS épinglé, code d'enrôlement, mDNS, pare-feu | testé |
 | `docs/` | Architecture, protocole, décisions (ADR) | |
 
 ## Démarrer
@@ -27,11 +28,11 @@ Prérequis : Node ≥ 22.18, Rust stable.
 
 ```sh
 npm install
-npm test                               # serveur : 36 tests (runner Rust compris s'il est compilé)
+npm test                               # serveur : 44 tests (runner Rust compris s'il est compilé)
 npm run server                         # http://127.0.0.1:7420 ; premier lancement : créer l'admin (POST /api/v1/setup)
 
 cargo build -p stt-runner
-cargo test                             # 30 tests : commandes, lecture des flux, rejeu des flux réels, git (worktrees, fusion)
+cargo test                             # runner et stt-net : commandes, flux réels, git (worktrees, fusion), TLS épinglé, mDNS
 ```
 
 Vérifier que les CLI installés sur une machine respectent toujours le contrat des adaptateurs :
@@ -47,6 +48,8 @@ Ajouter une machine : dans le cockpit, créer un jeton d'enrôlement (`POST /api
 
 ```sh
 stt-runner --server https://cockpit.exemple.fr --join-token sttj_… --name atelier
+stt-runner --discover --join-token stt1.sttj_….<empreinte>   # serveur embarqué : trouvé par mDNS, certificat épinglé
+stt-runner discover       # serveurs annoncés sur le réseau local
 stt-runner --probe        # liste les harnesses détectés sur cette machine
 ```
 
@@ -56,14 +59,23 @@ Le runner écrit son jeton de machine (`sttm_…`) dans `~/.config/stt-runner/co
 
 ## Application Tauri
 
-`desktop/` demande WebKitGTK sous Linux (`libwebkit2gtk-4.1-dev`) ; elle est donc hors du workspace Cargo racine. Pour la lancer : `cd desktop/src-tauri && cargo tauri dev` (outil `tauri-cli` 2). Elle n'a pas pu être compilée dans l'environnement qui a produit ce dépôt : première vérification à faire sur une machine de bureau.
+`desktop/` demande WebKitGTK sous Linux (`libwebkit2gtk-4.1-dev`) ; elle est donc hors du workspace Cargo racine.
+
+```sh
+npm run desktop:prepare                  # serveur regroupé + Node embarqué pour cette machine
+cd desktop/src-tauri && cargo tauri dev  # ou cargo tauri build (outil tauri-cli 2)
+```
+
+Elle lance le serveur elle-même (Node en sidecar), peut l'ouvrir au réseau local en HTTPS avec un certificat épinglé par les runners, l'annonce en mDNS et demande au système l'ouverture du pare-feu. Voir `docs/desktop.md`.
+
+Variables du serveur pour le réseau local (posées par l'application, utilisables à la main) : `STT_LAN_PORT` (écoute HTTPS, absente par défaut), `STT_LAN_HOST` (`0.0.0.0`), `STT_TLS_CERT` et `STT_TLS_KEY` (PEM), `STT_STOP_ON_STDIN_CLOSE=1` (arrêt quand l'entrée standard se ferme).
 
 ## Sécurité
 
 - Jetons Bearer (pas de cookies) ; mots de passe hachés en scrypt ; rôles `user`, `superviseur`, `admin`.
-- Le serveur écoute sur 127.0.0.1 par défaut ; l'exposer derrière un proxy TLS.
+- Le serveur écoute sur 127.0.0.1 par défaut ; l'exposer derrière un proxy TLS, ou ouvrir l'écoute réseau local (`STT_LAN_PORT`, HTTPS avec certificat épinglé).
 - CORS : seules les origines Tauri et `STT_CORS_ORIGINS` sont acceptées.
 - Dépôts : https ou ssh. `STT_ALLOW_FILE_REPOS=1` accepte aussi `file:///…`, seulement quand serveur et runners partagent le disque (tests, poste unique).
 - Les agents tournent avec les droits du runner : un harness en écriture agit sur le disque de la machine. Restreindre l'accès (`read-only`, `docs-only`, `write`) par persona.
 
-Voir `docs/architecture.md`, `docs/api.md`, `docs/lots-serveur.md` (avancement de l'extension du serveur) et `docs/adr/`.
+Voir `docs/architecture.md`, `docs/api.md`, `docs/desktop.md`, `docs/lots-serveur.md` (avancement de l'extension du serveur) et `docs/adr/`.

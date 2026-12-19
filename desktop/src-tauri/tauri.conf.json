@@ -3,11 +3,52 @@
   "productName": "STT Cockpit",
   "version": "0.1.0",
   "identifier": "fr.mcgivrer.stt-cockpit",
-  "build": { "frontendDist": "../ui" },
+  "build": {
+    "frontendDist": "../ui"
+  },
   "app": {
     "withGlobalTauri": true,
-    "windows": [{ "title": "STT Cockpit", "width": 1280, "height": 800, "minWidth": 480, "minHeight": 600 }],
-    "security": { "csp": null }
+    "windows": [
+      {
+        "title": "STT Cockpit",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 480,
+        "minHeight": 600
+      }
+    ],
+    "security": {
+      "csp": null
+    }
   },
-  "bundle": { "active": true, "targets": "all", "icon": ["icons/icon.png"] }
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/icon.png"
+    ],
+    "externalBin": [
+      "binaries/stt-node"
+    ],
+    "resources": {
+      "resources/": ""
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "installerHooks": "windows/hooks.nsh"
+      }
+    },
+    "linux": {
+      "deb": {
+        "recommends": [
+          "pkexec | policykit-1"
+        ]
+      }
+    },
+    "macOS": {
+      "entitlements": "macos/entitlements.plist"
+    }
+  },
+  "mainBinaryName": "stt-cockpit"
 }

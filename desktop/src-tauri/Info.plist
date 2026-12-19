@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Lot D : fusionné par Tauri avec l'Info.plist de l'application. macOS demande l'autorisation « Réseau local »
+     avec ce texte la première fois que l'application annonce ou cherche un service, puis le pare-feu demande
+     l'autorisation des connexions entrantes du serveur embarqué. -->
+<plist version="1.0">
+<dict>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>STT Cockpit annonce son serveur sur le réseau local pour que les runners de vos machines le trouvent et s’y connectent.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_stt-cockpit._tcp</string>
+  </array>
+</dict>
+</plist>

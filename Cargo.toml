@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["runner"]
+members = ["runner", "crates/stt-net"]
 # L'application Tauri a son propre workspace : elle exige WebKitGTK sous Linux et n'a pas à bloquer le build du runner.
 exclude = ["desktop/src-tauri"]
 

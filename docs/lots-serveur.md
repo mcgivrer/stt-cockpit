@@ -10,7 +10,7 @@ Décision du 2026-12-19 : étendre d'abord le serveur aux objets du prototype (p
 | S3 | Worktrees et branches par tâche, livrables commités, revue et fusion, tâches de résolution, clone en lecture seule pour l'explorateur ; protocole runner v2 (`workspace`, `merge.request`, `worktree.remove`) | RG_33_05 à 09, RG_33_12 | fait |
 | S4 | Notifications (assignation, plan validé, revue), cartes de décision et de revue dans les fils | RG_36_02 (notification), RG_36_08 (notification), cartes | à faire |
 | S5 | Releases des runners, déploiement, épinglage | RG_23_xx | à faire |
-| D | Serveur embarqué dans l'application de bureau : Node en sidecar, écoute sur le réseau local, ouverture des ports demandée à l'OS, annonce mDNS (`stt-runner --discover`), TLS auto-signé épinglé (empreinte dans le jeton d'enrôlement) | — | à faire |
+| D | Serveur embarqué dans l'application de bureau : Node en sidecar, écoute sur le réseau local, ouverture des ports demandée à l'OS, annonce mDNS (`stt-runner --discover`), TLS auto-signé épinglé (empreinte dans le jeton d'enrôlement) | — | fait (Linux vérifié ; Windows et macOS à vérifier) |
 | W | Branchement du prototype sur l'API, écran par écran (connexion, accueil et sujets, projets, fils, personas, machines, consommation, puis le reste au fil des lots) | — | à faire |
 
 Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTasks()`) sont branchés par S2 sur les tables `lots` et `tasks`.
@@ -49,3 +49,16 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 - **Fusion en attente** : sans machine qui a git, la fusion attend ; elle repart à la connexion d'un runner, y compris si la machine qui la faisait a disparu.
 - **Dépôts locaux** : `STT_ALLOW_FILE_REPOS=1` accepte `file:///…` pour les tests et le poste unique (serveur embarqué, lot D).
 - **Protocole v2** : un runner v1 est refusé avec la consigne de se mettre à jour.
+
+## Décisions prises en D
+
+Détail dans `docs/desktop.md`.
+
+- **Node en sidecar** plutôt qu'un exécutable autonome (SEA) : le serveur garde son TypeScript, `node:sqlite` et ses tests ; esbuild en fait un seul `server.mjs` (2,5 Mo), Node est téléchargé et vérifié (SHA-256) par `npm run desktop:prepare`.
+- **Deux écoutes, une instance** : HTTP sur 127.0.0.1 pour la fenêtre de l'application, HTTPS sur le réseau local pour les runners et les autres postes. Pas de HTTP en clair hors de la machine.
+- **TLS auto-signé épinglé** : certificat créé par l'application, réutilisé ; l'empreinte voyage dans le code d'enrôlement `stt1.<jeton>.<empreinte>`. Code partagé par le runner et l'application dans `crates/stt-net` (vecteur de test commun avec `server/src/lan.ts`).
+- **Découverte mDNS** (`_stt-cockpit._tcp`) : le runner lancé avec `--discover` retrouve le serveur au démarrage et après une perte de connexion ; il ne garde que celui dont l'empreinte correspond.
+- **Pare-feu** : règles posées par l'installeur Windows (élevé, profils Privé et Domaine), invite système sous macOS, polkit sous Linux à la demande. L'application vérifie l'état sans élévation et ne demande l'autorisation que sur un clic.
+- **Arrêt lié à l'application** : le serveur s'arrête quand son entrée standard se ferme (`STT_STOP_ON_STDIN_CLOSE`), y compris si l'application plante.
+- **Commandes de l'application réservées à son interface locale** : les pages servies par un serveur n'ont que `core:default`.
+- **Hors ligne** : l'interface `web/` dépend encore de CDN ; les bibliothèques seront livrées avec elle au lot W.

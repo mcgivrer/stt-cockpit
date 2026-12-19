@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-embedded-state"
+description = "Enables the embedded_state command without any pre-configured scope."
+commands.allow = ["embedded_state"]
+
+[[permission]]
+identifier = "deny-embedded-state"
+description = "Denies the embedded_state command without any pre-configured scope."
+commands.deny = ["embedded_state"]

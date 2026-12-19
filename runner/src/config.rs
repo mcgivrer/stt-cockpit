@@ -7,8 +7,15 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
-    /// Adresse du serveur, par exemple `https://cockpit.exemple.fr` ou `http://127.0.0.1:7420`.
+    /// Adresse du serveur, par exemple `https://cockpit.exemple.fr` ou `http://127.0.0.1:7420`. Vide : à découvrir.
+    #[serde(default)]
     pub server_url: String,
+    /// Empreinte du certificat du serveur (`sha256:…`), épinglée à l'enrôlement : en `https`, seul ce certificat est accepté.
+    #[serde(default)]
+    pub server_fingerprint: Option<String>,
+    /// Retrouver le serveur sur le réseau local (mDNS) au démarrage et après une coupure : son adresse peut changer.
+    #[serde(default)]
+    pub discover: bool,
     #[serde(default)]
     pub name: Option<String>,
     /// Jeton d'enrôlement à usage unique (`sttj_…`). Effacé dès que le serveur remet le jeton de machine.
@@ -67,6 +74,11 @@ impl Config {
         Ok(())
     }
 
+    /// Empreinte épinglée, si la configuration en porte une.
+    pub fn fingerprint(&self) -> Result<Option<stt_net::Fingerprint>> {
+        self.server_fingerprint.as_deref().map(stt_net::Fingerprint::parse).transpose()
+    }
+
     /// `http(s)://hôte` -> `ws(s)://hôte/ws/runner`.
     pub fn ws_url(&self) -> String {
         let base = self.server_url.trim_end_matches('/');
@@ -93,6 +105,15 @@ mod tests {
     fn ws_url_follows_scheme() {
         assert_eq!(cfg("http://127.0.0.1:7420/").ws_url(), "ws://127.0.0.1:7420/ws/runner");
         assert_eq!(cfg("https://c.fr").ws_url(), "wss://c.fr/ws/runner");
+    }
+
+    #[test]
+    fn fingerprint_and_discovery_fields_are_optional() {
+        let c: Config = toml::from_str("discover = true").unwrap();
+        assert_eq!((c.server_url.as_str(), c.discover), ("", true));
+        assert!(c.fingerprint().unwrap().is_none());
+        let c: Config = toml::from_str(&format!("server_url = \"https://x\"\nserver_fingerprint = \"sha256:{}\"", "ab".repeat(32))).unwrap();
+        assert_eq!(c.fingerprint().unwrap(), Some(stt_net::Fingerprint([0xab; 32])));
     }
 
     #[test]

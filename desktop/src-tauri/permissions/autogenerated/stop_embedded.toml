@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-stop-embedded"
+description = "Enables the stop_embedded command without any pre-configured scope."
+commands.allow = ["stop_embedded"]
+
+[[permission]]
+identifier = "deny-stop-embedded"
+description = "Denies the stop_embedded command without any pre-configured scope."
+commands.deny = ["stop_embedded"]

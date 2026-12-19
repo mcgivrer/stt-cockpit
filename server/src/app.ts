@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import type { Server as HttpsServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import cors from '@fastify/cors';
@@ -14,6 +15,7 @@ import { type Persona, Personas } from './personas.ts';
 import { Work } from './plans.ts';
 import { Problem, Projects, Sujets } from './projects.ts';
 import { Repos } from './repos.ts';
+import { enrollmentCode, fingerprintOf, type LanInfo, listenLan, showFingerprint } from './lan.ts';
 import { PROTOCOL_VERSION, type RunnerToServer } from './protocol.ts';
 import { Runs } from './runs.ts';
 
@@ -30,6 +32,10 @@ export interface App {
   sujets: Sujets;
   work: Work;
   repos: Repos;
+  /** Écoute réseau local en cours (lot D), ou null. */
+  lan: LanInfo | null;
+  /** Démarre l'écoute HTTPS du réseau local (config.lanPort, tlsCert, tlsKey), après `fastify.listen`. */
+  listenLan(): Promise<LanInfo>;
   close(): Promise<void>;
 }
 
@@ -73,11 +79,18 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   const supervisor = requireRole(auth, 'superviseur');
 
   // ---- public -------------------------------------------------------------------------------------------------------------
+  // Écoute réseau local : son certificat est connu dès le départ, son port une fois l'écoute ouverte.
+  const tls = config.tlsCert && config.tlsKey ? { cert: readFileSync(config.tlsCert), key: readFileSync(config.tlsKey) } : null;
+  const fingerprint = tls ? fingerprintOf(tls.cert) : null;
+  const lan: { info: LanInfo | null; server: HttpsServer | null } = { info: null, server: null };
+
   fastify.get('/api/v1/info', async () => ({
     name: 'stt-cockpit',
     version: config.version,
     protocol: PROTOCOL_VERSION,
     setup_required: auth.userCount() === 0,
+    // L'empreinte annoncée ici n'est qu'une information : le runner se fie à celle de son code d'enrôlement.
+    lan: lan.info ? { port: lan.info.port, urls: lan.info.urls, fingerprint: showFingerprint(lan.info.fingerprint) } : null,
   }));
 
   fastify.post<{ Body: { email: string; name: string; password: string } }>('/api/v1/setup', async (req, reply) => {
@@ -164,7 +177,13 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   fastify.get('/api/v1/machines', { preHandler: user }, async () => ({ machines: machines.list() }));
   fastify.post<{ Body: { label?: string } }>('/api/v1/machines/enrollments', { preHandler: admin }, async (req, reply) => {
     const e = machines.createEnrollment(req.user!.id, req.body?.label ?? null);
-    return reply.code(201).send(e);
+    // Lot D : le code porte l'empreinte du certificat ; le runner l'épingle. Sans écoute réseau local, le jeton seul.
+    return reply.code(201).send({
+      ...e,
+      code: enrollmentCode(e.token, fingerprint),
+      fingerprint: fingerprint ? showFingerprint(fingerprint) : null,
+      urls: lan.info?.urls ?? [],
+    });
   });
   fastify.patch<{ Params: { uuid: string }; Body: { name?: string; owner_id?: string | null; reserved?: boolean; slots?: number; labels?: string[] } }>(
     '/api/v1/machines/:uuid',
@@ -453,11 +472,28 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     projects,
     sujets,
     work,
+    get lan() {
+      return lan.info;
+    },
+    async listenLan() {
+      if (!tls) throw new Error('Écoute réseau local : STT_TLS_CERT et STT_TLS_KEY sont nécessaires.');
+      if (config.lanPort === null) throw new Error('Écoute réseau local : STT_LAN_PORT manquant.');
+      const started = await listenLan(fastify, { host: config.lanHost, port: config.lanPort, ...tls });
+      lan.server = started.server;
+      lan.info = started.info;
+      return started.info;
+    },
     async close() {
       closing = true;
       clearInterval(purge);
       for (const r of hub.runners.values()) r.socket.close(1001, 'arrêt');
       for (const c of hub.clients) c.socket.close(1001, 'arrêt');
+      if (lan.server) {
+        const srv = lan.server;
+        srv.closeAllConnections();
+        // Les WebSocket montées sur cette écoute ne sont pas suivies par Node : 2 s au plus pour qu'elles se ferment.
+        await Promise.race([new Promise<void>((r) => srv.close(() => r())), new Promise((r) => setTimeout(r, 2000))]);
+      }
       await fastify.close();
       db.close();
       if (config.dataDir === ':memory:') rmSync(reposDir, { recursive: true, force: true });

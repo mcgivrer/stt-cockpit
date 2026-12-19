@@ -54,7 +54,7 @@ impl Adapter for Mock {
         if req.access == "write" && req.workspace.as_ref().is_some_and(|w| w.mode == "branch") {
             let dir = req.paths.first().map(|p| p.trim_end_matches('/').to_string()).filter(|p| !p.is_empty() && !p.contains("..")).unwrap_or_else(|| ".".into());
             env.push(("STT_MOCK_DIR".to_string(), dir));
-            env.push(("STT_MOCK_FILE".to_string(), format!("mock-{}.txt", &req.run_id.chars().filter(|c| c.is_ascii_alphanumeric()).take(12).collect::<String>())));
+            env.push(("STT_MOCK_FILE".to_string(), format!("mock-{}.txt", req.run_id.chars().filter(|c| c.is_ascii_alphanumeric()).take(12).collect::<String>())));
             script.push_str(r#"mkdir -p "$STT_MOCK_DIR" && printf 'Écrit par le runner factice.\n' > "$STT_MOCK_DIR/$STT_MOCK_FILE"; "#);
         }
         script.push_str(r#"echo '{"type":"done","input":120,"output":30}'"#);

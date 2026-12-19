@@ -6,7 +6,7 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 
 | Méthode | Chemin | Droits | Usage |
 |---|---|---|---|
-| GET | `/info` | public | nom, version, protocole, `setup_required` |
+| GET | `/info` | public | nom, version, protocole, `setup_required` ; `lan` : `{port, urls, fingerprint}` quand l'écoute réseau local tourne, sinon null |
 | POST | `/setup` | public, une fois | premier compte (admin) |
 | POST | `/auth/login`, `/auth/logout` · GET `/auth/me` | — | session |
 | GET, POST · PATCH `/users/:id` | `/users` | admin | comptes, rôles (`user`, `superviseur`, `admin`), statut |
@@ -18,7 +18,7 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 | GET | `/personas` | connecté | fiches actives (`?archived=1` : toutes) |
 | POST · PUT `/personas/:id` · POST `/personas/:id/archive` | `/personas` | admin | création, nouvelle version, archivage |
 | GET | `/machines` | connecté | parc, harnesses, état en ligne |
-| POST | `/machines/enrollments` | admin | jeton d'enrôlement `sttj_…` à usage unique |
+| POST | `/machines/enrollments` | admin | jeton d'enrôlement `sttj_…` à usage unique, `expires_at` ; avec l'écoute réseau local : `code` (`stt1.<jeton>.<empreinte>`, à donner au runner), `fingerprint` (`sha256:…`), `urls` |
 | PATCH, DELETE | `/machines/:uuid` | admin | réglages, révocation |
 
 ## Projets (lot S1)

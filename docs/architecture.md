@@ -14,6 +14,8 @@ Le cockpit orchestre des agents répartis sur plusieurs machines. Le serveur ne 
 
 **Sessions** : une session de CLI par fil, conservée par (persona, compte, fil, version de la fiche, fournisseur). Une nouvelle version de la fiche ouvre une nouvelle session, car le prompt système n'est lu qu'au premier tour.
 
+**Réseau local et serveur embarqué (lot D)** : le serveur peut ouvrir une seconde écoute, en HTTPS, pour le réseau local (`STT_LAN_PORT`). L'application de bureau l'embarque (Node en sidecar), crée son certificat, l'annonce en mDNS (`_stt-cockpit._tcp`) et demande l'ouverture du pare-feu. Le code d'enrôlement `stt1.<jeton>.<empreinte>` transmet l'empreinte du certificat : le runner l'épingle et ne se connecte qu'à ce serveur ; avec `--discover`, il le retrouve sur le réseau. Voir `docs/desktop.md`.
+
 ## Projets et sujets
 
 Un projet (RG_33) réunit un dépôt, un superviseur, des membres et une équipe de personas ; le serveur filtre chaque requête et chaque événement selon qui voit le projet. Ses fils sont privés (un compte et une persona), commun (fil de réunion) ou de cadrage (sujet). Un sujet (RG_36) est un besoin confié à un membre ; son état se déduit des données (à cadrer, en cadrage, en réalisation) sauf « clos » et « abandonné ». Avancement des lots : `docs/lots-serveur.md`.
@@ -40,11 +42,11 @@ Le serveur passe un schéma de sortie aux exécutions qui en attendent une : `{r
 | runner → serveur | `hello` (avec la version de `git`), `heartbeat`, `run.event`, `run.ended` (avec `structured` et `git`), `merge.result` |
 | serveur → runner | `welcome`, `reject`, `run.start` (avec `output_schema` et `workspace`), `run.cancel`, `merge.request`, `worktree.remove` |
 
-Authentification : en-tête `Authorization: Bearer <jeton>` à l'ouverture. Premier message : `hello` (10 s maximum). Un runner d'une autre version de protocole est rejeté, avec la consigne de mettre à jour le runner ou le serveur.
+Authentification : en-tête `Authorization: Bearer <jeton>` à l'ouverture. En `wss://` vers un serveur au certificat auto-signé, le runner n'accepte que l'empreinte enregistrée (`server_fingerprint`). Premier message : `hello` (10 s maximum). Un runner d'une autre version de protocole est rejeté, avec la consigne de mettre à jour le runner ou le serveur.
 
 ## Clients
 
-REST sous `/api/v1` et WebSocket `/ws/client?token=…` (événements `message.created`, `run.updated`, `run.event`, `machine.updated`, `persona.updated`, `project.updated`, `project.deleted`, `sujet.updated`, `plan.updated`, `task.updated`). L'application Tauri et le navigateur utilisent la même API.
+REST sous `/api/v1` et WebSocket `/ws/client?token=…` (événements `message.created`, `run.updated`, `run.event`, `machine.updated`, `persona.updated`, `project.updated`, `project.deleted`, `sujet.updated`, `plan.updated`, `task.updated`). L'application Tauri et le navigateur utilisent la même API. L'application ouvre l'interface servie par le serveur (distant, ou embarqué sur 127.0.0.1) ; ses propres commandes (serveur embarqué, pare-feu) ne sont accessibles qu'à sa page d'accueil locale.
 
 ## Harnesses
 

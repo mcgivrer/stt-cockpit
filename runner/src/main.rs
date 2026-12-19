@@ -15,7 +15,7 @@ use config::Config;
 use futures_util::{SinkExt, StreamExt};
 use protocol::{FromServer, ToServer, Usage, PROTOCOL_VERSION};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -32,9 +32,12 @@ struct Cli {
     /// Adresse du serveur ; écrase la configuration et crée le fichier si besoin.
     #[arg(long, env = "STT_SERVER")]
     server: Option<String>,
-    /// Jeton d'enrôlement à usage unique (sttj_…).
+    /// Code d'enrôlement (stt1.…, avec l'empreinte du certificat à épingler) ou jeton seul (sttj_…).
     #[arg(long, env = "STT_JOIN_TOKEN")]
     join_token: Option<String>,
+    /// Trouve le serveur sur le réseau local (mDNS), au démarrage et après chaque coupure.
+    #[arg(long)]
+    discover: bool,
     /// Nom de la machine dans le cockpit.
     #[arg(long)]
     name: Option<String>,
@@ -66,6 +69,12 @@ enum Cmd {
         #[arg(long, default_value_t = 0.5)]
         max_usd: f64,
     },
+    /// Liste les cockpits annoncés sur le réseau local (mDNS) et quitte.
+    Discover {
+        /// Durée de l'écoute, en secondes.
+        #[arg(long, default_value_t = 4)]
+        timeout: u64,
+    },
 }
 
 #[tokio::main]
@@ -84,16 +93,43 @@ async fn main() -> Result<()> {
         std::process::exit(if ok { 0 } else { 1 });
     }
 
+    // Le code d'enrôlement peut porter l'empreinte du certificat du serveur : elle sert aussi à choisir le bon cockpit.
+    let code = cli.join_token.as_deref().map(stt_net::enroll::EnrollCode::parse).transpose()?;
+    let expected = code.as_ref().and_then(|c| c.fingerprint);
+
+    if let Some(Cmd::Discover { timeout }) = cli.cmd {
+        let found = tokio::task::spawn_blocking(move || stt_net::mdns::discover(Duration::from_secs(timeout), false)).await??;
+        if found.is_empty() {
+            println!("Aucun cockpit annoncé sur le réseau local.");
+        }
+        for f in &found {
+            let mark = if expected.is_some() && f.fingerprint == expected { "  ← celui du code d'enrôlement" } else { "" };
+            let fp = f.fingerprint.map(|x| x.to_string()).unwrap_or_else(|| "sans certificat".into());
+            println!("{}  {}  {}  protocole {}{mark}", f.instance, f.urls().join(" "), fp, f.protocol.map(|p| p.to_string()).unwrap_or_else(|| "?".into()));
+        }
+        return Ok(());
+    }
+
     let mut cfg = match Config::load(&path) {
         Ok(c) => c,
-        Err(_) if cli.server.is_some() => toml::from_str(&format!("server_url = {:?}", cli.server.clone().unwrap()))?,
-        Err(e) => bail!("{e:#}\nPremier lancement : stt-runner --server <url> --join-token <sttj_…>"),
+        Err(_) if cli.server.is_some() || cli.discover => toml::from_str(&format!("server_url = {:?}", cli.server.clone().unwrap_or_default()))?,
+        Err(e) => bail!("{e:#}\nPremier lancement : stt-runner --server <url> --join-token <code>, ou stt-runner --discover --join-token <code>"),
     };
     if let Some(s) = cli.server {
         cfg.server_url = s;
     }
-    if cli.join_token.is_some() {
-        cfg.join_token = cli.join_token;
+    if let Some(c) = code {
+        cfg.join_token = Some(c.token);
+        if let Some(fp) = c.fingerprint {
+            cfg.server_fingerprint = Some(fp.to_string());
+        }
+    }
+    cfg.discover |= cli.discover;
+    if cfg.discover {
+        rediscover(&mut cfg).await;
+    }
+    if cfg.server_url.is_empty() {
+        bail!("adresse du serveur inconnue : --server <url>, ou --discover sur le réseau local");
     }
     if cli.name.is_some() {
         cfg.name = cli.name;
@@ -123,7 +159,13 @@ async fn main() -> Result<()> {
                 }
                 tracing::warn!("connexion fermée, nouvelle tentative dans {wait} s");
             }
-            Err(e) => tracing::warn!("connexion impossible : {e:#} — nouvelle tentative dans {wait} s"),
+            Err(e) => {
+                tracing::warn!("connexion impossible : {e:#} — nouvelle tentative dans {wait} s");
+                // L'adresse du poste qui héberge le cockpit a pu changer (DHCP) : on la cherche de nouveau.
+                if cfg.discover && rediscover(&mut cfg).await {
+                    let _ = cfg.save(&path);
+                }
+            }
         }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
@@ -143,11 +185,46 @@ struct Running {
     cancel: oneshot::Sender<()>,
 }
 
-async fn session(cfg: &mut Config, cfg_path: &PathBuf) -> Result<Outcome> {
+/// Cherche le cockpit sur le réseau local ; avec une empreinte épinglée, seul le serveur qui l'annonce est retenu.
+/// Rend vrai si l'adresse a changé.
+async fn rediscover(cfg: &mut Config) -> bool {
+    let expected = cfg.fingerprint().ok().flatten();
+    let found = match tokio::task::spawn_blocking(|| stt_net::mdns::discover(Duration::from_secs(4), false)).await {
+        Ok(Ok(f)) => f,
+        Ok(Err(e)) => {
+            tracing::warn!("découverte mDNS impossible : {e:#}");
+            return false;
+        }
+        Err(_) => return false,
+    };
+    match stt_net::mdns::pick(&found, expected).and_then(|f| f.urls().into_iter().next()) {
+        Some(url) if url != cfg.server_url => {
+            tracing::info!("cockpit trouvé sur le réseau local : {url}");
+            cfg.server_url = url;
+            true
+        }
+        Some(_) => false,
+        None => {
+            match (found.len(), expected) {
+                (0, _) => tracing::warn!("aucun cockpit annoncé sur le réseau local"),
+                (_, Some(fp)) => tracing::warn!("aucun cockpit du réseau local n'annonce l'empreinte {fp}"),
+                (n, None) => tracing::warn!("{n} cockpits sur le réseau local : précisez lequel avec --server ou un code d'enrôlement"),
+            }
+            false
+        }
+    }
+}
+
+async fn session(cfg: &mut Config, cfg_path: &Path) -> Result<Outcome> {
     let token = cfg.machine_token.clone().or_else(|| cfg.join_token.clone()).context("ni jeton de machine ni jeton d'enrôlement : relancez avec --join-token")?;
     let mut req = cfg.ws_url().into_client_request()?;
     req.headers_mut().insert("Authorization", format!("Bearer {token}").parse()?);
-    let (ws, _) = tokio_tungstenite::connect_async(req).await.context("connexion WebSocket")?;
+    // Lot D : en wss avec une empreinte épinglée, seul le certificat du code d'enrôlement est accepté (auto-signé compris).
+    let connector = match cfg.fingerprint()? {
+        Some(fp) if cfg.ws_url().starts_with("wss://") => Some(tokio_tungstenite::Connector::Rustls(Arc::new(stt_net::tls::pinned_client_config(fp)))),
+        _ => None,
+    };
+    let (ws, _) = tokio_tungstenite::connect_async_tls_with_config(req, None, false, connector).await.context("connexion WebSocket")?;
     let (mut tx, mut rx) = ws.split();
 
     let registry = Arc::new(adapters::registry(&cfg.clis, cfg.mock));
@@ -156,7 +233,7 @@ async fn session(cfg: &mut Config, cfg_path: &PathBuf) -> Result<Outcome> {
         harnesses.push(adapters::probe(a.as_ref(), bin).await);
     }
     let git_version = git::version().await;
-    let name = cfg.name.clone().unwrap_or_else(|| hostname());
+    let name = cfg.name.clone().unwrap_or_else(hostname);
     let hello = ToServer::Hello {
         protocol: PROTOCOL_VERSION,
         uuid: cfg.uuid.clone().unwrap(),
