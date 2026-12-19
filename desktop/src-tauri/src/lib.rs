@@ -9,6 +9,7 @@
 //! (voir `build.rs` et `capabilities/`).
 
 mod embedded;
+mod updates;
 
 use embedded::{EmbeddedInfo, FirewallStatus, LanInfo, Layout, Running, LAN_PORT, LOCAL_PORT};
 use serde::Serialize;
@@ -193,12 +194,13 @@ async fn open_firewall(app: AppHandle, state: State<'_, Embedded>) -> Result<Fir
 }
 
 /// Fenêtre « Serveur et réseau local » : la même page que l'accueil, ouverte quand la fenêtre principale montre déjà le cockpit.
-fn show_server_window(app: &AppHandle) {
+fn show_server_window(app: &AppHandle, section: &str) {
     if let Some(w) = app.get_webview_window("serveur") {
+        let _ = w.eval(format!("location.hash = '{section}'"));
         let _ = w.set_focus();
         return;
     }
-    let _ = WebviewWindowBuilder::new(app, "serveur", WebviewUrl::App("index.html?fenetre=serveur".into()))
+    let _ = WebviewWindowBuilder::new(app, "serveur", WebviewUrl::App(format!("index.html?fenetre=serveur#{section}").into()))
         .title("STT Cockpit — serveur et réseau local")
         .inner_size(560.0, 720.0)
         .min_inner_size(420.0, 520.0)
@@ -209,20 +211,48 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     // Le menu par défaut garde les raccourcis d'édition (copier, coller…) indispensables sous macOS.
     let m = Menu::default(app)?;
     let server = MenuItem::with_id(app, "serveur", "Serveur et réseau local…", true, Some("CmdOrCtrl+Shift+S"))?;
-    m.append(&Submenu::with_items(app, "Serveur", true, &[&server])?)?;
+    let update = MenuItem::with_id(app, "maj", "Mise à jour…", true, None::<&str>)?;
+    app.manage(updates::UpdateMenu(update.clone()));
+    m.append(&Submenu::with_items(app, "Serveur", true, &[&server, &update])?)?;
     Ok(m)
 }
 
 pub fn run() {
     let app = tauri::Builder::default()
-        .manage(Embedded::default())
-        .menu(menu)
-        .on_menu_event(|app, ev| {
-            if ev.id() == "serveur" {
-                show_server_window(app);
+        // Une seule instance : une seconde ouverture remet la fenêtre au premier plan, au lieu de lancer un second
+        // serveur embarqué qui se disputerait les ports (et une seconde installation de mise à jour).
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
             }
+        }))
+        .manage(Embedded::default())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .menu(menu)
+        .setup(|app| {
+            app.manage(updates::Updates::new(app.handle()));
+            updates::start(app.handle().clone());
+            Ok(())
         })
-        .invoke_handler(tauri::generate_handler![check_server, open_server, embedded_state, start_embedded, stop_embedded, firewall_status, open_firewall])
+        .on_menu_event(|app, ev| match ev.id().as_ref() {
+            "serveur" => show_server_window(app, "serveur"),
+            "maj" => show_server_window(app, "maj"),
+            _ => {}
+        })
+        .invoke_handler(tauri::generate_handler![
+            check_server,
+            open_server,
+            embedded_state,
+            start_embedded,
+            stop_embedded,
+            firewall_status,
+            open_firewall,
+            updates::update_state,
+            updates::set_update_settings,
+            updates::check_update_now
+        ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de STT Cockpit");
     app.run(|app, ev| {
@@ -231,6 +261,8 @@ pub fn run() {
             if let Some(r) = app.try_state::<Embedded>().and_then(|s| s.0.try_lock().ok().and_then(|mut g| g.take())) {
                 tauri::async_runtime::block_on(embedded::stop(r));
             }
+            // Puis la mise à jour prête, s'il y en a une (RG_37_11) : jamais pendant des exécutions.
+            updates::install_pending(app);
         }
     });
 }

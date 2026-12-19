@@ -8,6 +8,9 @@ const COMMANDS: &[&str] = &[
     "stop_embedded",
     "firewall_status",
     "open_firewall",
+    "update_state",
+    "set_update_settings",
+    "check_update_now",
 ];
 
 fn main() {

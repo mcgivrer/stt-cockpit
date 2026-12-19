@@ -48,7 +48,19 @@
     },
     "macOS": {
       "entitlements": "macos/entitlements.plist"
-    }
+    },
+    "createUpdaterArtifacts": true
   },
-  "mainBinaryName": "stt-cockpit"
+  "mainBinaryName": "stt-cockpit",
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": [
+        "https://github.com/mcgivrer/stt-cockpit/releases/download/app-stable/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
 }

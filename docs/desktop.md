@@ -97,15 +97,59 @@ npm run vendor:web -- --check    # vérifie que web/vendor correspond à node_mo
 
 `server/test/web.test.ts` refuse toute adresse externe chargée par `web/` et vérifie `web/vendor`.
 
-## Mise à jour de l'application (lot D2, décidé le 2026-12-19)
+## Mise à jour de l'application (lot D2)
 
-- Module de mise à jour de Tauri, alimenté par les publications GitHub du dépôt : un `latest.json` par canal (`stable`, `canary`), paquets signés.
-- Téléchargement en arrière-plan, installation **à la fermeture** de l'application, jamais pendant des exécutions ; le serveur s'arrête d'abord proprement.
-- Copie horodatée de la base avant le premier démarrage d'une nouvelle version.
-- Le serveur accepte le protocole courant et le précédent pendant une transition ; une nouvelle version déclenche la mise à jour des runners (`RG_23`).
-- Signature : Developer ID et notarisation sous macOS, Authenticode sous Windows ; la clé de signature des mises à jour vit dans les secrets de la CI.
-- Formats : NSIS (Windows), `.app` (macOS), AppImage (Linux) ; le `.deb` reste en notification.
+Décidé le 2026-12-19 : publications GitHub du dépôt, installation à la fermeture, signature Apple et Windows.
+
+**Dans l'application** (`desktop/src-tauri/src/updates.rs`) :
+
+- Module officiel `tauri-plugin-updater`. Chaque canal a une release fixe qui porte son manifeste : `app-stable` et `app-canary` (`…/releases/download/app-<canal>/latest.json`). Leur adresse ne change jamais, et les releases des runners ne peuvent pas les masquer.
+- Vérification 20 s après le lancement, puis toutes les six heures (option « Vérifier automatiquement »), ou sur « Vérifier maintenant ». Le paquet trouvé est téléchargé en arrière-plan, sa signature vérifiée, puis gardé dans `<données>/mises-a-jour/`.
+- **Installation à la fermeture** de l'application, après l'arrêt propre du serveur embarqué, sans relance. Windows : l'installeur NSIS prend le relais (élévation UAC, l'installation étant pour tous les utilisateurs) ; macOS : l'archive `.app` remplace l'application ; Linux : l'AppImage est remplacée, et un paquet `.deb` ou `.rpm` est installé avec l'accord de l'administrateur (`pkexec`).
+- Canal et option dans la section « Mise à jour » de la page d'accueil et du panneau « Serveur et réseau local » ; le menu **Serveur → Mise à jour…** annonce une version prête. Journal des installations : `<données>/mise-a-jour.log`.
+- Une seule instance de l'application (`tauri-plugin-single-instance`) : une seconde ouverture remet la fenêtre au premier plan, au lieu de lancer un second serveur embarqué et une seconde installation.
+- Sans clé publique (construction de développement), la mise à jour est désactivée et la page le dit. `STT_UPDATE_ENDPOINT` remplace l'adresse du manifeste (miroir interne, essais ; `{canal}` y est remplacé) : les paquets restent vérifiés avec la clé de l'application.
+
+**Côté serveur** : avant d'appliquer une migration, le serveur copie la base (`VACUUM INTO`) dans `sauvegardes/` à côté d'elle et garde les cinq copies les plus récentes ; une base plus récente que le serveur est refusée avec un message clair (`server/test/sauvegarde.test.ts`).
+
+## Publier une version
+
+Le workflow `.github/workflows/application.yml` fait tout à partir d'une étiquette :
+
+```sh
+git tag app-v0.2.0 && git push origin app-v0.2.0          # stable : canaux stable et canary
+git tag app-v0.3.0-rc.1 && git push origin app-v0.3.0-rc.1  # préversion : canal canary seulement
+```
+
+Étapes : tests (`npm test`, `tsc`, `cargo test`) ; construction sur cinq cibles (Linux x86_64 et arm64 en AppImage et `.deb`, macOS arm64 et x86_64 en `.app` et `.dmg`, Windows x86_64 en NSIS), avec le Node officiel vérifié par SHA-256 ; signatures ; release `app-v<version>` avec des noms de paquets sans espace ; `latest.json` (`scripts/updater-manifest.mjs`, testé dans `server/test/publication.test.ts`) déposé dans `app-stable` et/ou `app-canary`. Lancé à la main (« Run workflow »), il construit sans rien publier : paquets en artefacts, pour essayer.
+
+**À faire une fois, dans les réglages du dépôt (Settings → Secrets and variables → Actions)** :
+
+| Nom | Type | Contenu | Obligatoire |
+|---|---|---|---|
+| `TAURI_SIGNING_PRIVATE_KEY` | secret | clé privée des mises à jour (contenu du fichier) | oui |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | secret | son mot de passe | oui, si la clé en a un |
+| `TAURI_UPDATER_PUBKEY` | **variable** | clé publique (contenu du fichier `.pub`), injectée dans l'application | oui |
+| `APPLE_CERTIFICATE` | secret | certificat « Developer ID Application » exporté en `.p12`, encodé en base64 | pour signer sous macOS |
+| `APPLE_CERTIFICATE_PASSWORD` | secret | mot de passe du `.p12` | idem |
+| `APPLE_SIGNING_IDENTITY` | secret | `Developer ID Application: Nom (TEAMID)` | idem |
+| `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` | secrets | compte Apple, mot de passe d'application (appleid.apple.com), identifiant d'équipe : notarisation | idem |
+| `WINDOWS_CERTIFICATE` | secret | certificat de signature de code `.pfx`, encodé en base64 | pour signer sous Windows |
+| `WINDOWS_CERTIFICATE_PASSWORD` | secret | mot de passe du `.pfx` | idem |
+
+Générer la clé des mises à jour, sur ton poste, jamais dans le dépôt :
+
+```sh
+npx tauri signer generate -w ~/.tauri/stt-cockpit.key   # demande un mot de passe
+base64 -i certificat.p12 | pbcopy                        # macOS : certificat Apple pour APPLE_CERTIFICATE
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("cert.pfx")) | Set-Clipboard   # Windows (PowerShell)
+```
+
+Sans les clés de mise à jour, le workflow s'arrête dès le début avec un message. Sans certificat Apple ou Windows, il construit quand même et l'annonce : l'application n'est alors pas signée pour ce système (Gatekeeper bloque sous macOS, SmartScreen avertit sous Windows). **Perdre la clé privée des mises à jour, c'est ne plus pouvoir mettre à jour les installations existantes** : la garder dans un coffre, avec son mot de passe.
+
+**Vérifié ici** (Linux, 2026-12-20, clé jetable) : deux AppImage 0.1.0 et 0.1.1 construites et signées comme en CI, manifeste généré par le script et servi localement ; la 0.1.0 trouve la 0.1.1, la télécharge, vérifie sa signature et l'installe à la fermeture (fenêtre fermée comme par un clic sur la croix) : l'AppImage est remplacée, droits d'exécution compris ; une seconde ouverture rend la main à la première. Le workflow lui-même passe `actionlint` mais n'a pas encore tourné sur GitHub.
 
 ## Limites connues
 
-- Windows et macOS : construits et vérifiés seulement sur le papier ici ; première vérification à faire sur ces machines (règles du pare-feu posées par l'installeur, invite « Réseau local » de macOS, signature).
+- Windows et macOS : construits et vérifiés seulement sur le papier ici ; première vérification à faire sur ces machines (règles du pare-feu posées par l'installeur, invite « Réseau local » de macOS, signature, mise à jour par NSIS et par archive `.app`).
+- Protocole runner : le serveur accepte aujourd'hui la seule version courante. La règle « courante et précédente pendant une transition » (RG_37_13) s'appliquera au prochain changement de protocole, avec la mise à jour des runners (lot S5).

@@ -10,7 +10,7 @@ Copie dans le dépôt des spécifications rédigées avec Claude. Les originaux 
 | [schemas/](schemas/) | Schémas de la spécification principale (rendus des dessins du document) : architecture, serveur embarqué, enrôlement et découverte, cycle de vie d'une tâche |
 | [ecrans/index.html](ecrans/index.html) | Spec des écrans (page HTML autonome) : repères numérotés, commandes, règles et contrôles de chaque écran |
 
-Export du 2026-12-19 : onglet principal en révision 161, comptes en révision 81, maquettes en révision 16, spec des écrans en version `1797684820-5cf2` (serveur embarqué de l'application de bureau, règles `RG_37`, interface hors ligne, mise à jour automatique décidée).
+Export du 2026-12-20 : onglet principal en révision 166, comptes en révision 81, maquettes en révision 19, spec des écrans en version `1797723582-b92c` (serveur embarqué de l’application de bureau, règles `RG_37`, interface hors ligne, mise à jour automatique).
 
 L'avancement de la mise en œuvre est suivi dans [../lots-serveur.md](../lots-serveur.md) ; les décisions prises en cours de route y sont consignées et l'emportent sur cette copie jusqu'à sa prochaine régénération.
 

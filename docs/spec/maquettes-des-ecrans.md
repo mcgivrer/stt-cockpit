@@ -196,13 +196,13 @@ Figure 19. Accueil vu par un admin, filtre « Toute l’équipe » : sujets à c
 
 ## 20 · Application de bureau
 
-Choisir où tourne le cockpit : lancer le serveur livré avec l’application, l’ouvrir au réseau local, ou se connecter à un serveur distant. Cette page est locale : elle seule peut démarrer le serveur et toucher au pare-feu.
+Choisir où tourne le cockpit : lancer le serveur livré avec l’application, l’ouvrir au réseau local, ou se connecter à un serveur distant. Cette page est locale : elle seule peut démarrer le serveur, toucher au pare-feu et régler la mise à jour de l’application.
 
-Application de bureau, page d’accueil locale · rôle : personne qui installe l’application · règles `RG_37` · 7 repères · capture de l’application de bureau.
+Application de bureau, page d’accueil locale · rôle : personne qui installe l’application · règles `RG_37` · 11 repères · capture de l’application de bureau.
 
-![Page d’accueil de l’application de bureau : serveur sur cette machine, réseau local, démarrage automatique, serveur distant et mode développement, annotée de 7 repères](ecrans/img/bureau.webp)
+![Page d’accueil de l’application de bureau : serveur sur cette machine, réseau local, démarrage automatique, serveur distant, mise à jour et mode développement, annotée de 11 repères](ecrans/img/bureau.webp)
 
-Figure 20. Application de bureau au premier lancement : « Démarrer » lance le serveur livré avec l’application, avec ou sans le réseau local ; en dessous, la connexion à un serveur distant · capture de l’application de bureau.
+Figure 20. Application de bureau au premier lancement : « Démarrer » lance le serveur livré avec l’application, avec ou sans le réseau local ; en dessous, la connexion à un serveur distant, puis la mise à jour (version, canal stable ou canary, vérification automatique) · capture de l’application de bureau.
 
 ## 21 · Serveur et réseau local
 
@@ -210,6 +210,6 @@ Montrer l’état du serveur embarqué ouvert au réseau local : adresses, empre
 
 Application de bureau, menu Serveur · rôle : personne qui installe l’application · règles `RG_37` · 9 repères · capture de l’application de bureau.
 
-![Panneau du serveur embarqué ouvert au réseau local : adresses, empreinte du certificat, annonce mDNS, pare-feu à autoriser, annoté de 9 repères](ecrans/img/reseau-local.webp)
+![Panneau du serveur embarqué ouvert au réseau local : adresses, empreinte du certificat, annonce mDNS, pare-feu à autoriser, mise à jour prête, annoté de 9 repères](ecrans/img/reseau-local.webp)
 
-Figure 21. Serveur embarqué ouvert au réseau local : adresses HTTPS sur le port 7443, empreinte du certificat à comparer avec le code d’enrôlement, annonce mDNS active, pare-feu ufw à autoriser · capture de l’application de bureau.
+Figure 21. Serveur embarqué ouvert au réseau local : adresses HTTPS sur le port 7443, empreinte du certificat à comparer avec le code d’enrôlement, annonce mDNS active, pare-feu ufw à autoriser ; plus bas, une mise à jour prête, installée à la fermeture · capture de l’application de bureau.

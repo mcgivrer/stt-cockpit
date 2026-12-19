@@ -28,7 +28,7 @@ Prérequis : Node ≥ 22.18, Rust stable.
 
 ```sh
 npm install
-npm test                               # serveur : 48 tests (runner Rust compris s'il est compilé)
+npm test                               # serveur : 54 tests (runner Rust compris s'il est compilé)
 npm run server                         # http://127.0.0.1:7420 ; premier lancement : créer l'admin (POST /api/v1/setup)
 
 cargo build -p stt-runner
@@ -66,7 +66,7 @@ npm run desktop:prepare                  # serveur regroupé + Node embarqué po
 cd desktop/src-tauri && cargo tauri dev  # ou cargo tauri build (outil tauri-cli 2)
 ```
 
-Elle lance le serveur elle-même (Node en sidecar), peut l'ouvrir au réseau local en HTTPS avec un certificat épinglé par les runners, l'annonce en mDNS et demande au système l'ouverture du pare-feu. Voir `docs/desktop.md`.
+Elle lance le serveur elle-même (Node en sidecar), peut l'ouvrir au réseau local en HTTPS avec un certificat épinglé par les runners, l'annonce en mDNS et demande au système l'ouverture du pare-feu. Elle se met à jour seule (canaux stable et canary, installation à la fermeture). Une version se publie en poussant une étiquette `app-v<version>` ; secrets à remplir et procédure dans `docs/desktop.md`.
 
 Variables du serveur pour le réseau local (posées par l'application, utilisables à la main) : `STT_LAN_PORT` (écoute HTTPS, absente par défaut), `STT_LAN_HOST` (`0.0.0.0`), `STT_TLS_CERT` et `STT_TLS_KEY` (PEM), `STT_STOP_ON_STDIN_CLOSE=1` (arrêt quand l'entrée standard se ferme).
 

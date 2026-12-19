@@ -2,7 +2,10 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Interface locale de l'application (connexion, serveur embarqué, réseau local) : seule à pouvoir appeler ses commandes",
-  "windows": ["main", "serveur"],
+  "windows": [
+    "main",
+    "serveur"
+  ],
   "permissions": [
     "core:default",
     "allow-check-server",
@@ -11,6 +14,9 @@
     "allow-start-embedded",
     "allow-stop-embedded",
     "allow-firewall-status",
-    "allow-open-firewall"
+    "allow-open-firewall",
+    "allow-update-state",
+    "allow-set-update-settings",
+    "allow-check-update-now"
   ]
 }

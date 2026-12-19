@@ -34,6 +34,9 @@
   code { font:12px "JetBrains Mono", ui-monospace, monospace; color:var(--cyan) }
   .state { font:700 12px "JetBrains Mono", monospace; text-transform:uppercase; letter-spacing:.06em }
   .state.ouvert, .state.aucun { color:var(--cyan) } .state.ferme { color:var(--err) } .state.a-confirmer { color:var(--amber) } .state.systeme { color:var(--muted) }
+  .state.a-jour { color:var(--cyan) } .state.prete { color:var(--amber) } .state.erreur { color:var(--err) } .state.desactivee, .state.a-verifier, .state.verification, .state.telechargement { color:var(--muted) }
+  select { width:100%; padding:9px 12px; background:#0b1220; border:1px solid var(--line); color:var(--ink); font:inherit }
+  select:focus-visible { outline:2px solid var(--amber); outline-offset:2px }
   [hidden] { display:none !important }
   .rg-code { position:fixed; right:10px; bottom:8px; font:600 10.5px "JetBrains Mono", ui-monospace, monospace; color:var(--muted); border:1px solid var(--line); padding:1px 6px; pointer-events:none }
   @media print { .rg-code { display:none } }
@@ -77,6 +80,23 @@
       <input id="url" autocomplete="url" placeholder="https://cockpit.exemple.fr" required>
       <div class="row"><button id="go">Se connecter</button></div>
     </form>
+  </section>
+
+  <section id="maj">
+    <div class="sep"></div>
+    <h2>Mise à jour</h2>
+    <dl>
+      <dt>Version</dt><dd><code id="u-current"></code></dd>
+      <dt>État</dt><dd><span class="state" id="u-state"></span> <span id="u-detail"></span></dd>
+    </dl>
+    <label class="field" for="u-channel">Canal</label>
+    <select id="u-channel">
+      <option value="stable">stable : versions publiées</option>
+      <option value="canary">canary : préversions, pour essayer avant tout le monde</option>
+    </select>
+    <label class="check"><input type="checkbox" id="u-auto"> <span>Vérifier automatiquement
+      <small>Au lancement, puis toutes les six heures. Une version trouvée se télécharge en arrière-plan et s’installe à la fermeture de l’application, jamais pendant des exécutions.</small></span></label>
+    <div class="row"><button type="button" class="alt" id="u-check">Vérifier maintenant</button></div>
   </section>
 
   <details id="dev">
@@ -185,6 +205,28 @@
     try { await navigator.clipboard.writeText($('s-fp').textContent); say('Empreinte copiée.', 'ok'); }
     catch { getSelection().selectAllChildren($('s-fp')); say('Empreinte sélectionnée : copiez-la avec Ctrl+C.'); }
   });
+
+  // Mise à jour de l'application (RG_37_10 à 14).
+  const U_LABELS = { desactivee: 'désactivée', 'a-verifier': 'à vérifier', verification: 'vérification…', 'a-jour': 'à jour', telechargement: 'téléchargement…', prete: 'prête', erreur: 'erreur' };
+  function showUpdate(u) {
+    $('u-current').textContent = u.current;
+    $('u-state').textContent = U_LABELS[u.status] || u.status;
+    $('u-state').className = 'state ' + u.status;
+    $('u-detail').textContent = ' — ' + u.detail + (u.status === 'prete' && u.notes ? ' ' + u.notes : '');
+    $('u-channel').value = u.channel;
+    $('u-auto').checked = u.auto;
+    const off = u.status === 'desactivee';
+    $('u-channel').disabled = $('u-auto').disabled = $('u-check').disabled = off;
+  }
+  async function saveUpdate() {
+    try { showUpdate(await invoke('set_update_settings', { channel: $('u-channel').value, auto: $('u-auto').checked })); }
+    catch (err) { say(String(err), 'err'); }
+  }
+  $('u-channel').addEventListener('change', saveUpdate);
+  $('u-auto').addEventListener('change', saveUpdate);
+  $('u-check').addEventListener('click', () => busy($('u-check'), async () => showUpdate(await invoke('check_update_now'))));
+  invoke('update_state').then(showUpdate).catch(() => { $('maj').hidden = true; });
+  if (window.__TAURI__.event) window.__TAURI__.event.listen('stt://mise-a-jour', (e) => showUpdate(e.payload));
 
   $('f').addEventListener('submit', (e) => {
     e.preventDefault();

@@ -11,7 +11,7 @@ Décision du 2026-12-19 : étendre d'abord le serveur aux objets du prototype (p
 | S4 | Notifications (assignation, plan validé, revue), cartes de décision et de revue dans les fils | RG_36_02 (notification), RG_36_08 (notification), cartes | à faire |
 | S5 | Releases des runners, déploiement, épinglage | RG_23_xx | à faire |
 | D | Serveur embarqué dans l'application de bureau : Node en sidecar, écoute sur le réseau local, ouverture des ports demandée à l'OS, annonce mDNS (`stt-runner --discover`), TLS auto-signé épinglé (empreinte dans le jeton d'enrôlement), interface hors ligne (`web/vendor`) | RG_37_01 à 09 | fait (Linux vérifié ; Windows et macOS à vérifier) |
-| D2 | Mise à jour automatique de l'application : publications GitHub (`latest.json` par canal), paquets signés, installation à la fermeture, copie de la base, signature Apple et Windows | RG_37_10 à 14 | décidé, à faire |
+| D2 | Mise à jour automatique de l'application : publications GitHub (`latest.json` par canal), paquets signés, installation à la fermeture, copie de la base, signature Apple et Windows, instance unique | RG_37_10 à 15 | fait (chaîne vérifiée sous Linux ; workflow à lancer une première fois avec les secrets) |
 | W | Branchement du prototype sur l'API, écran par écran (connexion, accueil et sujets, projets, fils, personas, machines, consommation, puis le reste au fil des lots) | — | à faire |
 
 Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTasks()`) sont branchés par S2 sur les tables `lots` et `tasks`.

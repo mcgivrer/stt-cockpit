@@ -1,0 +1,192 @@
+# Publication de l'application de bureau (lot D2, RG_37_10 à 14).
+#
+# Étiquette app-v<version> poussée : tests, construction sur les cinq cibles, signature (mise à jour, Apple, Windows),
+# release versionnée, puis manifeste latest.json dans la release du canal :
+#   app-v0.2.0        -> canaux stable et canary
+#   app-v0.3.0-rc.1   -> canal canary seulement (préversion)
+# Lancement à la main (workflow_dispatch) : construction seule, paquets en artefacts, rien n'est publié.
+#
+# Secrets et variable à remplir une fois : voir docs/desktop.md, « Publier une version ».
+
+name: Application de bureau
+
+on:
+  push:
+    tags: ['app-v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version à construire sans la publier (ex. 0.2.0-essai.1)
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: application-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preparer:
+    name: Version et secrets
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then V="${GITHUB_REF_NAME#app-v}"; PUB=true; else V="$INPUT_VERSION"; PUB=false; fi
+          if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then echo "::error::version invalide : $V"; exit 1; fi
+          PRE=false; [[ "$V" == *-* ]] && PRE=true
+          { echo "version=$V"; echo "prerelease=$PRE"; echo "publish=$PUB"; } >> "$GITHUB_OUTPUT"
+      - name: Clés de mise à jour présentes
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "::error::secret TAURI_SIGNING_PRIVATE_KEY absent (docs/desktop.md)"; exit 1; }
+          [ -n "$PUBKEY" ] || { echo "::error::variable TAURI_UPDATER_PUBKEY absente (docs/desktop.md)"; exit 1; }
+
+  verifier:
+    name: Tests
+    needs: preparer
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      - run: cargo build -p stt-runner
+      - run: npm test
+      - run: cd server && npx tsc --noEmit
+      - run: cargo test
+
+  construire:
+    name: Construire (${{ matrix.target }})
+    needs: [preparer, verifier]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, bundles: 'appimage,deb' }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, bundles: 'appimage,deb' }
+          - { os: macos-14, target: aarch64-apple-darwin, bundles: 'app,dmg' }
+          - { os: macos-14, target: x86_64-apple-darwin, bundles: 'app,dmg' }
+          - { os: windows-2022, target: x86_64-pc-windows-msvc, bundles: 'nsis' }
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.preparer.outputs.version }}
+      HAS_WINDOWS_CERT: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+          key: ${{ matrix.target }}
+      - name: Dépendances Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf
+      - run: npm ci
+      - name: Serveur regroupé et Node embarqué (SHA-256 vérifiée)
+        run: npm run desktop:prepare -- --target ${{ matrix.target }}
+      - name: Certificat Windows
+        if: runner.os == 'Windows' && env.HAS_WINDOWS_CERT == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'certificat.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $pfx
+          "WINDOWS_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Configuration de la version
+        shell: bash
+        env:
+          PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          node -e '
+            const c = { version: process.env.VERSION, plugins: { updater: { pubkey: process.env.PUBKEY } } };
+            if (process.env.WINDOWS_THUMBPRINT) c.bundle = { windows: { certificateThumbprint: process.env.WINDOWS_THUMBPRINT, digestAlgorithm: "sha256", timestampUrl: "http://timestamp.digicert.com" } };
+            require("fs").writeFileSync(process.env.RUNNER_TEMP + "/tauri.release.json", JSON.stringify(c, null, 2));
+          '
+      - name: Construction et signatures
+        shell: bash
+        working-directory: desktop/src-tauri
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # Sans certificat Apple, l'application macOS n'est pas signée (Gatekeeper la bloquera) : on le dit, sans échouer.
+          if [ "$RUNNER_OS" = macOS ] && [ -z "$APPLE_CERTIFICATE" ]; then
+            echo "::warning::APPLE_CERTIFICATE absent : application macOS non signée ni notarisée"
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          fi
+          if [ "$RUNNER_OS" = Windows ] && [ -z "$WINDOWS_THUMBPRINT" ]; then
+            echo "::warning::WINDOWS_CERTIFICATE absent : installeur Windows non signé (SmartScreen avertira)"
+          fi
+          npx tauri build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config "$RUNNER_TEMP/tauri.release.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.target }}
+          path: desktop/src-tauri/target/${{ matrix.target }}/release/bundle/
+          if-no-files-found: error
+          retention-days: 14
+
+  publier:
+    name: Publier
+    needs: [preparer, construire]
+    if: needs.preparer.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.preparer.outputs.version }}
+      PRERELEASE: ${{ needs.preparer.outputs.prerelease }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bundle-*
+          path: artefacts
+      - name: Paquets renommés et latest.json
+        run: node scripts/updater-manifest.mjs --dir artefacts --out dist --version "$VERSION" --tag "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
+      - name: Release de la version
+        run: |
+          PRE=; [ "$PRERELEASE" = true ] && PRE=--prerelease
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "STT Cockpit $VERSION" --generate-notes $PRE
+      - name: Manifeste des canaux
+        run: |
+          # Releases fixes app-stable et app-canary : l'adresse du manifeste ne change jamais, et elles restent en
+          # préversion pour ne jamais devenir « la dernière release » (ni masquer celles des runners).
+          channels=canary; [ "$PRERELEASE" = false ] && channels="stable canary"
+          for c in $channels; do
+            gh release view "app-$c" > /dev/null 2>&1 || gh release create "app-$c" --prerelease --target "$GITHUB_SHA" \
+              --title "Canal $c de l'application" --notes "Manifeste de mise à jour du canal $c de l'application de bureau. Ne pas supprimer."
+            gh release upload "app-$c" dist/latest.json --clobber
+          done

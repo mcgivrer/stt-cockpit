@@ -1,5 +1,5 @@
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 export type Db = DatabaseSync;
@@ -252,15 +252,24 @@ const MIGRATIONS: string[] = [
   `,
 ];
 
-export function openDb(file: string): Db {
+export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {
   if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   const current = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
-  for (let v = current; v < MIGRATIONS.length; v++) {
+  if (current > migrations.length) {
+    db.close();
+    throw new Error(
+      `base de données plus récente que ce serveur (schéma ${current}, ce serveur en connaît ${migrations.length}) : ` +
+        'installez une version plus récente, ou restaurez une copie du dossier sauvegardes/',
+    );
+  }
+  // RG_37_12 : une nouvelle version ne touche pas à la base sans en avoir gardé une copie.
+  if (file !== ':memory:' && current > 0 && current < migrations.length) backup(db, file, current);
+  for (let v = current; v < migrations.length; v++) {
     db.exec('BEGIN');
     try {
-      db.exec(MIGRATIONS[v]);
+      db.exec(migrations[v]);
       db.exec(`PRAGMA user_version = ${v + 1}`);
       db.exec('COMMIT');
     } catch (e) {
@@ -269,6 +278,24 @@ export function openDb(file: string): Db {
     }
   }
   return db;
+}
+
+/**
+ * Copie cohérente de la base (VACUUM INTO, valable en WAL) dans `sauvegardes/` à côté d'elle, avant une migration.
+ * Garde les `keep` plus récentes.
+ */
+export function backup(db: Db, file: string, version: number, keep = 5): string {
+  const dir = join(dirname(file), 'sauvegardes');
+  mkdirSync(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').replace('.', '-').replace('Z', '');
+  const out = join(dir, `${basename(file, '.db')}-schema${version}-${stamp}.db`);
+  db.exec(`VACUUM INTO '${out.replaceAll("'", "''")}'`);
+  const copies = readdirSync(dir)
+    .filter((f) => f.endsWith('.db'))
+    .map((f) => ({ f, t: statSync(join(dir, f)).mtimeMs }))
+    .sort((a, b) => b.t - a.t || b.f.localeCompare(a.f));
+  for (const { f } of copies.slice(keep)) rmSync(join(dir, f), { force: true });
+  return out;
 }
 
 export const now = (): number => Date.now();

@@ -211,14 +211,16 @@ Ensuite, le runner se reconnecte avec son jeton de machine, et relance la décou
 
 ### Mise à jour de l’application de bureau
 
-`RG_37_10` Décidé le 19 décembre 2026 : le module de mise à jour de Tauri, alimenté par les publications GitHub du dépôt (un fichier latest.json par canal), avec des paquets signés et deux canaux, `stable` et `canary`, comme pour les runners (`RG_23_03`). Le paquet entier est remplacé : Node, serveur, interface et pack gardent la version de l’application, et les données comme le certificat ne bougent pas.
+`RG_37_10` Décidé le 19 décembre 2026 : le module de mise à jour de Tauri, alimenté par les publications GitHub du dépôt (un fichier latest.json par canal), avec des paquets signés et deux canaux, `stable` et `canary`, comme pour les runners (`RG_23_03`). Le paquet entier est remplacé : Node, serveur, interface et pack gardent la version de l’application, et les données comme le certificat ne bougent pas. Chaque canal a une release fixe qui porte son manifeste (app-stable, app-canary) ; une version se publie en poussant une étiquette app-v\<version>.
 
 - `RG_37_11` La mise à jour se télécharge en arrière-plan et s’installe à la fermeture de l’application, jamais pendant des exécutions : le serveur s’arrête d’abord proprement (RG\_37\_07).
-- `RG_37_12` Une copie horodatée de la base est faite avant le premier démarrage d’une nouvelle version, pour pouvoir revenir en arrière.
+- `RG_37_12` Avant d’appliquer une migration, le serveur copie la base dans sauvegardes/, à côté d’elle, et garde les cinq copies les plus récentes. Une base plus récente que le serveur est refusée, avec un message qui le dit.
 - `RG_37_13` Pendant une transition, le serveur accepte le protocole courant et le précédent (`RG_22_06`), et une nouvelle version de l’application déclenche la mise à jour des runners (`RG_23_04`).
-- Formats : installeur NSIS sous Windows (élévation à chaque mise à jour, l’installation étant pour tous), archive `.app` signée et notarisée sous macOS, AppImage sous Linux. Le paquet `.deb` passe par un dépôt apt, ou par une simple notification.
+- Formats : installeur NSIS sous Windows (élévation à chaque mise à jour, l’installation étant pour tous), archive `.app` signée et notarisée sous macOS ; sous Linux, l’AppImage, ou le paquet `.deb` (ou .rpm) installé avec l’accord de l’administrateur.
 
 `RG_37_14` L’application et les runners sont signés : Developer ID et notarisation sous macOS, Authenticode sous Windows. La clé qui signe les mises à jour reste hors du dépôt, dans les secrets de la CI.
+
+`RG_37_15` Une seule instance de l’application tourne : une seconde ouverture remet la fenêtre au premier plan, au lieu de lancer un second serveur embarqué qui se disputerait les ports et installerait une seconde fois la mise à jour.
 
 ## Adaptateurs CLI (dans le runner)
 
@@ -542,7 +544,7 @@ Le MVP complet, lots 0 à 5 avec les lots 0b et 0c, représente environ 13,5 jou
 | 5 · Mesure fine | Temps humain, tableaux et indicateurs, budgets et alertes | 1 j | Faible | Un pilotage par la donnée, avec le levier mesuré |
 | 6 · Options | Adaptateur Ollama/API, mise à jour des CLI à distance, mode automatique | 1 à 2 j | Variable | Un coût réduit pour les personas qui ne codent pas |
 | D · Serveur embarqué | Application de bureau avec Node embarqué, écoute HTTPS sur le réseau local, certificat épinglé, découverte mDNS, pare-feu, interface hors ligne. Fait, vérifié sous Linux | 1,5 j | Faible | Un cockpit sans serveur à héberger : le poste du DP suffit |
-| D2 · Mise à jour de l’application | Publications GitHub (option A retenue), paquets signés, canaux stable et canary, installation à la fermeture, copie de la base, runners mis à jour avec (lot 4) | 2 j | Signature Apple 99 $/an et certificat Windows | Une application et un parc à jour sans réinstallation |
+| D2 · Mise à jour de l’application | Publications GitHub (option A retenue), paquets signés, canaux stable et canary, installation à la fermeture, copie de la base, instance unique. Fait et vérifié sous Linux ; runners mis à jour avec le lot 4 | 2 j | Signature Apple 99 $/an et certificat Windows | Une application et un parc à jour sans réinstallation |
 
 ## Risques et questions ouvertes
 
