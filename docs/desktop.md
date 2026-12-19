@@ -86,7 +86,26 @@ La page « Serveur et réseau local » (menu **Serveur**, `Ctrl+Maj+S`) montre �
 - `server/test/runner-tls.test.ts` : le vrai runner se connecte en `wss://` avec la bonne empreinte et refuse une autre.
 - Parcours réel dans la fenêtre (WebDriver, Linux, sous Xvfb) : vérifié le 2026-12-19 avec `tauri-driver` et `WebKitWebDriver` : démarrage réseau local, empreinte servie identique à l'empreinte affichée, ouverture du cockpit, refus des commandes depuis la page du serveur, arrêt du serveur avec l'application.
 
+## Interface hors ligne
+
+L'interface `web/` ne charge rien d'Internet : Vue, marked, DOMPurify, js-yaml, Mermaid, Temml, three.js et les polices (Inter, JetBrains Mono, IBM Plex Mono, Fira Code, Atkinson Hyperlegible, Source Serif 4) sont dans `web/vendor/`, avec leurs licences et un `manifest.json` (versions, SHA-256). Les versions sont figées dans `package.json`, donc suivies par Dependabot.
+
+```sh
+npm run vendor:web               # recopie depuis node_modules après une mise à jour de version
+npm run vendor:web -- --check    # vérifie que web/vendor correspond à node_modules
+```
+
+`server/test/web.test.ts` refuse toute adresse externe chargée par `web/` et vérifie `web/vendor`.
+
+## Mise à jour de l'application (lot D2, décidé le 2026-12-19)
+
+- Module de mise à jour de Tauri, alimenté par les publications GitHub du dépôt : un `latest.json` par canal (`stable`, `canary`), paquets signés.
+- Téléchargement en arrière-plan, installation **à la fermeture** de l'application, jamais pendant des exécutions ; le serveur s'arrête d'abord proprement.
+- Copie horodatée de la base avant le premier démarrage d'une nouvelle version.
+- Le serveur accepte le protocole courant et le précédent pendant une transition ; une nouvelle version déclenche la mise à jour des runners (`RG_23`).
+- Signature : Developer ID et notarisation sous macOS, Authenticode sous Windows ; la clé de signature des mises à jour vit dans les secrets de la CI.
+- Formats : NSIS (Windows), `.app` (macOS), AppImage (Linux) ; le `.deb` reste en notification.
+
 ## Limites connues
 
-- L'interface `web/` charge Vue, marked, DOMPurify, js-yaml et les polices depuis des CDN : hors connexion, le cockpit embarqué ne s'affiche pas. À régler avec le lot W (bibliothèques livrées dans `web/vendor/`).
 - Windows et macOS : construits et vérifiés seulement sur le papier ici ; première vérification à faire sur ces machines (règles du pare-feu posées par l'installeur, invite « Réseau local » de macOS, signature).

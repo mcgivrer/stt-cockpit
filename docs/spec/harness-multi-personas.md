@@ -40,14 +40,19 @@ Chaque règle de cette spec porte un code `RG_XX_YY` : XX est la fonction, YY le
 | `RG_34` | Contenus enrichis, visionneuse et cartes | Conversation enrichie, visionneuse et cartes |
 | `RG_35` | Notifications | Notifications |
 | `RG_36` | Sujets, accueil et cadrage | Sujets, accueil et cadrage |
+| `RG_37` | Application de bureau, serveur embarqué et réseau local | Serveur embarqué et réseau local |
 
 ## Architecture d’ensemble
 
 Le cockpit décide et trace, les runners exécutent. Aucun runner ne reçoit de connexion entrante : chacun ouvre lui-même son canal vers le cockpit.
 
-*Diagram: Le cockpit décide et trace, les runners exécutent sur chaque machine (architecture · cockpit, 3 runners, 8 personas)*
+![Le cockpit décide et trace, les runners exécutent sur chaque machine](schemas/architecture.webp)
+
+*Le cockpit décide et trace, les runners exécutent sur chaque machine (architecture · cockpit, 3 runners, 8 personas)*
 
 Les noms de machines sont un exemple de placement. Une persona suit le runner qui détient sa session.
+
+Le serveur tourne sur une machine hébergée, ou dans l’application de bureau du DP (serveur embarqué, `RG_37`). Les runners s’y connectent de la même façon ; seul le poste qui embarque le serveur ouvre un port entrant, 7443, au réseau local.
 
 **Parcours d’un message**
 
@@ -129,7 +134,7 @@ Sur chaque machine, un binaire Rust unique sert de harness local. Il se connecte
 
 ### Connexion et protocole
 
-- `RG_22_05` Le runner ouvre une WebSocket TLS sortante sur le port 443. Il n’y a aucun port entrant à ouvrir, et il fonctionne derrière un NAT.
+- `RG_22_05` Le runner ouvre une WebSocket TLS sortante : port 443 vers un cockpit hébergé, port 7443 vers un serveur embarqué, dont il épingle le certificat (RG\_37\_04). Il n’y a aucun port entrant à ouvrir, et il fonctionne derrière un NAT.
 - `RG_22_06` Les messages sont en JSON, typés et versionnés (`protocol: 1`). Le cockpit accepte la version courante et la précédente, ce qui permet de le mettre à jour avant les runners.
 - `RG_22_07` Le cockpit envoie `run.start` (avec le schéma de sortie et le worktree à préparer), `run.cancel`, `merge.request`, `worktree.remove`, `config.push`, `drain` et `update.offer`. Le runner n’exécute que ces commandes typées et des commandes git typées, jamais un shell arbitraire venu du cockpit. Seule exception : la vérification avant fusion, `.stt/check`, qui vient du dépôt lui-même, comme une CI. Protocole en version 2 ; un runner d’une autre version est refusé avec la consigne de se mettre à jour.
 - `RG_22_08` Le runner envoie `hello`, avec sa version, son OS, son architecture, ses labels, ses slots libres et ses CLI (version, authentification, modèles disponibles).
@@ -171,6 +176,49 @@ La CI construit ces cibles en matrice. Les cibles Linux passent par `cargo-zigbu
 `RG_23_08` Le binaire embarque deux clés publiques, la courante et la suivante, pour permettre la rotation de la clé de signature. Les crates candidates sont `tokio`, `tokio-tungstenite`, `serde`, `rusqlite`, `sysinfo`, `ed25519-dalek` et `self-replace`. Cette dernière remplace l’exécutable en cours d’exécution, y compris sous Windows.
 
 `RG_23_09` Les versions des CLI eux-mêmes (claude, codex, agy, vibe) remontent dans `hello`. Chaque adaptateur déclare la plus ancienne version validée par le banc de contrat : en dessous, le runner n’annonce pas le CLI et donne la commande de mise à jour. Leur mise à jour à distance arrive au lot 6.
+
+## Serveur embarqué et réseau local
+
+Le cockpit peut tourner sur le poste du DP, dans l’application de bureau : aucun serveur à héberger, et les runners du réseau local s’y connectent comme à un cockpit hébergé. Le serveur, son API et l’interface sont les mêmes dans les deux cas.
+
+![Le poste du DP porte le cockpit, les runners du réseau local s’y connectent](schemas/serveur-embarque.webp)
+
+*Le poste du DP porte le cockpit, les runners du réseau local s’y connectent (serveur embarqué · poste du DP et réseau local)*
+
+Seul le poste qui embarque le serveur ouvre des ports, et seulement aux réseaux privés ; les runners n’ouvrent rien sur leur machine.
+
+**Règles**
+
+- `RG_37_01` Le même serveur tourne de deux façons : hébergé sur une machine, derrière un proxy TLS (port 443), ou embarqué dans l’application de bureau. L’application peut aussi se connecter à un serveur distant sans rien lancer.
+- `RG_37_02` L’application embarque son serveur : Node 22 en sidecar (archive vérifiée par SHA-256 à la construction), serveur regroupé en un seul fichier, interface et pack. Les données (base, dépôts miroirs, certificat, journal) restent dans le dossier de données de l’application.
+- `RG_37_03` Deux écoutes, une seule instance : HTTP sur 127.0.0.1:7420 pour la fenêtre de l’application, HTTPS sur le port 7443 du réseau local pour les runners et les autres postes. Rien ne sort de la machine en clair.
+- `RG_37_04` Le certificat est créé au premier démarrage sur le réseau local, puis réutilisé. Le code d’enrôlement `stt1.<jeton>.<empreinte>` porte son empreinte SHA-256, et le runner n’accepte que ce certificat. Supprimer le certificat oblige à réenrôler les machines.
+- `RG_37_05` Le serveur s’annonce en mDNS (`_stt-cockpit._tcp`, avec protocole, empreinte et version). Avec `--discover`, le runner retient le serveur dont l’empreinte correspond, au démarrage et après chaque coupure : un changement d’adresse IP ne demande rien.
+- `RG_37_06` L’application demande l’ouverture du pare-feu au système, jamais pour un réseau public : règles posées par l’installeur sous Windows (profils Privé et Domaine), invite « Réseau local » sous macOS, polkit sous Linux sur un clic. Elle lit l’état du pare-feu sans élévation.
+- `RG_37_07` Le serveur s’arrête avec l’application, même si elle plante : il surveille son entrée standard et s’arrête proprement quand elle se ferme. Aucun processus orphelin ne garde les ports.
+- `RG_37_08` Seule la page d’accueil locale de l’application peut démarrer ou arrêter le serveur et toucher au pare-feu. Les pages servies par un serveur, embarqué ou distant, n’y ont pas accès.
+- `RG_37_09` L’interface fonctionne hors ligne : ses bibliothèques (Vue, marked, DOMPurify, js-yaml, Mermaid, Temml, three.js) et ses polices sont livrées avec elle, versions figées et empreintes dans un manifeste. Un test refuse toute ressource chargée d’Internet.
+
+### Enrôlement et découverte d’un runner
+
+![Le runner ne se connecte qu’au serveur dont le code donne l’empreinte](schemas/enrolement-decouverte.webp)
+
+*Le runner ne se connecte qu’au serveur dont le code donne l’empreinte (enrôlement et découverte · 8 messages)*
+
+Le code passe de l’admin à la machine par un canal de confiance (copie à la main, messagerie interne) : c’est lui qui transporte l’empreinte, pas le réseau.
+
+Ensuite, le runner se reconnecte avec son jeton de machine, et relance la découverte si l’adresse du serveur change.
+
+### Mise à jour de l’application de bureau
+
+`RG_37_10` Décidé le 19 décembre 2026 : le module de mise à jour de Tauri, alimenté par les publications GitHub du dépôt (un fichier latest.json par canal), avec des paquets signés et deux canaux, `stable` et `canary`, comme pour les runners (`RG_23_03`). Le paquet entier est remplacé : Node, serveur, interface et pack gardent la version de l’application, et les données comme le certificat ne bougent pas.
+
+- `RG_37_11` La mise à jour se télécharge en arrière-plan et s’installe à la fermeture de l’application, jamais pendant des exécutions : le serveur s’arrête d’abord proprement (RG\_37\_07).
+- `RG_37_12` Une copie horodatée de la base est faite avant le premier démarrage d’une nouvelle version, pour pouvoir revenir en arrière.
+- `RG_37_13` Pendant une transition, le serveur accepte le protocole courant et le précédent (`RG_22_06`), et une nouvelle version de l’application déclenche la mise à jour des runners (`RG_23_04`).
+- Formats : installeur NSIS sous Windows (élévation à chaque mise à jour, l’installation étant pour tous), archive `.app` signée et notarisée sous macOS, AppImage sous Linux. Le paquet `.deb` passe par un dépôt apt, ou par une simple notification.
+
+`RG_37_14` L’application et les runners sont signés : Developer ID et notarisation sous macOS, Authenticode sous Windows. La clé qui signe les mises à jour reste hors du dépôt, dans les secrets de la CI.
 
 ## Adaptateurs CLI (dans le runner)
 
@@ -229,7 +277,9 @@ Camille transforme une demande en plan de tâches, tu le valides, et le dispatch
 7. `RG_25_07` Camille te rend un compte court par tâche terminée : résultat, avancement du lot et consommation (tokens, équivalent coût, temps machine, temps humain).
 8. `RG_25_08` Une tâche qui modifie du code passe par Rémi avant d’être terminée. Une revue négative la renvoie à son auteur avec les corrections demandées.
 
-*Diagram: Une tâche n’est terminée qu’après relecture (cycle de vie d’une tâche · 9 états)*
+![Une tâche n’est terminée qu’après relecture](schemas/cycle-de-vie-tache.webp)
+
+*Une tâche n’est terminée qu’après relecture (cycle de vie d’une tâche · 9 états)*
 
 `RG_25_09` Une tâche bloquée attend ta réponse puis reprend. Une tâche échouée repart de l’état « prête », éventuellement réassignée.
 
@@ -491,6 +541,8 @@ Le MVP complet, lots 0 à 5 avec les lots 0b et 0c, représente environ 13,5 jou
 | 4 · Distribution | CI sur 6 cibles, manifeste signé, mise à jour avec drain, probation et retour arrière, page Runners | 1,5 j | Faible | Un parc maintenu sans intervention |
 | 5 · Mesure fine | Temps humain, tableaux et indicateurs, budgets et alertes | 1 j | Faible | Un pilotage par la donnée, avec le levier mesuré |
 | 6 · Options | Adaptateur Ollama/API, mise à jour des CLI à distance, mode automatique | 1 à 2 j | Variable | Un coût réduit pour les personas qui ne codent pas |
+| D · Serveur embarqué | Application de bureau avec Node embarqué, écoute HTTPS sur le réseau local, certificat épinglé, découverte mDNS, pare-feu, interface hors ligne. Fait, vérifié sous Linux | 1,5 j | Faible | Un cockpit sans serveur à héberger : le poste du DP suffit |
+| D2 · Mise à jour de l’application | Publications GitHub (option A retenue), paquets signés, canaux stable et canary, installation à la fermeture, copie de la base, runners mis à jour avec (lot 4) | 2 j | Signature Apple 99 $/an et certificat Windows | Une application et un parc à jour sans réinstallation |
 
 ## Risques et questions ouvertes
 
@@ -513,10 +565,11 @@ Le risque principal est l’évolution rapide des CLI : Google a remplacé Gemin
 - [ ] Les noms des personas te conviennent-ils ?
 - [ ] Par quelles cibles commencer ? La proposition est Linux x86\_64 et aarch64, puis macOS et Windows.
 - [ ] Pour les mises à jour, faut-il garder le canari suivi de 24 h par défaut, ou valider chaque release à la main ?
-- [ ] Où le cockpit est-il hébergé, et comment les runners l’atteignent-ils : VPN, ou domaine public avec TLS ?
-- [ ] Faut-il signer les binaires macOS et Windows (notarisation, Authenticode) pour éviter les alertes du système ?
+- [ ] Où le cockpit tourne-t-il : sur un serveur hébergé (VPN, ou domaine public avec TLS), ou embarqué dans l’application de bureau pour un parc sur un même réseau local ?
+- [x] Faut-il signer les binaires et l’application de bureau sous macOS et Windows (notarisation, Authenticode) ? La mise à jour automatique de l’application l’exige sous macOS.
 - [ ] Les conditions d’usage de chaque abonnement couvrent-elles un usage automatisé ? C’est à vérifier fournisseur par fournisseur.
 - [ ] Quels plafonds de budget fixer pour chaque persona ?
+- [x] Mise à jour de l’application de bureau (RG\_37\_10) : publications GitHub (option A), distribution par le cockpit (B) ou simple notification (C) ? Quand installer : à la fermeture, ou au bout de quelques jours même si l’application reste ouverte ?
 
 ## Sources
 
@@ -537,3 +590,4 @@ Les drapeaux et formats cités ont été relevés dans la documentation le 17 d�
 - [Mistral Vibe, dépôt GitHub](https://github.com/mistralai/mistral-vibe)
 - [Mistral Vibe, mode programmatique (programmatic-mode.md)](https://github.com/mistralai/mistral-vibe/blob/main/docs/programmatic-mode.md)
 - [Codex, événements de codex exec --json (exec\_events.rs)](https://github.com/openai/codex/blob/main/codex-rs/exec/src/exec_events.rs)
+- [Tauri 2, plugin de mise à jour (updater)](https://v2.tauri.app/plugin/updater/)

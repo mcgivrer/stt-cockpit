@@ -1,6 +1,6 @@
 # Maquettes des écrans
 
-Les dix-neuf écrans du cockpit, en 1280 pixels de large : maquettes HTML pour six d’entre eux, captures du prototype pour les autres, avec des données fictives. Le numéro de chaque écran est celui de sa famille de règles : l’écran 07 porte les règles `RG_07_01` et suivantes. La [spec des écrans](ecrans/index.html) détaille pour chacun les repères numérotés, les commandes, les règles et les contrôles. Chaque écran affiche son code en petit dans son coin inférieur droit, dans les maquettes comme dans le prototype : `RG_19` pour l’Accueil.
+Les vingt et un écrans du cockpit et de son application de bureau, en 1280 pixels de large : maquettes HTML pour six d’entre eux, captures du prototype et de l’application pour les autres, avec des données fictives. Le numéro de chaque écran est celui de sa famille de règles : l’écran 07 porte les règles `RG_07_01` et suivantes ; les écrans 20 et 21, ceux de l’application de bureau, portent la famille RG\_37 de la spec complète. La [spec des écrans](ecrans/index.html) détaille pour chacun les repères numérotés, les commandes, les règles et les contrôles. Chaque écran affiche son code en petit dans son coin inférieur droit, dans les maquettes comme dans le prototype : `RG_19` pour l’Accueil.
 
 La barre du haut est commune à tous les écrans après la connexion : projet courant, fil d’Ariane, compteurs du jour, loupe de la palette de commandes, sélecteur de thème, cloche des notifications et menu du compte. La palette s’ouvre aussi par Ctrl+K (⌘K sur Mac) et donne toutes les commandes permises au rôle (`RG_00_18`) ; le sélecteur de thème (soleil, lune, écran) règle la même préférence que Mon compte (`RG_00_15`).
 
@@ -193,3 +193,23 @@ Route `/accueil` · rôle : Utilisateur, superviseur et admin · règles `RG_19`
 ![Écran 19, Accueil, avec le code RG_19 dans le coin inférieur droit](ecrans/img/accueil.webp)
 
 Figure 19. Accueil vu par un admin, filtre « Toute l’équipe » : sujets à cadrer, en cadrage avec un plan à valider, en réalisation avec leur avancement ; dans la barre du haut, la loupe de la palette de commandes (Ctrl+K) et le sélecteur de thème · capture du prototype.
+
+## 20 · Application de bureau
+
+Choisir où tourne le cockpit : lancer le serveur livré avec l’application, l’ouvrir au réseau local, ou se connecter à un serveur distant. Cette page est locale : elle seule peut démarrer le serveur et toucher au pare-feu.
+
+Application de bureau, page d’accueil locale · rôle : personne qui installe l’application · règles `RG_37` · 7 repères · capture de l’application de bureau.
+
+![Page d’accueil de l’application de bureau : serveur sur cette machine, réseau local, démarrage automatique, serveur distant et mode développement, annotée de 7 repères](ecrans/img/bureau.webp)
+
+Figure 20. Application de bureau au premier lancement : « Démarrer » lance le serveur livré avec l’application, avec ou sans le réseau local ; en dessous, la connexion à un serveur distant · capture de l’application de bureau.
+
+## 21 · Serveur et réseau local
+
+Montrer l’état du serveur embarqué ouvert au réseau local : adresses, empreinte à transmettre aux runners, annonce mDNS et pare-feu, et demander au système l’ouverture des ports. Le même panneau se rouvre par le menu Serveur (Ctrl+Maj+S).
+
+Application de bureau, menu Serveur · rôle : personne qui installe l’application · règles `RG_37` · 9 repères · capture de l’application de bureau.
+
+![Panneau du serveur embarqué ouvert au réseau local : adresses, empreinte du certificat, annonce mDNS, pare-feu à autoriser, annoté de 9 repères](ecrans/img/reseau-local.webp)
+
+Figure 21. Serveur embarqué ouvert au réseau local : adresses HTTPS sur le port 7443, empreinte du certificat à comparer avec le code d’enrôlement, annonce mDNS active, pare-feu ufw à autoriser · capture de l’application de bureau.

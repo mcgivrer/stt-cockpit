@@ -9,7 +9,7 @@
    ===================================================================== */
 (function(){
 'use strict';
-const SRC = { three: 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js', planets: 'stt/planets.js' };
+const SRC = { three: 'vendor/three.min.js', planets: 'stt/planets.js' }; // three.js r128, livré avec l'interface (web/vendor)
 
 function load(src){
   return new Promise((res, rej) => {

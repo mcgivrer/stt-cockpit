@@ -3,7 +3,7 @@
    avec la feuille de style du kit, sans script ni style en ligne. Mermaid et Temml ne se chargent qu'au premier besoin. */
 window.STTRich = (function () {
 'use strict';
-const LIB = { mermaid: 'https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js', temml: 'https://cdn.jsdelivr.net/npm/temml@0.13.5/dist/temml.min.js' };
+const LIB = { mermaid: 'vendor/mermaid.min.js', temml: 'vendor/temml.min.js' }; // livrées avec l'interface (web/vendor)
 const loading = {};
 function load(name) {
   if (window[name]) return Promise.resolve(window[name]);

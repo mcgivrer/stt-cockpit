@@ -2179,7 +2179,10 @@ app.component('persona-editor', {
 /* ---------- machines ---------- */
 app.component('machines-view', {
   setup() {
-    const menu = ref(null), modal = ref(null), dialog = ref(null), enroll = reactive({ token: '', target: TARGETS[0], name: '', expires: 0 });
+    const menu = ref(null), modal = ref(null), dialog = ref(null), enroll = reactive({ token: '', target: TARGETS[0], name: '', expires: 0, mode: 'reseau' });
+    // Serveur embarqué de l’application de bureau : écoute HTTPS du réseau local et empreinte de son certificat (RG_37_03, RG_37_04).
+    const LAN = { port: 7443, urls: ['https://192.168.1.20:7443'], fingerprint: 'sha256:1fc2709d4b14fba5e51028f047a379816ce7be457f434ab1112703d42420611e' };
+    const fpB64 = btoa(String.fromCharCode(...LAN.fingerprint.slice(7).match(/../g).map(h => parseInt(h, 16)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     const users = computed(() => store.users.filter(u => u.status !== 'invite'));
     const online = computed(() => store.machines.filter(m => m.online));
     const slotsUsed = computed(() => store.machines.reduce((a, m) => a + busyOn(m.uuid), 0));
@@ -2194,16 +2197,19 @@ app.component('machines-view', {
       dialog.value = { title: `Révoquer ${m.name}`, text: `La clé du runner est révoquée et la machine disparaît du cockpit. ${users.length ? 'Placement à revoir pour : ' + users.map(p => p.prenom).join(', ') + '.' : 'Aucune persona n’est placée sur cette machine.'}`, ok: 'Révoquer', danger: true,
         run: () => { store.machines.splice(store.machines.indexOf(m), 1); toast(`${m.name} révoquée.`); } };
     }
-    function openEnroll() { Object.assign(enroll, { token: 'enr_' + hex(12), target: TARGETS[0], name: 'machine-' + (store.machines.length + 1), expires: Date.now() + 15 * 60e3 }); modal.value = 'enroll'; }
-    const cmd = computed(() => `stt-runner enroll --cockpit https://cockpit.exemple.fr --token ${enroll.token} --name ${enroll.name || 'machine'}`);
+    function openEnroll() { Object.assign(enroll, { token: 'sttj_' + hex(12), target: TARGETS[0], name: 'machine-' + (store.machines.length + 1), expires: Date.now() + 15 * 60e3 }); modal.value = 'enroll'; }
+    const code = computed(() => `stt1.${enroll.token}.${fpB64}`);
+    const cmd = computed(() => enroll.mode === 'reseau'
+      ? `stt-runner --discover --join-token ${code.value} --name ${enroll.name || 'machine'}`
+      : `stt-runner --server https://cockpit.exemple.fr --join-token ${enroll.token} --name ${enroll.name || 'machine'}`);
     function simulateJoin() {
       const n = slug(enroll.name) || 'machine';
       if (store.machines.some(m => m.name === n)) return toast('Ce nom est déjà pris.', 'bad');
       store.machines.push({ uuid: uuid7(), name: n, target: enroll.target, os: TARGET_OS[enroll.target], labels: [TARGET_OS[enroll.target].split(' ')[0].toLowerCase()], version: latest('stable'), channel: 'stable', owner: null, reserved: false, slots: 1, engines: ['claude'], online: true });
-      modal.value = null; toast(`${n} enrôlée : UUID attribué, clé ed25519 enregistrée.`, 'good');
+      modal.value = null; toast(`${n} enrôlée : UUID attribué${enroll.mode === 'reseau' ? ', certificat du serveur épinglé' : ''}.`, 'good');
     }
     const LATEST = computed(() => store.releases.channels);
-    return { store, menu, modal, dialog, enroll, users, online, slotsUsed, slotsAll, upToDate, owner, update, setOwner, revoke, openEnroll, cmd, simulateJoin, LATEST, TARGETS, TARGET_OS, ENGINES, busyOn, copy, SVG };
+    return { store, menu, modal, dialog, enroll, users, online, slotsUsed, slotsAll, upToDate, owner, update, setOwner, revoke, openEnroll, cmd, code, LAN, simulateJoin, LATEST, TARGETS, TARGET_OS, ENGINES, busyOn, copy, SVG };
   },
   template: `<div @click="menu=null">
   <div class="between"><div><h1 class="h1">Machines</h1><p class="sub">Runners Rust enrôlés, identifiés par un UUID. Partagées par défaut, rattachables à un utilisateur.</p></div>
@@ -2238,7 +2244,10 @@ app.component('machines-view', {
   <modal-box v-if="modal==='enroll'" title="Enrôler une machine" @close="modal=null">
     <div><label class="label" for="en-name">Nom de la machine</label><input id="en-name" class="input" v-model="enroll.name"></div>
     <div><label class="label" for="en-target">Cible du runner</label><select id="en-target" class="input" v-model="enroll.target"><option v-for="t in TARGETS" :key="t" :value="t">{{ TARGET_OS[t] }} · {{ t }}</option></select></div>
-    <div><span class="label">Commande à lancer sur la machine</span><div class="codebox">{{ cmd }}</div><p class="help">Jeton à usage unique, valable 15 minutes. Le runner génère sa clé ed25519 et reçoit son UUID.</p></div>
+    <div><span class="label">Le runner rejoint le serveur</span><div class="seg" role="group" aria-label="Façon de joindre le serveur"><button :class="{on: enroll.mode==='reseau'}" :aria-pressed="enroll.mode==='reseau'" @click="enroll.mode='reseau'">Réseau local</button><button :class="{on: enroll.mode==='adresse'}" :aria-pressed="enroll.mode==='adresse'" @click="enroll.mode='adresse'">Par adresse</button></div>
+      <p class="help" v-if="enroll.mode==='reseau'">Serveur embarqué de l’application de bureau : le runner le trouve par mDNS et n’accepte que son certificat.</p><p class="help" v-else>Serveur hébergé, joint à son adresse publique en TLS.</p></div>
+    <div v-if="enroll.mode==='reseau'"><span class="label">Code d’enrôlement</span><div class="codebox">{{ code }}</div><p class="help">Il porte le jeton et l’empreinte du certificat : <span class="mono">{{ LAN.fingerprint.slice(0, 23) }}…</span> Transmettez-le par un canal de confiance.</p></div>
+    <div><span class="label">Commande à lancer sur la machine</span><div class="codebox">{{ cmd }}</div><p class="help">Jeton à usage unique, valable 15 minutes. Le runner reçoit son UUID et un jeton de machine.</p></div>
     <template #foot><button class="btn" @click="copy(cmd)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" v-html="SVG.copy"></svg>Copier la commande</button><button class="btn primary" @click="simulateJoin">Simuler la connexion du runner</button></template>
   </modal-box>
   <confirm-dialog v-if="dialog" :d="dialog" @close="dialog=null"/>

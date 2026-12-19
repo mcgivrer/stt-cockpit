@@ -136,6 +136,7 @@ Chaque machine porte un UUID unique. Le runner le génère à son premier démar
 1. `RG_31_06` Un admin génère un jeton d’enrôlement et choisit, en option, l’utilisateur à qui rattacher la machine. Par défaut, aucun.
 2. `RG_31_07` Sur la machine, `runner enroll --cockpit <url> --token <jeton>` lit ou génère l’UUID, génère la paire de clés, puis envoie l’UUID et la clé publique.
 3. `RG_31_08` Le cockpit enregistre la machine sous cet UUID. Il refuse un UUID déjà connu qui se présente avec une autre clé, ce qui empêche une machine d’en usurper une autre.
+4. `RG_31_09` Avec un serveur embarqué dans l’application de bureau, le jeton est remis sous la forme d’un code `stt1.<jeton>.<empreinte>`. Sur la machine, `stt-runner --discover --join-token <code>` trouve le serveur sur le réseau local et n’accepte que le certificat de cette empreinte (RG\_37\_04, RG\_37\_05).
 
 ## Plusieurs utilisateurs
 
@@ -182,7 +183,7 @@ Ces tables complètent celles de l’onglet principal, où `runners` devient `ma
 
 ## Maquettes des écrans
 
-Les dix-huit écrans du cockpit, avec leur capture, sont dans l’onglet Maquettes des écrans. La [spec des écrans](ecrans/index.html) en détaille les repères et les règles codées de `RG_00` à `RG_18`.
+Les vingt et un écrans du cockpit et de son application de bureau, avec leur capture, sont dans l’onglet Maquettes des écrans. La [spec des écrans](ecrans/index.html) en détaille les repères et les règles codées de `RG_00` à `RG_19`, plus RG\_37 pour l’application de bureau.
 
 ## Questions ouvertes
 

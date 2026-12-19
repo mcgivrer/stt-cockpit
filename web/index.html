@@ -5,18 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>STT Cockpit · prototype</title>
 <meta name="claude:search" content="Prototype cliquable du cockpit STT, une console sombre pour piloter une équipe de personas IA par projet, avec une planète procédurale de STT sur l’écran de connexion. On s’y connecte ou s’y enregistre, on choisit un projet, on discute avec les personas dans un fil qui affiche Markdown, diagrammes, formules et tableaux de bord, on ouvre les documents produits dans une visionneuse, on répond aux cartes de décision et de revue, on suit les notifications, les tâches, les worktrees et le dépôt git du projet, la consommation et les budgets, et on configure personas, machines, releases et accès.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&family=IBM+Plex+Mono:wght@400;600&family=Fira+Code:wght@400;600&family=Atkinson+Hyperlegible:wght@400;700&family=Source+Serif+4:wght@400;600&display=swap">
+<link rel="stylesheet" href="vendor/fonts.css">
 <link rel="stylesheet" href="app.css">
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
 <body>
 <div id="app"><div class="boot" id="boot">Chargement du cockpit STT…</div></div>
-<script src="https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.prod.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/js-yaml@4.1.0/dist/js-yaml.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/lib/marked.umd.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js"></script>
+<!-- Bibliothèques livrées avec l'interface (scripts/vendor-web.mjs) : rien n'est chargé d'Internet. -->
+<script src="vendor/vue.global.prod.js"></script>
+<script src="vendor/js-yaml.min.js"></script>
+<script src="vendor/marked.umd.js"></script>
+<script src="vendor/purify.min.js"></script>
 <script src="data.js"></script>
 <script src="repo.js"></script>
 <script src="rich.js"></script>
