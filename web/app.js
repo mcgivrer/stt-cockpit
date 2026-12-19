@@ -808,6 +808,135 @@ const app = createApp({
     }
     const projLabel = id => store.projects.find(p => p.id === id)?.name || id;
     addEventListener('click', () => { notifOpen.value = false; modeOpen.value = false; });
+
+    // ---- palette de commandes (Ctrl+K, ⌘K sur Mac) ----
+    const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+    const paletteKey = isMac ? '⌘K' : 'Ctrl K';
+    const palette = reactive({ open: false, q: '', i: 0 });
+    if (!store.ui.recentCmds) store.ui.recentCmds = {};
+    const intent = kind => { store.ui.intent = { kind, at: Date.now() }; };
+    const projTab = (t, hash = 'projet') => () => { store.ui.projTab = t; go(hash); };
+    const commands = computed(() => {
+      const u = me.value; if (!u) return [];
+      const c = [];
+      const add = (group, id, label, icon, run, o = {}) => c.push({ group, id, label, icon, run, hint: o.hint || '', kw: o.kw || '', on: !!o.on });
+      // Aller à
+      add('Aller à', 'go-accueil', 'Accueil', 'home', () => go('accueil'), { kw: 'sujets début' });
+      add('Aller à', 'go-projets', 'Projets', 'folder', () => go('projets'), { kw: 'liste dépôts' });
+      if (curProj.value) {
+        add('Aller à', 'go-apercu', `${projName.value} · Aperçu`, 'folder', projTab('apercu'), { kw: 'projet vue ensemble' });
+        add('Aller à', 'go-ptaches', `${projName.value} · Tâches`, 'tasks', projTab('taches'), { kw: 'projet kanban lots' });
+        add('Aller à', 'go-worktrees', `${projName.value} · Worktrees`, 'branch', projTab('worktrees'), { kw: 'projet branches personas git' });
+        add('Aller à', 'go-explorer', `${projName.value} · Explorateur du dépôt`, 'git', projTab('explorer'), { kw: 'projet fichiers code arbre' });
+      }
+      add('Aller à', 'go-equipe', 'Équipe', 'team', () => go('equipe'), { kw: 'fils conversations personas messages' });
+      add('Aller à', 'go-taches', 'Tâches', 'tasks', () => go('taches'), { kw: 'kanban lots' });
+      add('Aller à', 'go-conso', 'Consommation', 'usage', () => go('consommation'), { kw: 'tokens coût usage budget' });
+      add('Aller à', 'go-compte', 'Mon compte', 'personas', () => go('compte'), { kw: 'profil préférences mot de passe avatar' });
+      if (isAdmin.value) {
+        add('Aller à', 'go-machines', 'Machines', 'machines', () => go('machines'), { kw: 'runners parc enrôlement' });
+        add('Aller à', 'go-personas', 'Personas', 'personas', () => go('personas'), { kw: 'configuration fiches équipe' });
+        add('Aller à', 'go-releases', 'Releases des runners', 'release', () => go('releases'), { kw: 'versions mise à jour déploiement' });
+        add('Aller à', 'go-acces', 'Utilisateurs et accès', 'lock', () => go('acces'), { kw: 'comptes rôles invitations demandes' });
+      }
+      // Créer
+      if (projs.value.length) add('Créer', 'new-sujet', 'Nouveau sujet', 'plus', () => { intent('nouveau-sujet'); go('accueil'); }, { kw: 'besoin cadrer demande' });
+      const ld = curProj.value && lead(curProj.value);
+      if (ld) add('Créer', 'new-demande', `Nouvelle demande à ${ld.prenom}`, 'thread', () => { store.ui.thread[u.id] = threadKey(u.id, ld.id, curProj.value); go('equipe'); }, { kw: 'plan cheffe de projet' });
+      if (['admin', 'superviseur'].includes(u.role)) add('Créer', 'new-projet', 'Nouveau projet', 'folder', () => { intent('nouveau-projet'); go('projets'); }, { kw: 'dépôt git' });
+      if (isAdmin.value) add('Créer', 'new-persona', 'Nouvelle persona', 'personas', () => { store.ui.editId = null; go('persona'); }, { kw: 'fiche agent' });
+      // Parler à
+      if (curProj.value) {
+        for (const p of teamOf(curProj.value)) add('Parler à', 'fil-' + p.id, `${p.prenom} · ${p.role}`, 'thread', () => { store.ui.thread[u.id] = threadKey(u.id, p.id, curProj.value); go('equipe'); }, { kw: 'fil conversation persona ' + p.id });
+        add('Parler à', 'fil-reunion', 'Fil de réunion du projet', 'team', () => { store.ui.thread[u.id] = reunionKey(curProj.value); go('equipe'); }, { kw: 'commun équipe' });
+      }
+      // Projet courant
+      for (const p of projs.value.filter(x => x.id !== curProj.value)) add('Projet courant', 'proj-' + p.id, `Passer au projet ${p.name}`, 'folder', () => setProject(p.id), { kw: 'changer basculer ' + p.id });
+      // Affichage
+      for (const m of UI_MODES) add('Affichage', 'theme-' + m.id, `Thème ${m.label.toLowerCase()}`, m.icon, () => { u.prefs.theme = m.id; }, { kw: { clair: 'light jour', sombre: 'dark nuit', systeme: 'auto appareil os' }[m.id], on: uiMode.value.id === m.id });
+      add('Affichage', 'menu', 'Afficher ou masquer le menu', 'menu', () => { drawer.value = !drawer.value; }, { kw: 'navigation latéral' });
+      // Notifications
+      add('Notifications', 'notifs', 'Ouvrir les notifications', 'bell', () => { notifOpen.value = true; }, { hint: unreadN.value ? `${unreadN.value} non lue${unreadN.value > 1 ? 's' : ''}` : '', kw: 'cloche alertes' });
+      if (unreadN.value) add('Notifications', 'notifs-lues', 'Tout marquer comme lu', 'check', readAll, { kw: 'notifications' });
+      // Compte
+      if (pwa.manifest && !pwa.standalone) add('Compte', 'install', 'Installer l’application', 'install', installApp, { kw: 'pwa bureau' });
+      add('Compte', 'about', 'À propos', 'info', () => { aboutOpen.value = true; }, { kw: 'version aide' });
+      for (const x of store.users.filter(y => y.status === 'actif' && y.id !== u.id)) add('Compte', 'as-' + x.id, `Se connecter en tant que ${x.name}`, 'personas', () => switchTo(x), { hint: 'démo', kw: 'changer de compte ' + ROLES[x.role] });
+      add('Compte', 'logout', 'Se déconnecter', 'logout', logout, { kw: 'quitter sortir' });
+      add('Démo', 'reset', 'Réinitialiser la démo', 'reset', resetDemo, { kw: 'remise à zéro données' });
+      return c;
+    });
+    // Recherche approximative : chaque mot doit apparaître (sans accents) ; un début de mot ou le libellé pèsent plus ;
+    // à défaut, les lettres dans l'ordre (« cnsm » trouve Consommation).
+    function score(cmd, words) {
+      const label = norm(cmd.label), hay = `${label} ${norm(cmd.group)} ${norm(cmd.kw)}`;
+      let sc = 0;
+      for (const w of words) {
+        const i = hay.indexOf(w);
+        if (i < 0) return 0;
+        sc += (i < label.length ? 3 : 1) + (i === 0 || hay[i - 1] === ' ' ? 2 : 0);
+      }
+      return sc;
+    }
+    function subseq(label, q) { let j = 0; for (const ch of norm(label)) if (ch === q[j]) j++; return j === q.length; }
+    const shown = computed(() => {
+      const q = norm(palette.q);
+      const all = commands.value;
+      if (!q) {
+        const rec = (store.ui.recentCmds[me.value?.id] || []).map(id => all.find(x => x.id === id)).filter(Boolean).slice(0, 5);
+        return [...rec.map(x => ({ ...x, group: 'Récentes' })), ...all];
+      }
+      const words = q.split(/\s+/).filter(Boolean);
+      let hits = all.map(x => ({ x, s: score(x, words) })).filter(h => h.s > 0);
+      if (!hits.length && words.length === 1) hits = all.filter(x => subseq(x.label, words[0])).map(x => ({ x, s: 1 }));
+      return hits.sort((a, b) => b.s - a.s).map(h => h.x);
+    });
+    // Groupes dans l'ordre d'apparition, pour l'affichage ; l'index global sert à la sélection.
+    const paletteGroups = computed(() => {
+      const out = []; let n = 0;
+      for (const cmd of shown.value) {
+        let g = out.find(x => x.name === cmd.group);
+        if (!g || out[out.length - 1] !== g) { g = { name: cmd.group, items: [] }; out.push(g); }
+        g.items.push({ ...cmd, n: n++ });
+      }
+      return out;
+    });
+    let paletteReturn = null;
+    function openPalette() {
+      if (!me.value) return;
+      paletteReturn = document.activeElement;
+      Object.assign(palette, { open: true, q: '', i: 0 });
+      notifOpen.value = false; modeOpen.value = false; userMenu.value = false;
+      nextTick(() => document.getElementById('cmdk-input')?.focus());
+    }
+    function closePalette() { palette.open = false; nextTick(() => paletteReturn?.focus?.()); }
+    function runCmd(cmd) {
+      if (!cmd) return;
+      const uid = me.value.id, rec = (store.ui.recentCmds[uid] || []).filter(id => id !== cmd.id);
+      store.ui.recentCmds[uid] = [cmd.id, ...rec].slice(0, 8);
+      palette.open = false; paletteReturn = null;
+      cmd.run();
+    }
+    watch(() => palette.q, () => { palette.i = 0; });
+    function paletteKeyDown(e) {
+      const n = shown.value.length;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault(); if (!n) return;
+        palette.i = (palette.i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+        nextTick(() => document.getElementById('cmdk-opt-' + palette.i)?.scrollIntoView({ block: 'nearest' }));
+      } else if (e.key === 'Home' && e.ctrlKey) { e.preventDefault(); palette.i = 0; }
+      else if (e.key === 'End' && e.ctrlKey) { e.preventDefault(); palette.i = Math.max(0, n - 1); }
+      else if (e.key === 'Enter') { e.preventDefault(); runCmd(shown.value[palette.i]); }
+      else if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
+      else if (e.key === 'Tab') e.preventDefault(); // le focus reste dans la palette
+    }
+    addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        if (!me.value) return;
+        e.preventDefault();
+        palette.open ? closePalette() : openPalette();
+      }
+    });
     function switchTo(u) { store.session = u.id; userMenu.value = false; u.seen = 'à l’instant'; toast(`Connecté en tant que ${u.name}.`); if (u.role !== 'admin' && ADMIN.includes(route.value)) go('accueil'); }
     function resetDemo() {
       dialog.value = { title: 'Réinitialiser la démo', text: 'Toutes les données de ce prototype dans ce navigateur reviennent à la configuration par défaut : personas, fils, machines et comptes.', ok: 'Réinitialiser', danger: true,
@@ -835,7 +964,7 @@ const app = createApp({
       if (v === 'compte') return rg(screenUi.compteSec);
       return SCREEN_RG[v] ? rg(SCREEN_RG[v]) : '';
     });
-    return { UI_MODES, modeOpen, uiMode, modeTitle, toggleModes, setUiMode, modeKey, uiTheme, pwa, installApp, applyUpdate, installHelp, aboutOpen, screenCode, mySujets, notifOpen, nTab, unreadN, shownNotifs, readAll, openNotif, projLabel, relTime, projs, curProj, projName, needsProj, setProject, openTasks, lot, lateMachines, store, route, go, drawer, userMenu, dialog, me, isAdmin, view, crumbs, meter, logout, switchTo, resetDemo, toasts, ai, SVG, LOGO, fmtTok, fmtDur, active };
+    return { palette, paletteKey, paletteGroups, shown, openPalette, closePalette, runCmd, paletteKeyDown, UI_MODES, modeOpen, uiMode, modeTitle, toggleModes, setUiMode, modeKey, uiTheme, pwa, installApp, applyUpdate, installHelp, aboutOpen, screenCode, mySujets, notifOpen, nTab, unreadN, shownNotifs, readAll, openNotif, projLabel, relTime, projs, curProj, projName, needsProj, setProject, openTasks, lot, lateMachines, store, route, go, drawer, userMenu, dialog, me, isAdmin, view, crumbs, meter, logout, switchTo, resetDemo, toasts, ai, SVG, LOGO, fmtTok, fmtDur, active };
   },
   template: `
 <login-screen v-if="!me"/>
@@ -882,6 +1011,7 @@ const app = createApp({
       <div class="crumb">{{ crumbs[view][0] }}<b>{{ view==='projet' ? projName : crumbs[view][1] }}</b></div>
       <div class="meter" title="Totaux de l’équipe aujourd’hui"><span>Aujourd’hui</span><span><b>{{ fmtTok(meter.tokens) }}</b> tokens</span><span><b>{{ fmtDur(meter.machineMs) }}</b> machine</span><span><b>{{ fmtDur(meter.humanMs) }}</b> humain</span></div>
       <div class="row nw claude-tools" style="margin-left:auto;gap:6px"><claude-people></claude-people><claude-comment></claude-comment><claude-share></claude-share></div>
+      <button class="btn ghost cmdk-btn" @click.stop="openPalette" :title="'Toutes les commandes (' + paletteKey + ')'" :aria-label="'Toutes les commandes, raccourci ' + paletteKey" aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" v-html="SVG.search"></svg><span class="cmdk-label">Commandes</span><kbd>{{ paletteKey }}</kbd></button>
       <div class="menu-wrap">
         <button class="btn ghost mode-pick" @click.stop="toggleModes" :aria-expanded="modeOpen" aria-haspopup="menu" :aria-label="modeTitle" :title="modeTitle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" v-html="SVG[uiMode.icon]"></svg><svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" v-html="SVG.caret"></svg></button>
         <div v-if="modeOpen" class="menu modes" role="menu" aria-label="Thème d’affichage" @click.stop @keydown="modeKey">
@@ -941,6 +1071,25 @@ const app = createApp({
   </section>
 </div>
 <confirm-dialog v-if="dialog" :d="dialog" @close="dialog=null"/>
+<div v-if="palette.open" class="cmdk-bg" @mousedown.self="closePalette">
+  <div class="cmdk" role="dialog" aria-modal="true" aria-label="Commandes">
+    <div class="cmdk-in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" v-html="SVG.search"></svg>
+      <input id="cmdk-input" v-model="palette.q" @keydown="paletteKeyDown" placeholder="Commande, écran, persona…" autocomplete="off" spellcheck="false"
+        role="combobox" aria-expanded="true" aria-controls="cmdk-list" aria-autocomplete="list" :aria-activedescendant="shown.length ? 'cmdk-opt-' + palette.i : null" aria-label="Rechercher une commande">
+      <kbd>Échap</kbd></div>
+    <div id="cmdk-list" class="cmdk-list" role="listbox" aria-label="Commandes">
+      <template v-for="g in paletteGroups" :key="g.name + g.items[0].n">
+        <div class="cmdk-g" role="presentation">{{ g.name }}</div>
+        <div v-for="c in g.items" :key="g.name + c.id" :id="'cmdk-opt-' + c.n" class="cmdk-o" :class="{sel: c.n===palette.i}" role="option" :aria-selected="String(c.n===palette.i)" @mousemove="palette.i=c.n" @click="runCmd(c)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" v-html="SVG[c.icon] || SVG.chev"></svg>
+          <span class="cmdk-l">{{ c.label }}</span><span v-if="c.hint" class="cmdk-h">{{ c.hint }}</span><svg v-if="c.on" class="cmdk-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-label="actif" v-html="SVG.check"></svg>
+        </div>
+      </template>
+      <div v-if="!shown.length" class="empty">Aucune commande ne correspond à « {{ palette.q }} ».</div>
+    </div>
+    <div class="cmdk-f"><span><kbd>↑</kbd><kbd>↓</kbd> choisir</span><span><kbd>Entrée</kbd> lancer</span><span><kbd>{{ paletteKey }}</kbd> ouvrir ou fermer</span></div>
+  </div>
+</div>
 <div v-if="screenCode" class="rgcode" aria-hidden="true">{{ screenCode }}</div>
 <div v-if="pwa.update" class="pwa-bar" role="status"><span>Une nouvelle version de STT Cockpit est prête.</span><button class="btn sm primary" @click="applyUpdate">Recharger</button></div>
 <div v-else-if="pwa.manifest && !pwa.online" class="pwa-bar off" role="status"><span>Hors ligne : le cockpit continue avec les données de cet appareil.</span></div>
@@ -1311,6 +1460,8 @@ app.component('home-view', {
       Object.assign(nf, { project: f.proj || curProjId() || projs.value[0]?.id || '', titre: '', desc: '', prio: 'normale', assignee: f.who !== 'moi' && f.who !== 'tous' ? f.who : u.id });
       Object.keys(nErr).forEach(k => delete nErr[k]); creating.value = true;
     }
+    // Palette de commandes : « Nouveau sujet » ouvre la création en arrivant sur l'accueil.
+    watch(() => store.ui.intent, i => { if (i?.kind === 'nouveau-sujet' && projs.value.length) { store.ui.intent = null; openNew(); } }, { immediate: true });
     const nPr = computed(() => store.projects.find(p => p.id === nf.project));
     const nPeople = computed(() => assignables(nPr.value, u));
     const nCanAssign = computed(() => !!nPr.value && canManage(nPr.value, u));
@@ -2298,6 +2449,7 @@ app.component('projects-view', {
     const vis = computed(() => visibleProjects(me.value));
     const list = computed(() => vis.value.filter(p => p.status === tab.value && (!q.value || norm(p.name + ' ' + p.id + ' ' + p.desc).includes(norm(q.value)))));
     const canCreate = computed(() => ['admin', 'superviseur'].includes(me.value.role));
+    watch(() => store.ui.intent, i => { if (i?.kind === 'nouveau-projet' && canCreate.value) { store.ui.intent = null; form.value = 'new'; } }, { immediate: true });
     const scope = computed(() => ({ admin: 'Tu vois tous les projets du cockpit.', superviseur: 'Tu vois les projets que tu supervises et ceux dont tu es membre ; tu gères les tiens.', user: 'Tu vois les projets dont tu es membre.' })[me.value.role]);
     const user = id => store.users.find(u => u.id === id);
     function open(p) { setProject(p.id); location.hash = 'projet'; }
