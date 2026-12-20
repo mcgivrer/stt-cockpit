@@ -196,9 +196,12 @@ Les runners se mettent à jour seuls depuis l'écran Releases des runners. Une �
 `desktop/` demande WebKitGTK sous Linux (`libwebkit2gtk-4.1-dev`) ; elle est donc hors du workspace Cargo racine.
 
 ```sh
-npm run desktop:prepare                  # serveur regroupé + Node embarqué pour cette machine
-cd desktop/src-tauri && cargo tauri dev  # ou cargo tauri build (outil tauri-cli 2)
+bash scripts/setup-desktop-linux.sh      # Debian, Ubuntu ou WSL : prérequis, npm install, Node embarqué
+npm run desktop:dev                      # l'application en développement
+npm run desktop:build                    # paquet .deb
 ```
+
+Ailleurs : `npm run desktop:prepare` (serveur regroupé et Node embarqué pour cette machine), puis `npx tauri dev` ou `npx tauri build`. Détails, WSL compris, dans `docs/desktop.md`.
 
 Elle lance le serveur elle-même (Node en sidecar), peut l'ouvrir au réseau local en HTTPS avec un certificat épinglé par les runners, l'annonce en mDNS et demande au système l'ouverture du pare-feu. Une icône dans la barre d'état dit qu'elle tourne et ce qui s'y passe (tâches en cours, runner hors ligne) ; son menu ouvre un runner ou une tâche, et fermer la fenêtre la laisse dans la barre. Elle se met à jour seule (canaux stable et canary, installation quand on la quitte). Une version se publie en poussant une étiquette `app-v<version>` ; secrets à remplir et procédure dans `docs/desktop.md`.
 

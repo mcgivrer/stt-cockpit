@@ -26,6 +26,37 @@ cd desktop/src-tauri && cargo tauri build
 
 Le script télécharge l'archive de `nodejs.org/dist/v<version>/`, vérifie sa somme dans `SHASUMS256.txt` et n'en garde que l'exécutable. Cibles connues : Windows x64/arm64, macOS x64/arm64, Linux x64/arm64. `binaries/` et `resources/` ne sont pas versionnés.
 
+## Poste de construction Linux, WSL compris
+
+Sur Debian ou Ubuntu (22.04 ou plus récent), et sous Windows dans WSL 2 avec Ubuntu :
+
+```sh
+bash scripts/setup-desktop-linux.sh            # prérequis, npm install, Node embarqué
+bash scripts/setup-desktop-linux.sh --build    # et le paquet .deb
+```
+
+Le script n'installe que ce qui manque, et peut se relancer :
+
+- **Paquets système** (sudo) : WebKitGTK 4.1, compilateur, `libayatana-appindicator3-dev` (le paquet `.deb` déclare cette dépendance pour l'icône de la barre d'état), `patchelf` et `xdg-utils` pour l'AppImage.
+- **Node** : la version de `.nvmrc` avec nvm, à côté du Node du système, qui reste en place.
+- **Rust** : stable, avec rustup.
+
+Il lance ensuite `npm install` et `npm run desktop:prepare`. Sans accès à nodejs.org, le sidecar prend une copie du Node local. Ensuite :
+
+```sh
+npm run desktop:dev      # application en développement
+npm run desktop:build    # paquet .deb, sans les artefacts de mise à jour (desktop/src-tauri/tauri.local.json)
+```
+
+Sous WSL :
+
+- **Dépôt** : le cloner dans WSL (`~/…`) plutôt que sur le disque Windows (`/mnt/c/…`), où npm et cargo sont bien plus lents.
+- **Fenêtre** : elle s'ouvre sous Windows grâce à WSLg. Si elle reste blanche, lancer `WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run desktop:dev`.
+- **Barre d'état** : WSLg n'a pas d'hôte pour l'icône, donc fermer la fenêtre quitte l'application.
+- **Réseau local** : les runners des autres machines ne joignent le serveur embarqué qu'en réseau miroir (`networkingMode=mirrored` dans `%UserProfile%\.wslconfig`).
+
+L'installeur Windows (NSIS) se construit sous Windows, pas dans WSL : prérequis Build Tools C++ de Visual Studio, Rust MSVC, Node 22 ; la CI le fait à chaque publication.
+
 ## Démarrage du serveur embarqué
 
 La page d'accueil (`desktop/ui/index.html`) propose « Serveur sur cette machine » quand Node et le serveur regroupé sont présents. Options, mémorisées : **Ouvrir au réseau local** et **Démarrer au lancement de l'application**.
