@@ -81,6 +81,11 @@ export class Repos {
     }
   }
 
+  /** Une branche vient d'être poussée (fin d'une tâche) : le prochain accès relit le dépôt, sans attendre les 30 s. */
+  stale(p: Project): void {
+    this.fetched.delete(p.id);
+  }
+
   /** Après une fusion : le prochain accès relit le dépôt. */
   async refresh(p: Project): Promise<void> {
     await this.ensure(p, true);
@@ -92,6 +97,17 @@ export class Repos {
       return await text(dir, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
     } catch {
       throw new Problem(404, 'not_found', `Branche ou commit introuvable : ${ref}.`);
+    }
+  }
+
+  /** Comme `commit`, mais une référence absente fait relire le dépôt une fois : une tâche vient peut-être de pousser sa branche. */
+  private async resolve(p: Project, dir: string, ref: string): Promise<string> {
+    try {
+      return await this.commit(dir, ref);
+    } catch (e) {
+      if (!(e instanceof Problem) || e.status !== 404 || Date.now() - (this.fetched.get(p.id) ?? 0) < 2_000) throw e;
+      await this.ensure(p, true);
+      return this.commit(dir, ref);
     }
   }
 
@@ -110,7 +126,7 @@ export class Repos {
   async tree(p: Project, ref: string | undefined, path: string | undefined): Promise<{ ref: string; commit: string; path: string; entries: TreeEntry[] }> {
     const dir = await this.ensure(p);
     const r = ref || p.main_branch;
-    const commit = await this.commit(dir, r);
+    const commit = await this.resolve(p, dir, r);
     const at = cleanPath(path);
     let out: string;
     try {
@@ -134,7 +150,7 @@ export class Repos {
   async file(p: Project, ref: string | undefined, path: string | undefined): Promise<{ ref: string; commit: string; path: string; size: number; binary: boolean; truncated: boolean; content: string | null }> {
     const dir = await this.ensure(p);
     const r = ref || p.main_branch;
-    const commit = await this.commit(dir, r);
+    const commit = await this.resolve(p, dir, r);
     const at = cleanPath(path);
     if (!at) throw new Problem(400, 'invalid', 'Chemin de fichier attendu.');
     let size: number;
@@ -155,7 +171,7 @@ export class Repos {
   async diff(p: Project, branch: string): Promise<{ base: string; head: string; files: Array<{ path: string; status: string }>; patch: string; truncated: boolean }> {
     const dir = await this.ensure(p);
     const main = await this.commit(dir, p.main_branch);
-    const head = await this.commit(dir, branch);
+    const head = await this.resolve(p, dir, branch);
     const base = await text(dir, ['merge-base', main, head]).catch(() => main);
     const files = (await text(dir, ['diff', '--name-status', '-z', base, head]))
       .split('\0')

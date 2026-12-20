@@ -140,7 +140,7 @@ export class Runs {
   threadSummary(t: ThreadRow): ThreadRow & { messages: number; last_at: number | null; active_runs: unknown[] } {
     const m = this.db.prepare('SELECT COUNT(*) AS n, MAX(created_at) AS last FROM messages WHERE thread_id = ?').get(t.id) as { n: number; last: number | null };
     const active = this.db
-      .prepare("SELECT id, persona_id, user_id, status, effort, task_id, created_at, started_at FROM runs WHERE thread_id = ? AND status IN ('queued','running') ORDER BY created_at")
+      .prepare("SELECT id, persona_id, user_id, status, effort, task_id, machine_uuid, created_at, started_at FROM runs WHERE thread_id = ? AND status IN ('queued','running') ORDER BY created_at")
       .all(t.id) as unknown[];
     return { ...t, messages: m.n, last_at: m.last, active_runs: active };
   }

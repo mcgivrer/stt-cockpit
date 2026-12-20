@@ -177,6 +177,31 @@ describe('lots S2b et S3 : sortie structurée, branches et fusion', () => {
     await runner.start('camille', 'Rapport de fin de tâche T3').then((x) => runner.end(x.run_id, 'ok'));
   });
 
+  it('RG_25_08 : un membre renvoie une tâche relue en reprise ; elle repart sur sa branche, puis sa revue repasse', async () => {
+    const t = await byCode('T2');
+    assert.equal((await api(`/api/v1/tasks/${t.id}/review`, { token: tok.eve, body: { action: 'rework', note: 'x' } })).status, 404);
+    assert.equal((await api(`/api/v1/tasks/${t.id}/review`, { token: tok.ana, body: { action: 'rework', note: '  ' } })).status, 400);
+    const r = await api(`/api/v1/tasks/${t.id}/review`, { token: tok.ana, body: { action: 'rework', note: 'Gère le cas du fichier vide.' } });
+    assert.equal(r.status, 200);
+    assert.match(r.json.task.feedback, /^Reprise demandée par Ana : Gère le cas du fichier vide\./);
+    const again = await runner.start('lea', 'Gère le cas du fichier vide');
+    assert.equal(again.workspace.key, t2.workspace.key, 'même worktree');
+    assert.equal(again.workspace.branch, t2.workspace.branch, 'même branche');
+    const running = await byCode('T2');
+    assert.deepEqual([running.status, running.merge_state, running.run_machine], ['en-cours', null, '44444444-4444-4444-8444-444444444444']);
+    assert.equal((await byCode('T3')).status, 'a-faire', 'la revue repassera');
+    assert.match((await lastMsg(t.thread_id)).text, /Reprise demandée par Ana/);
+    // Corrections livrées : la revue repart, approuve, et la tâche attend de nouveau la validation humaine.
+    runner.end(again.run_id, '', { structured: report('T2'), git: FakeRunner.git({ branch: t2.workspace.branch, commits: 2, files: ['src/b.rs'] }) });
+    const rev = await runner.start('remi');
+    runner.end(rev.run_id, '', { structured: report('T3', 'done', { verdict: 'approved', findings: [] }) });
+    await sleep(150);
+    const after = await byCode('T2');
+    assert.deepEqual([after.status, after.merge_state, after.run_machine], ['en-revue', 'revue-approuvee', null]);
+    // Comptes rendus de la cheffe de projet sur T2 et T3 : rendus, pour libérer les places du runner.
+    for (const code of ['T2', 'T3']) await runner.start('camille', `Rapport de fin de tâche ${code}`).then((x) => runner.end(x.run_id, 'ok'));
+  });
+
   it('RG_33_12 : un membre valide la revue, le superviseur fusionne ; RG_33_08 : un conflit part en résolution', async () => {
     const t = await byCode('T2');
     assert.equal((await api(`/api/v1/tasks/${t.id}/review`, { token: tok.eve, body: {} })).status, 404);

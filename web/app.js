@@ -413,11 +413,14 @@ function toast(text, kind = '') { const t = { id: Math.random(), text, kind }; t
 const SRVX = window.STTServer || null;
 const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
 /** État des fils (W2) : fils connus par id, id par clé du prototype, exécutions en cours, projets chargés, consommation, fichiers lus. */
-function srvThreadState() { return { threads: {}, keys: {}, runs: {}, loaded: {}, asked: {}, usage: null, files: {} }; }
+function srvThreadState() { return { threads: {}, keys: {}, runs: {}, loaded: {}, asked: {}, msgs: {}, usage: null, files: {} }; }
 const SRV_UI = 'stt-cockpit-serveur-v1';
 /** Écrans branchés sur le serveur ; les autres attendent la suite du lot W. */
-const SRV_WIRED = ['accueil', 'equipe'];
-const SRV_TASK = { 'a-faire': 'a-faire', prete: 'a-faire', 'en-cours': 'en-cours', 'en-revue': 'revue', terminee: 'fait', bloquee: 'echec', echec: 'echec', annulee: 'annule' };
+const SRV_WIRED = ['accueil', 'equipe', 'taches'];
+const SRV_TASK = { 'a-faire': 'a-faire', prete: 'a-faire', 'en-cours': 'en-cours', 'en-revue': 'revue', terminee: 'fait', bloquee: 'bloquee', echec: 'echec', annulee: 'annule' };
+/** État de la demande de fusion d'une tâche (S3), pour le kanban et sa fiche. */
+const SRV_MERGE = { ouverte: ['revue ouverte', 'warn'], 'revue-approuvee': ['relue, à valider', 'warn'], 'revue-validee': ['revue validée, fusion attendue', 'warn'],
+  'a-fusionner': ['fusion demandée', 'warn'], 'en-cours': ['fusion en cours', 'warn'], fusionnee: ['fusionnée', 'off'], conflit: ['conflit', 'bad'], 'tests-ko': ['vérification en échec', 'bad'], erreur: ['erreur de fusion', 'bad'] };
 const SRV_PLAN = { proposee: 'propose', validee: 'en-cours', refusee: 'refuse', remplacee: 'remplacee' };
 const SRV_ACCESS = { 'read-only': 'lecture', 'docs-only': 'docs', write: 'ecriture' };
 const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
@@ -585,7 +588,11 @@ function srvEvent(ev) {
       break;
     case 'run.event': srvRunEvent(ev); break;
     case 'card.answered': srvAnswered(ev.message_id, ev.card, ev.answer); break;
-    case 'task.updated': SRV.tasks[ev.task.id] = ev.task; break;
+    case 'task.updated':
+      srvPutTask(ev.task, true);
+      // Tâche d'un lot pas encore connu (plan qui vient d'être validé) : le kanban du projet est relu.
+      if (!SRV.lots[ev.task.lot_id]) srvBoardSoon(ev.task.project_id);
+      break;
     case 'machine.updated': if (ev.machine) srvUpsert(SRV.machines, ev.machine, 'uuid'); break;
     case 'persona.updated': srvUpsert(store.personas, srvPersona(ev.persona)); break;
     case 'notification.created': {
@@ -621,13 +628,21 @@ async function srvHistory(s) {
 }
 
 // ---- fils de l'équipe (W2) ----
-// Un fil du serveur prend la clé du prototype : `<projet>/reunion`, `<projet>/<compte>:<persona>`, et `#<sujet>` en plus
-// pour un cadrage. Les fils d'exécution des tâches (W3) et ceux des autres comptes (qu'un admin peut lire) n'y sont pas.
+// Un fil du serveur prend la clé du prototype : `<projet>/reunion`, `<projet>/<compte>:<persona>`, avec `#<sujet>` en plus
+// pour un cadrage, ou `#t-<fil>` pour le fil d'exécution d'une tâche. Les fils des autres comptes (qu'un admin peut lire)
+// n'y sont pas.
 function srvThreadKey(t) {
   if (!t?.project_id) return null;
   if (t.kind === 'reunion') return `${t.project_id}/reunion`;
-  if (t.kind === 'tache' || t.user_id !== store.session || !t.persona_id) return null;
-  return `${t.project_id}/${t.user_id}:${t.persona_id}` + (t.kind === 'cadrage' && t.sujet_id ? '#' + t.sujet_id : '');
+  if (t.user_id !== store.session || !t.persona_id) return null;
+  return `${t.project_id}/${t.user_id}:${t.persona_id}` + (t.kind === 'cadrage' && t.sujet_id ? '#' + t.sujet_id : t.kind === 'tache' ? '#t-' + t.id : '');
+}
+const isTaskKey = k => String(k).includes('#t-');
+/** Tâche dont c'est le fil d'exécution (la plus récente, si une relance a gardé le fil). */
+function srvTaskOfKey(k) {
+  if (!SRV.on || !isTaskKey(k)) return null;
+  const id = SRV.keys[k];
+  return id ? Object.values(SRV.tasks).filter(t => t.thread_id === id).sort((a, b) => b.updated_at - a.updated_at)[0] || null : null;
 }
 const srvKeyOf = id => srvThreadKey(SRV.threads[id]);
 function srvAddThread(t) {
@@ -692,7 +707,8 @@ async function srvLoadThreads(pid, force = false) {
   SRV.loaded[pid] = 'chargement';
   try {
     const r = await SRVX.api(`/projects/${pid}/threads`);
-    const shown = r.threads.filter(t => srvAddThread(t));
+    // Les fils d'exécution des tâches, nombreux, ne sont lus qu'à leur ouverture.
+    const shown = r.threads.filter(t => srvAddThread(t) && t.kind !== 'tache');
     await Promise.all(shown.map(t => srvLoadMessages(t.id)));
     SRV.loaded[pid] = 'ok';
   } catch (e) {
@@ -704,6 +720,7 @@ async function srvLoadMessages(id) {
   const key = srvKeyOf(id);
   if (!key) return;
   const r = await SRVX.api(`/threads/${id}/messages`);
+  SRV.msgs[id] = true;
   const th = thread(key);
   const live = Object.values(SRV.runs).filter(x => x.thread_id === id).map(srvStream);
   th.msgs.splice(0, th.msgs.length, ...r.messages.map(x => reactive(srvMsg(x))), ...live.map(x => reactive(x)));
@@ -734,7 +751,7 @@ function srvRun(r) {
   if (live && srvEnded.has(r.id)) return;
   if (!live) srvEnded.add(r.id);
   const prev = SRV.runs[r.id];
-  if (live) SRV.runs[r.id] = Object.assign(prev || { live: '' }, { id: r.id, thread_id: r.thread_id || prev?.thread_id, persona_id: r.persona_id, user_id: r.user_id, status: r.status, created_at: r.created_at, started_at: r.started_at, task_id: r.task_id });
+  if (live) SRV.runs[r.id] = Object.assign(prev || { live: '' }, { id: r.id, thread_id: r.thread_id || prev?.thread_id, persona_id: r.persona_id, user_id: r.user_id, status: r.status, created_at: r.created_at, started_at: r.started_at, task_id: r.task_id, machine_uuid: r.machine_uuid || prev?.machine_uuid || null });
   else delete SRV.runs[r.id];
   const key = srvKeyOf(r.thread_id || prev?.thread_id);
   if (!key) return;
@@ -802,6 +819,47 @@ function srvFile(proj, branch, path) {
       .catch(() => { SRV.files[k] = null; });
   }
   return SRV.files[k];
+}
+
+// ---- tâches (W3) ----
+/** Garde la version la plus récente d'une tâche : la réponse d'une requête arrive parfois après l'événement qui la suit. */
+function srvPutTask(t, event = false) {
+  const cur = SRV.tasks[t.id];
+  if (!cur || t.updated_at > cur.updated_at || (event && t.updated_at === cur.updated_at)) SRV.tasks[t.id] = t;
+}
+async function srvLoadBoard(pid) {
+  try {
+    const board = await SRVX.api(`/projects/${pid}/tasks`);
+    for (const l of board.lots) SRV.lots[l.id] = l;
+    for (const t of board.tasks) srvPutTask(t, true);
+  } catch (e) { /* le kanban garde ce qu'il a */ }
+}
+const srvBoardTimers = {};
+function srvBoardSoon(pid) { if (!srvBoardTimers[pid]) srvBoardTimers[pid] = setTimeout(() => { delete srvBoardTimers[pid]; srvLoadBoard(pid); }, 300); }
+/** Tâche du serveur dans la forme du kanban du prototype : `{ id, t, lot, uid }`, plus `srv`, la tâche telle quelle. */
+function srvTaskView(x) {
+  const P_ = P(x.assignee), who = P_?.prenom || x.assignee, deps = x.deps.map(id => SRV.tasks[id]).filter(Boolean);
+  const waiting = deps.filter(d => d.status !== 'terminee' && !(d.status === 'en-revue' && P(d.assignee)?.reviewer === x.assignee));
+  const hist = [{ at: x.created_at, s: 'créée', by: x.created_by ? uName(x.created_by) : 'Cockpit' }];
+  if (x.started_at) hist.push({ at: x.started_at, s: 'en-cours', by: who + (x.attempts > 1 ? ` · tentative ${x.attempts}` : '') });
+  if (x.ended_at && x.status !== 'en-cours') hist.push({ at: x.ended_at, s: SRV_TASK[x.status] || x.status, by: who });
+  if (x.merged_at) hist.push({ at: x.merged_at, s: 'fusionnée', by: x.merged_by ? uName(x.merged_by) : 'Cockpit' });
+  const machine = x.run_machine || SRV.runs[x.run_id]?.machine_uuid || (x.status === 'en-cours' ? null : x.wt_machine);
+  return { id: x.id, lot: SRV.lots[x.lot_id]?.title || 'Lot', uid: x.created_by, srv: x, t: {
+    id: x.id, code: x.code, titre: x.title, brief: x.brief, persona: x.assignee, status: SRV_TASK[x.status] || 'a-faire', effort: x.effort, project: x.project_id,
+    est: x.estimate_human_h ? Math.round(x.estimate_human_h * 60) : 0, tokens: x.usage?.tokens || 0, ms: x.usage?.machine_ms || 0, machine: machine ? srvMachineName(machine) : null,
+    direct: x.origin === 'direct', history: hist.sort((a, b) => a.at - b.at),
+    wait: x.status === 'prete' ? 'prête' : x.status === 'a-faire' && waiting.length ? 'attend ' + waiting.map(d => d.code).join(', ') : '',
+  } };
+}
+function srvBranch(x) {
+  if (!x.branch) return null;
+  return { proj: x.project_id, branch: x.branch, merged: x.merge_state === 'fusionnee', files: x.files || [], commits: x.commits || 0, ms: x.merge_state, note: x.merge_note,
+    wt: { machine: x.wt_machine ? srvMachineName(x.wt_machine) : '', path: x.wt_key } };
+}
+/** Diff d'une branche, en lignes colorées comme celles de l'explorateur. */
+function srvDiffLines(patch) {
+  return String(patch || '').split('\n').map(s => ({ s, c: /^(diff |index |\+\+\+ |--- |new file|deleted file|similarity|rename )/.test(s) ? 'meta' : s.startsWith('@@') ? 'hunk' : s.startsWith('+') ? 'add' : s.startsWith('-') ? 'del' : '' }));
 }
 
 const clock = ref(Date.now());
@@ -1443,7 +1501,7 @@ const app = createApp({
       <b>Serveur</b>
       <span class="mono">{{ SRV.info.name }} {{ SRV.info.version }}</span>
       <span class="srv-live" :class="SRV.live"><span class="dot"></span>{{ SRV.live==='en-ligne' ? 'en direct' : SRV.live==='reconnexion' ? 'reconnexion…' : SRV.live==='connexion' ? 'connexion…' : 'hors connexion' }}</span>
-      <span class="help" style="margin:0">Branchés : connexion, accueil, notifications, fils de l’équipe. Les autres écrans suivent dans le lot W.</span>
+      <span class="help" style="margin:0">Branchés : connexion, accueil, notifications, fils de l’équipe, tâches. Les autres écrans suivent dans le lot W.</span>
     </div>
     <div v-else class="foot">
       <b>Prototype</b>
@@ -1924,7 +1982,7 @@ app.component('srv-pending', {
   template: `<div class="srv-wait">
   <h1 class="h1">{{ name }}</h1>
   <div class="card pad">
-    <p class="t2" style="margin:0">Cet écran n’est pas encore branché sur le serveur. Le lot W branche l’interface écran par écran : la connexion, l’accueil, les notifications et les fils de l’équipe sont faits ; viennent ensuite les projets, les tâches et le reste. D’ici là, la démo du prototype, ouverte hors serveur, le montre avec des données fictives.</p>
+    <p class="t2" style="margin:0">Cet écran n’est pas encore branché sur le serveur. Le lot W branche l’interface écran par écran : la connexion, l’accueil, les notifications, les fils de l’équipe et les tâches sont faits ; viennent ensuite les projets, les personas, les machines et le reste. D’ici là, la démo du prototype, ouverte hors serveur, le montre avec des données fictives.</p>
     <p style="margin:14px 0 0"><a class="btn" href="#accueil">Revenir à l’accueil</a></p>
   </div>
 </div>`,
@@ -2160,12 +2218,17 @@ app.component('team-view', {
     const curP = computed(() => curPid.value && P(curPid.value));
     const curS = computed(() => (isR.value ? null : sujetOfKey(cur.value)));
     const curSInfo = computed(() => curS.value && sujetInfo(curS.value));
+    // Fil d'exécution d'une tâche (mode serveur) : lu à l'ouverture, en lecture seule (la persona y travaille).
+    const curT = computed(() => srvTaskOfKey(cur.value));
+    watch(cur, k => { const id = SRV.on && SRV.keys[k]; if (id && !SRV.msgs[id]) srvLoadMessages(id).catch(() => {}); }, { immediate: true });
+    function openTaskCard(t) { setProject(t.project_id); store.ui.openTask = t.id; location.hash = 'taches'; }
     const msgs = computed(() => thread(cur.value).msgs);
     const team = computed(() => teamOf(proj.value));
     const myThreads = computed(() => {
-      const keys = Object.keys(store.threads).filter(k => k.startsWith(proj.value + '/' + uid.value + ':') && store.threads[k].msgs.length);
+      // Fils d'exécution des tâches (mode serveur) : listés seulement quand on en ouvre un, depuis la fiche d'une tâche.
+      const keys = Object.keys(store.threads).filter(k => k.startsWith(proj.value + '/' + uid.value + ':') && store.threads[k].msgs.length && (!isTaskKey(k) || k === cur.value));
       if (!isR.value && !keys.includes(cur.value)) keys.push(cur.value);
-      return keys.map(k => ({ key: k, p: P(pidOfKey(k)), s: sujetOfKey(k) })).filter(x => x.p);
+      return keys.map(k => ({ key: k, p: P(pidOfKey(k)), s: sujetOfKey(k), tk: srvTaskOfKey(k) })).filter(x => x.p);
     });
     const unread = k => (store.threads[k]?.msgs.length || 0) > (store.threads[k]?.read?.[uid.value] || 0);
     watch([cur, () => msgs.value.length], () => { const t = thread(cur.value); t.read[uid.value] = t.msgs.length; if (SRV.on) srvMarkRead(cur.value); }, { immediate: true });
@@ -2266,7 +2329,7 @@ app.component('team-view', {
     const meUser = computed(() => store.users.find(u => u.id === uid.value));
     const myVars = computed(() => ptVars(promptTheme(meUser.value)));
     const timeStr = t => new Date(t).toLocaleTimeString(LOCALE[meUser.value?.prefs?.lang] || 'fr-FR', { hour: '2-digit', minute: '2-digit' });
-    return { SRV, curS, curSInfo, SUJET_ST, tall, open_, CLAMP, viewer, mp, richMsg, hasBlocks, viewMsg, viewDoc, cardAct, proj, RK, isR, meUser, myVars, store, cur, curP, msgs, team, myThreads, unread, mine, pending, run, runFor, stateOf, open, stop, author, parts, msgBox, plan, validate, refuse, goPlan, P: P_, ENGINES, clock, fmtTok, fmtDur, timeStr, SVG };
+    return { SRV, curT, openTaskCard, ST_LABEL, SRV_TASK, curS, curSInfo, SUJET_ST, tall, open_, CLAMP, viewer, mp, richMsg, hasBlocks, viewMsg, viewDoc, cardAct, proj, RK, isR, meUser, myVars, store, cur, curP, msgs, team, myThreads, unread, mine, pending, run, runFor, stateOf, open, stop, author, parts, msgBox, plan, validate, refuse, goPlan, P: P_, ENGINES, clock, fmtTok, fmtDur, timeStr, SVG };
   },
   template: `<div class="team" :class="{viewing: !!viewer}">
   <div class="card team-list" aria-label="Équipe">
@@ -2285,12 +2348,13 @@ app.component('team-view', {
       <div style="min-width:0;flex:1">
         <h3>{{ curP ? curP.prenom : 'Réunion' }}</h3>
         <div class="meta" v-if="curS">Cadrage du sujet · {{ curS.titre }}</div>
+        <div class="meta" v-else-if="curT">Fil d’exécution · {{ curT.code }} · {{ curT.title }}</div>
         <div class="meta" v-else-if="curP">Fil privé · {{ store.users.find(u=>u.id===store.session).name.split(' ')[0] }} ↔ {{ curP.prenom }} · {{ ENGINES[curP.engine].label }} · {{ curP.effort }}</div>
         <div class="meta" v-else>Fil partagé du projet · visible par ses membres</div>
       </div>
       <select class="input thread-pick" style="width:auto;max-width:42%;min-height:36px;font-size:14px" v-model="cur" aria-label="Changer de fil">
         <option :value="RK"># Réunion</option>
-        <option v-for="t in myThreads" :key="t.key" :value="t.key">{{ t.p.prenom }}{{ t.s ? ' · sujet : ' + t.s.titre.slice(0, 28) : '' }}</option>
+        <option v-for="t in myThreads" :key="t.key" :value="t.key">{{ t.p.prenom }}{{ t.s ? ' · sujet : ' + t.s.titre.slice(0, 28) : t.tk ? ' · tâche ' + t.tk.code : '' }}</option>
         <option v-for="p in team.filter(p => !myThreads.some(t => t.p.id===p.id && !t.s))" :key="'n'+p.id" :value="proj + '/' + store.session + ':' + p.id">{{ p.prenom }} (nouveau)</option>
       </select>
       <template v-if="run">
@@ -2298,6 +2362,7 @@ app.component('team-view', {
         <button class="btn sm danger" @click="stop" title="Arrêter l’exécution"><svg viewBox="0 0 24 24" fill="currentColor" v-html="SVG.stop"></svg><span class="sr">Arrêter</span></button>
       </template>
     </div>
+    <div v-if="curT" class="sj-bar"><span class="badge" :class="{good: curT.status==='terminee', warn: ['en-cours','en-revue','bloquee'].includes(curT.status), bad: curT.status==='echec'}"><span class="dot"></span>{{ ST_LABEL[SRV_TASK[curT.status]] }}</span><span class="t2">{{ P(curT.assignee)?.prenom }} y travaille sur la tâche ; pour lui écrire, passe par son fil privé.</span><button class="btn sm ghost" @click="openTaskCard(curT)">Voir la tâche</button></div>
     <div v-if="curS" class="sj-bar"><span class="badge" :class="SUJET_ST[curSInfo.state][1]"><span class="dot"></span>{{ SUJET_ST[curSInfo.state][0] }}</span><span class="t2">Fil privé de cadrage : le plan que tu valides ici devient un lot rattaché au sujet.</span><a href="#accueil" class="btn sm ghost">Accueil</a></div>
     <div class="msgs" ref="msgBox" aria-live="polite">
       <div v-if="!msgs.length && SRV.on && SRV.loaded[proj] === 'chargement'" class="empty">Chargement des fils…</div>
@@ -2322,7 +2387,7 @@ app.component('team-view', {
               <div v-for="(t,i) in plan(m.plan).tasks" :key="i" class="task">
                 <p-icon v-if="P(t.persona)" :p="P(t.persona)" :size="28"/>
                 <div style="flex:1;min-width:0"><b>{{ t.titre }}</b><div class="muted" style="font-size:12.5px">{{ P(t.persona)?.prenom }} · effort {{ t.effort }} · ≈ {{ t.est }} min</div></div>
-                <span class="badge" :class="{good: t.status==='fait', warn: t.status==='en-cours' || t.status==='revue', bad: t.status==='echec'}">{{ {"a-faire":"à faire","en-cours":"en cours","revue":"en revue","fait":"fait","echec":"échec","annule":"annulée","ignoree":"ignorée"}[t.status] }}</span>
+                <span class="badge" :class="{good: t.status==='fait', warn: t.status==='en-cours' || t.status==='revue', bad: t.status==='echec'}">{{ {"a-faire":"à faire","en-cours":"en cours","revue":"en revue","fait":"fait","echec":"échec","bloquee":"bloquée","annule":"annulée","ignoree":"ignorée"}[t.status] }}</span>
               </div>
               <div class="acts" v-if="plan(m.plan).status==='propose'"><button class="btn sm primary" @click="validate(plan(m.plan))"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.check"></svg>Valider et distribuer</button><button class="btn sm ghost" @click="refuse(plan(m.plan))">Refuser</button></div>
               <div class="acts muted" v-else>{{ {"en-cours":"Distribution en cours…","termine":"Plan terminé.","refuse":"Plan refusé.","annule":"Plan annulé.","remplace":"Plan remplacé par une nouvelle proposition."}[plan(m.plan).status] }}</div>
@@ -2332,7 +2397,8 @@ app.component('team-view', {
         </div>
       </div>
     </div>
-    <chat-composer :thread="cur" :persona="curP"/>
+    <chat-composer v-if="!curT" :thread="cur" :persona="curP"/>
+    <div v-else class="composer-off help">Fil d’exécution en lecture seule : la tâche se pilote depuis sa fiche (relancer, reprise, revue).</div>
   </div>
   <doc-viewer v-if="viewer" :thread="cur"/>
   <aside class="side-panel" v-else>
@@ -2340,7 +2406,7 @@ app.component('team-view', {
       <b>Fils</b>
       <div style="margin-top:8px;display:grid;gap:2px">
         <button class="thr" :class="{on: isR, unread: !isR && unread(RK)}" @click="cur=RK"><span># Réunion</span><span class="muted" style="font-size:12px">partagé</span></button>
-        <button v-for="t in myThreads" :key="t.key" class="thr" :class="{on: cur===t.key, unread: cur!==t.key && unread(t.key)}" @click="cur=t.key"><span class="row nw" style="gap:8px;min-width:0"><p-icon :p="t.p" :size="22"/><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ t.p.prenom }}<template v-if="t.s"> · {{ t.s.titre }}</template></span></span><span class="muted" style="font-size:12px;flex:none">{{ t.s ? 'sujet' : 'privé' }}</span></button>
+        <button v-for="t in myThreads" :key="t.key" class="thr" :class="{on: cur===t.key, unread: cur!==t.key && unread(t.key)}" @click="cur=t.key"><span class="row nw" style="gap:8px;min-width:0"><p-icon :p="t.p" :size="22"/><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ t.p.prenom }}<template v-if="t.s"> · {{ t.s.titre }}</template><template v-else-if="t.tk"> · {{ t.tk.code }} {{ t.tk.title }}</template></span></span><span class="muted" style="font-size:12px;flex:none">{{ t.s ? 'sujet' : t.tk ? 'tâche' : 'privé' }}</span></button>
       </div>
     </div>
     <div class="card pad">
@@ -3283,9 +3349,10 @@ app.component('project-view', {
 
 /* ---------- tâches ---------- */
 const COLS = [['a-faire', 'À faire'], ['en-cours', 'En cours'], ['revue', 'En revue'], ['fait', 'Terminé'], ['bloque', 'Bloqué ou annulé']];
-const colOf = st => (['echec', 'annule', 'ignoree'].includes(st) ? 'bloque' : st);
-const ST_LABEL = { 'a-faire': 'à faire', 'en-cours': 'en cours', revue: 'en revue', fait: 'terminée', echec: 'échec', annule: 'annulée', ignoree: 'ignorée' };
+const colOf = st => (['echec', 'bloquee', 'annule', 'ignoree'].includes(st) ? 'bloque' : st);
+const ST_LABEL = { 'a-faire': 'à faire', 'en-cours': 'en cours', revue: 'en revue', fait: 'terminée', echec: 'échec', bloquee: 'bloquée', annule: 'annulée', ignoree: 'ignorée' };
 function allTasks(proj = curProjId()) {
+  if (SRV.on) return Object.values(SRV.tasks).filter(t => t.project_id === proj).map(srvTaskView);
   const own = store.tasks.filter(t => t.project === proj).map(t => ({ t, id: t.id, lot: t.lot, uid: t.uid }));
   const fromPlans = Object.values(store.plans).filter(pl => pl.project === proj && !['propose', 'refuse'].includes(pl.status))
     .flatMap(pl => pl.tasks.map((t, i) => ({ t, id: pl.id + ':' + i, lot: (pl.sujet ? 'Sujet · ' : 'Plan · ') + pl.objectif.slice(0, 48), uid: pl.uid, plan: pl })));
@@ -3332,7 +3399,45 @@ app.component('tasks-view', {
     const projId = computed(() => props.proj || curProjId());
     const projName = computed(() => store.projects.find(x => x.id === projId.value)?.name || '');
     const tasks = computed(() => allTasks(projId.value));
-    const br = w => taskBranch(w.t.project || w.plan?.project || projId.value, w.t.id);
+    const br = w => (w.srv ? srvBranch(w.srv) : taskBranch(w.t.project || w.plan?.project || projId.value, w.t.id));
+    // Mode serveur : les fils du projet sont lus pour « Ouvrir le fil » ; diff, reprise et relance propres à la fiche.
+    if (SRV.on) srvLoadThreads(projId.value);
+    const diff = ref(null), rw = reactive({ id: null, note: '' }), retryTo = ref('');
+    watch(open, () => { diff.value = null; rw.id = null; rw.note = ''; retryTo.value = ''; });
+    async function loadDiff(w) {
+      if (diff.value?.id === w.id) { diff.value = null; return; }
+      const r = await srvTry(() => SRVX.api(`/tasks/${w.id}/diff`));
+      if (r) diff.value = { id: w.id, files: r.files, lines: srvDiffLines(r.patch), truncated: r.truncated, base: r.main_branch };
+    }
+    const prOf = w => store.projects.find(x => x.id === (w.srv?.project_id || projId.value));
+    const threadKeyOf = w => (w.srv?.thread_id ? srvKeyOf(w.srv.thread_id) : null);
+    const canAct = w => !!w.srv && (canManage(prOf(w) || {}) || w.srv.created_by === store.session);
+    const canRetry = w => canAct(w) && w.srv.origin === 'plan' && ['echec', 'bloquee', 'annulee'].includes(w.srv.status);
+    const canClose = w => !!w.srv && canManage(prOf(w) || {}) && !['en-cours', 'terminee', 'annulee'].includes(w.srv.status);
+    const reviewable = w => w.srv?.status === 'en-revue' && [null, 'ouverte', 'revue-approuvee'].includes(w.srv.merge_state);
+    const depsOf = w => (w.srv?.deps || []).map(id => SRV.tasks[id]).filter(Boolean);
+    async function srvAct(w, a) {
+      const id = w.id, t = w.t, call = (path, body, ok) => srvTry(() => SRVX.api(`/tasks/${id}/${path}`, { body: body || {} }), ok).then(r => { if (r?.task) srvPutTask({ ...SRV.tasks[r.task.id], ...r.task }); return r; });
+      if (a === 'thread') { const k = threadKeyOf(w); if (k) { setProject(w.srv.project_id); store.ui.thread[store.session] = k; location.hash = 'equipe'; } return; }
+      if (a === 'retry') {
+        const to = retryTo.value && retryTo.value !== t.persona ? retryTo.value : undefined;
+        return call('retry', to ? { assignee: to } : {}, `${P(to || t.persona)?.prenom || 'La persona'} reprend « ${t.titre} ».`);
+      }
+      if (a === 'approve') {
+        const r = await call('review', { action: 'validate' });
+        if (r) toast(r.task.merge_state === 'revue-validee' ? 'Revue validée : le superviseur du projet fusionnera la branche.' : r.task.status === 'terminee' ? 'Revue validée : tâche terminée.' : 'Revue validée : fusion demandée.', 'good');
+        return;
+      }
+      if (a === 'merge') return call('merge', {}, 'Fusion demandée : une machine du parc la fait et vérifie le dépôt.');
+      if (a === 'rework') {
+        if (!rw.note.trim()) { toast('Dis ce qu’il faut corriger.', 'warn'); return; }
+        const r = await call('review', { action: 'rework', note: rw.note }, `Tâche renvoyée à ${P(t.persona)?.prenom || 'son autrice'} avec tes corrections.`);
+        if (r) { rw.id = null; rw.note = ''; }
+        return;
+      }
+      if (a === 'cancel') dialog.value = { title: 'Annuler la tâche', text: `« ${t.titre} » passe en Annulée. Une exécution en cours est arrêtée proprement.`, ok: 'Annuler la tâche', danger: true, run: () => call('cancel', {}, 'Tâche annulée.') };
+      if (a === 'close') dialog.value = { title: 'Clore la tâche à la main', text: `« ${t.titre} » passe en Terminée sans nouvelle exécution, par exemple après une vérification hors du cockpit.`, ok: 'Clore la tâche', run: () => call('close', {}, 'Tâche close.') };
+    }
     function exploreBranch(w) {
       const b = br(w); if (!b) return;
       store.ui.explore[b.proj] = { branch: b.merged ? 'main' : b.branch, path: b.files[0] || 'README.md' };
@@ -3345,8 +3450,9 @@ app.component('tasks-view', {
     const lotStats = computed(() => lots.value.map(l => { const ts = tasks.value.filter(w => w.lot === l && w.t.status !== 'annule'); const done = ts.filter(w => w.t.status === 'fait').length;
       const left = ts.filter(w => w.t.status !== 'fait').reduce((a, w) => a + (w.t.est || 0), 0); return { l, done, total: ts.length, left }; }));
     const cur = computed(() => tasks.value.find(w => w.id === open.value));
-    const canCancel = w => me.value.role === 'admin' || w.uid === store.session;
+    const canCancel = w => (w.srv ? canAct(w) : me.value.role === 'admin' || w.uid === store.session);
     function act(w, a) {
+      if (w.srv) return srvAct(w, a);
       const t = w.t, by = me.value.first || me.value.name;
       if (a === 'retry' && t.direct) { const p = P(t.persona); if (!p || p.status !== 'active') { toast('Persona archivée : la demande ne peut pas être relancée.', 'bad'); return; } runPersona(p, t.thread, t.brief, { effort: t.effort, retryOf: t }); toast(`${p.prenom} reprend la demande.`); }
       else if (a === 'start' || a === 'retry') { startTask(w, by); toast(`${P(t.persona)?.prenom} prend « ${t.titre} ».`); }
@@ -3362,10 +3468,11 @@ app.component('tasks-view', {
         run: () => { if (t.status === 'en-cours') runs[t.persona]?.ctrl?.abort(); t.status = 'annule'; logT(t, 'annule', by); } };
       else if (a === 'thread') { store.ui.thread[store.session] = threadKey(w.uid || store.session, t.persona, t.project || w.plan?.project); location.hash = 'equipe'; }
     }
-    const running = w => w.t.status === 'en-cours' && runs[w.t.persona];
+    const running = w => (w.srv ? (w.srv.status === 'en-cours' && w.srv.started_at ? { start: w.srv.started_at } : null) : w.t.status === 'en-cours' && runs[w.t.persona]);
     const fmtDate = t => new Date(t).toLocaleString(LOCALE[me.value.prefs.lang] || 'fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     const toLead = () => { store.ui.thread[store.session] = threadKey(store.session, lead()?.id || 'camille'); };
-    return { canMerge: w => { const b = br(w), pr = store.projects.find(x => x.id === (b?.proj || projId.value)); return !!(pr && canManage(pr)); }, projId, projName, br, exploreBranch, WT_STATE, toLead, store, lotF, pF, mine, q, open, dialog, tasks, lots, list, col, lotStats, cur, canCancel, act, running, fmtDate, COLS, ST_LABEL, P, active, teamOf, fmtTok, fmtDur, clock, SVG };
+    return { SRV, SRV_MERGE, SRV_TASK, diff, rw, retryTo, loadDiff, threadKeyOf, canRetry, canClose, reviewable, depsOf,
+      canMerge: w => { const b = br(w), pr = store.projects.find(x => x.id === (b?.proj || projId.value)); return !!(pr && canManage(pr)); }, projId, projName, br, exploreBranch, WT_STATE, toLead, store, lotF, pF, mine, q, open, dialog, tasks, lots, list, col, lotStats, cur, canCancel, act, running, fmtDate, COLS, ST_LABEL, P, active, teamOf, fmtTok, fmtDur, clock, SVG };
   },
   template: `<div :class="{embedded}">
   <div class="between" v-if="embedded" style="margin-top:16px"><p class="sub" style="margin:0">Kanban du projet : {{ tasks.length }} tâches, {{ tasks.filter(w=>w.t.status==='en-cours').length }} en cours, {{ tasks.filter(w=>w.t.status==='revue').length }} en revue. Chaque tâche lancée dans le projet y est rattachée : plans validés et demandes directes aux personas.</p>
@@ -3376,7 +3483,7 @@ app.component('tasks-view', {
     <button v-for="l in lotStats" :key="l.l" class="card lot" :class="{on: lotF===l.l}" @click="lotF = lotF===l.l ? '' : l.l" :aria-pressed="lotF===l.l">
       <span class="between nw"><b>{{ l.l }}</b><span class="muted nowrap">{{ l.done }} / {{ l.total }}</span></span>
       <span class="bar"><i :style="{width: (l.total ? l.done/l.total*100 : 0) + '%'}"></i></span>
-      <span class="help" style="margin:0">{{ l.left ? '≈ ' + (Math.round(l.left/6)/10).toString().replace('.', ',') + ' h de travail d’agent restant' : 'Lot terminé' }}</span>
+      <span class="help" style="margin:0">{{ l.left ? '≈ ' + (Math.round(l.left/6)/10).toString().replace('.', ',') + (SRV.on ? ' h de charge humaine estimée restante' : ' h de travail d’agent restant') : 'Lot terminé' }}</span>
     </button>
   </div>
   <div class="toolbar">
@@ -3394,8 +3501,9 @@ app.component('tasks-view', {
         <span class="row nw" style="gap:8px"><p-icon v-if="P(w.t.persona)" :p="P(w.t.persona)" :size="24"/><span class="t2" style="font-size:13px">{{ P(w.t.persona)?.prenom || w.t.persona }}</span><span class="grow"></span><span class="badge">{{ w.t.effort }}</span></span>
         <span class="row nw muted" style="gap:10px;font-size:12px"><span v-if="w.t.est">≈ {{ w.t.est }} min</span><span v-if="w.t.tokens">{{ fmtTok(w.t.tokens) }} tokens</span><span class="grow"></span>
           <span v-if="running(w)" class="badge good live"><span class="dot"></span>{{ Math.round((clock - running(w).start)/1000) }} s</span>
-          <span v-else-if="k==='bloque'" class="badge" :class="w.t.status==='echec' ? 'bad' : 'off'">{{ ST_LABEL[w.t.status] }}</span></span>
-        <span v-if="br(w)" class="tbr" :title="br(w).branch"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg><span class="mono ell">{{ br(w).branch.split('/').slice(2).join('/') || br(w).branch }}</span><span v-if="br(w).merged" class="badge off">fusionnée</span><span v-else-if="br(w).wt && br(w).wt.pr && br(w).wt.state==='revue'" class="badge warn">PR #{{ br(w).wt.pr }}</span></span>
+          <span v-else-if="k==='bloque'" class="badge" :class="w.t.status==='echec' ? 'bad' : w.t.status==='bloquee' ? 'warn' : 'off'">{{ ST_LABEL[w.t.status] }}</span>
+          <span v-else-if="w.t.wait" class="badge" :class="w.t.wait==='prête' ? 'info' : 'off'">{{ w.t.wait }}</span></span>
+        <span v-if="br(w)" class="tbr" :title="br(w).branch"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg><span class="mono ell">{{ br(w).branch.split('/').slice(2).join('/') || br(w).branch }}</span><span v-if="br(w).merged" class="badge off">fusionnée</span><span v-else-if="br(w).wt && br(w).wt.pr && br(w).wt.state==='revue'" class="badge warn">PR #{{ br(w).wt.pr }}</span><span v-else-if="br(w).ms" class="badge" :class="SRV_MERGE[br(w).ms][1]">{{ SRV_MERGE[br(w).ms][0] }}</span></span>
         <span class="lot-tag">{{ w.lot }}</span>
       </button>
       <p v-if="!col(k).length" class="empty" style="padding:14px 6px">Aucune tâche.</p>
@@ -3405,14 +3513,54 @@ app.component('tasks-view', {
     <div class="row" style="gap:8px"><span class="badge" :class="{good: cur.t.status==='fait', warn: cur.t.status==='revue' || cur.t.status==='en-cours', bad: cur.t.status==='echec'}"><span class="dot"></span>{{ ST_LABEL[cur.t.status] }}</span><span class="badge">{{ cur.lot }}</span><span class="badge">effort {{ cur.t.effort }}</span><span class="badge" v-if="cur.t.est">≈ {{ cur.t.est }} min</span><span class="badge" v-if="cur.t.direct">demande directe, hors plan</span></div>
     <div class="row nw" style="gap:10px"><p-icon v-if="P(cur.t.persona)" :p="P(cur.t.persona)" :size="40"/><div><b>{{ P(cur.t.persona)?.prenom }}</b> <span class="muted">· {{ P(cur.t.persona)?.role }}</span><div class="help" style="margin:0" v-if="P(cur.t.persona)?.reviewer">Relecture par {{ P(P(cur.t.persona).reviewer)?.prenom }}</div></div></div>
     <div><span class="label">Brief</span><p class="t2" style="margin:0;white-space:pre-wrap">{{ cur.t.brief || '—' }}</p></div>
+    <template v-if="cur.srv">
+      <div v-if="cur.srv.acceptance && cur.srv.acceptance.length"><span class="label">Critères d’acceptation</span><ul class="t2 srv-list"><li v-for="(a,i) in cur.srv.acceptance" :key="i">{{ a }}</li></ul></div>
+      <div v-if="depsOf(cur).length"><span class="label">Dépend de</span><div class="row" style="gap:6px;flex-wrap:wrap"><span v-for="d in depsOf(cur)" :key="d.id" class="badge" :class="{good: d.status==='terminee'}">{{ d.code }} · {{ ST_LABEL[SRV_TASK[d.status]] }}</span></div></div>
+      <div v-if="cur.srv.feedback" class="srv-fb" :class="cur.srv.status==='bloquee' || cur.srv.status==='echec' ? 'warn' : 'info'"><span class="label">{{ cur.srv.status==='bloquee' ? 'Pourquoi elle est bloquée' : cur.srv.status==='echec' ? 'Dernière erreur' : 'Corrections demandées' }}</span><p class="t2" style="margin:0;white-space:pre-wrap">{{ cur.srv.feedback }}</p></div>
+      <div v-if="cur.srv.report"><span class="label">Rapport de fin de tâche</span><p class="t2" style="margin:0;white-space:pre-wrap">{{ cur.srv.report.summary }}</p>
+        <ul v-if="(cur.srv.report.tests || []).length" class="t2 srv-list"><li v-for="(x,i) in cur.srv.report.tests" :key="i"><span class="mono">{{ x.command }}</span> : {{ {passed:'réussi', failed:'en échec', not_run:'non lancé'}[x.result] || x.result }}</li></ul>
+        <template v-if="(cur.srv.report.open_questions || []).length"><span class="label" style="margin-top:8px">Questions ouvertes</span><ul class="t2 srv-list"><li v-for="(x,i) in cur.srv.report.open_questions" :key="i">{{ x }}</li></ul></template></div>
+    </template>
     <div class="kpis"><div><small>Tokens</small><b>{{ fmtTok(cur.t.tokens || 0) }}</b></div><div><small>Temps machine</small><b>{{ fmtDur(cur.t.ms || 0) }}</b></div><div><small>Machine</small><b style="font-size:15px">{{ cur.t.machine || '—' }}</b></div></div>
-    <div v-if="br(cur)"><span class="label">Branche et worktree</span>
+    <div v-if="cur.srv && br(cur)"><span class="label">Branche et worktree</span>
+      <div class="mono ell">{{ br(cur).branch }}</div>
+      <div class="help" style="margin:0">{{ br(cur).commits }} commit{{ br(cur).commits > 1 ? 's' : '' }} · {{ br(cur).files.length }} fichier{{ br(cur).files.length > 1 ? 's' : '' }}<template v-if="br(cur).wt.path"> · worktree {{ br(cur).wt.path }}</template><template v-if="br(cur).wt.machine"> sur {{ br(cur).wt.machine }}</template>
+        <template v-if="br(cur).ms"> · <span class="badge" :class="SRV_MERGE[br(cur).ms][1]">{{ SRV_MERGE[br(cur).ms][0] }}</span></template></div>
+      <pre v-if="br(cur).note" class="srv-note">{{ br(cur).note }}</pre>
+      <button v-if="br(cur).commits" class="btn sm" style="margin-top:8px" @click="loadDiff(cur)" :aria-expanded="!!(diff && diff.id===cur.id)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg>{{ diff && diff.id===cur.id ? 'Masquer les changements' : 'Voir les changements' }}</button>
+      <div v-if="diff && diff.id===cur.id" class="srv-diff">
+        <div class="help" style="margin:8px 0 6px">Depuis le départ de la branche, par rapport à {{ diff.base }} :</div>
+        <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px"><span v-for="f in diff.files" :key="f.path" class="badge mono" :class="{good: f.status==='A', bad: f.status==='D'}">{{ f.status }} {{ f.path }}</span></div>
+        <div class="code"><div v-for="(l,i) in diff.lines" :key="i" class="ln" :class="l.c"><span class="s">{{ l.s }}</span></div></div>
+        <p v-if="diff.truncated" class="help">Diff tronqué à 200 Ko.</p>
+      </div>
+    </div>
+    <div v-else-if="cur.srv && !['a-faire','annule'].includes(cur.t.status)"><span class="label">Branche et worktree</span><p class="help" style="margin:0">{{ cur.t.direct ? 'Demande directe : la réponse reste dans le fil, sans livrable commité.' : 'Persona en lecture seule : pas de branche, son travail est dans son rapport et son fil.' }}</p></div>
+    <div v-if="cur.srv && canRetry(cur)"><label class="label" for="tk-retry">Relancer avec</label>
+      <select id="tk-retry" class="input" style="width:auto" v-model="retryTo"><option value="">{{ P(cur.t.persona)?.prenom || cur.t.persona }} (même persona, même fil)</option><option v-for="p in teamOf(cur.srv.project_id).filter(p => p.id !== cur.t.persona)" :key="p.id" :value="p.id">{{ p.prenom }} · {{ p.role }}</option></select></div>
+    <div v-if="cur.srv && rw.id===cur.id"><label class="label" for="tk-rework">Ce qu’il faut corriger</label>
+      <textarea id="tk-rework" class="input" rows="4" v-model="rw.note" placeholder="Ce qui ne va pas, ce que tu attends à la place"></textarea>
+      <div class="help">{{ P(cur.t.persona)?.prenom }} reprend la tâche sur la même branche, avec tes corrections ; la revue repassera ensuite.</div></div>
+    <div v-if="br(cur) && !cur.srv"><span class="label">Branche et worktree</span>
       <div class="between nw" style="gap:10px;flex-wrap:wrap"><div style="min-width:0"><div class="mono ell">{{ br(cur).branch }}</div><div class="help" style="margin:0">{{ br(cur).merged ? 'Fusionnée dans la branche principale' : (br(cur).wt ? (WT_STATE[br(cur).wt.state]?.[0] || br(cur).wt.state) + (br(cur).wt.pr ? ' · PR #' + br(cur).wt.pr : '') + ' · ' + br(cur).wt.machine + ' · ' + br(cur).wt.path : '') }} · {{ br(cur).commits }} commit(s)</div></div>
         <button class="btn sm" @click="exploreBranch(cur)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg>Explorer la branche</button></div></div>
-    <div v-else-if="!['a-faire','annule','ignoree'].includes(cur.t.status)"><span class="label">Branche et worktree</span><p class="help" style="margin:0">{{ cur.t.direct ? 'Demande directe : la réponse reste dans le fil, sans livrable commité.' : 'Pas encore de commit pour cette tâche.' }}</p></div>
+    <div v-else-if="!cur.srv && !['a-faire','annule','ignoree'].includes(cur.t.status)"><span class="label">Branche et worktree</span><p class="help" style="margin:0">{{ cur.t.direct ? 'Demande directe : la réponse reste dans le fil, sans livrable commité.' : 'Pas encore de commit pour cette tâche.' }}</p></div>
     <div v-if="cur.t.history && cur.t.history.length"><span class="label">Historique</span>
       <div class="hist"><div v-for="(h,i) in cur.t.history" :key="i" class="row nw" style="gap:10px"><span class="mono muted nowrap">{{ fmtDate(h.at) }}</span><span class="badge">{{ ST_LABEL[h.s] || h.s }}</span><span class="t2">{{ h.by }}</span></div></div></div>
-    <template #foot>
+    <template #foot v-if="cur.srv">
+      <button v-if="threadKeyOf(cur)" class="btn ghost" @click="act(cur, 'thread'); open=null"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" v-html="SVG.thread"></svg>Ouvrir le fil</button>
+      <button v-if="canRetry(cur)" class="btn primary" @click="act(cur, 'retry')">Relancer</button>
+      <template v-if="reviewable(cur)">
+        <button v-if="rw.id!==cur.id" class="btn" @click="rw.id = cur.id">Demander une reprise</button>
+        <button v-else class="btn" @click="act(cur, 'rework')">Envoyer en reprise</button>
+        <button class="btn primary" @click="act(cur, 'approve')">{{ cur.srv.commits && canMerge(cur) ? 'Valider et fusionner' : 'Valider la revue' }}</button>
+      </template>
+      <button v-else-if="cur.srv.status==='en-revue' && cur.srv.merge_state==='revue-validee' && canMerge(cur)" class="btn primary" @click="act(cur, 'merge')">Fusionner</button>
+      <button v-else-if="cur.srv.status==='en-revue' && ['conflit','tests-ko','erreur'].includes(cur.srv.merge_state) && canMerge(cur)" class="btn primary" @click="act(cur, 'merge')">Relancer la fusion</button>
+      <button v-if="canClose(cur)" class="btn" @click="act(cur, 'close')">Clore à la main</button>
+      <button v-if="!['terminee','annulee'].includes(cur.srv.status) && canCancel(cur)" class="btn danger" @click="act(cur, 'cancel')">Annuler la tâche</button>
+    </template>
+    <template #foot v-else>
       <button class="btn ghost" @click="act(cur, 'thread'); open=null"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" v-html="SVG.thread"></svg>Ouvrir le fil</button>
       <button v-if="cur.t.status==='a-faire'" class="btn primary" @click="act(cur, 'start')"><svg viewBox="0 0 24 24" fill="currentColor" v-html="SVG.play"></svg>Démarrer</button>
       <button v-if="cur.t.status==='echec'" class="btn primary" @click="act(cur, 'retry')">Relancer</button>
@@ -3923,8 +4071,13 @@ function myRunningTasks() {
 function traySnapshot() {
   const u = me_();
   if (!u) return { user: null, runners: [], tasks: [] };
-  // Mode serveur : les machines rattachées au compte ; les tâches viendront avec le branchement du kanban (lot W).
-  if (SRV.on) return { user: u.name, runners: SRV.machines.filter(m => m.owner_id === u.id).map(m => ({ id: m.uuid, name: m.name, online: !!m.online, busy: m.running || 0, slots: m.slots || 1 })), tasks: [] };
+  // Mode serveur : les machines rattachées au compte, et les tâches lancées par le compte qui tournent sur une machine.
+  if (SRV.on) {
+    const tasks = Object.values(SRV.tasks).filter(t => t.status === 'en-cours' && t.created_by === u.id)
+      .map(t => ({ t, m: t.run_machine || SRV.runs[t.run_id]?.machine_uuid })).filter(x => x.m);
+    return { user: u.name, runners: SRV.machines.filter(m => m.owner_id === u.id).map(m => ({ id: m.uuid, name: m.name, online: !!m.online, busy: m.running || 0, slots: m.slots || 1 })),
+      tasks: tasks.map(x => ({ id: x.t.id, title: x.t.title, runner: srvMachineName(x.m) })) };
+  }
   return {
     user: u.name,
     runners: store.machines.filter(m => m.owner === u.id).map(m => ({ id: m.uuid, name: m.name, online: !!m.online, busy: machineLoad(m), slots: m.slots })),
@@ -3936,6 +4089,8 @@ function openFromTray(kind, id) {
   const u = me_();
   if (!u || typeof id !== 'string') return;
   if (kind === 'runner') {
+    // Mode serveur : la fiche d'un runner viendra avec l'écran Machines ; d'ici là, l'écran (panneau d'attente).
+    if (SRV.on) { if (location.hash.slice(1) !== 'machines') location.hash = 'machines'; return; }
     if (store.machines.some(m => m.uuid === id)) runnerCard.value = id; else toast('Ce runner n’est plus dans le cockpit.', 'warn');
   } else if (kind === 'tache') {
     const proj = visibleProjects(u).find(p => allTasks(p.id).some(w => w.id === id));

@@ -73,6 +73,8 @@ class FakeRunner:
         self.inbox = []
         self.running = set()
         self.seq = {}
+        # Réponses automatiques : (prédicat sur run.start, fonction qui rend (texte, structured)) ; ces exécutions ne vont pas dans la boîte.
+        self.auto = []
         self.run(self._connect(base.replace('http', 'ws') + '/ws/runner', token, uuid, providers, slots))
 
     def run(self, coro, t=10):
@@ -103,6 +105,11 @@ class FakeRunner:
             if m['type'] == 'run.cancel' and m['run_id'] in self.running:
                 # Le vrai runner tue le CLI et rend la main : exécution interrompue.
                 await self.ws.send(json.dumps(self._ended(m['run_id'], '', 'cancelled')))
+            auto = next((f for p, f in self.auto if m['type'] == 'run.start' and p(m)), None)
+            if auto:
+                text, structured = auto(m)
+                await self.ws.send(json.dumps(self._ended(m['run_id'], text, 'done', structured)))
+                continue
             with self.lock:
                 self.inbox.append(m)
                 self.lock.notify_all()
@@ -126,14 +133,30 @@ class FakeRunner:
         n = self.seq[run_id] = self.seq.get(run_id, 0) + 1
         self.run(self.ws.send(json.dumps({'type': 'run.event', 'run_id': run_id, 'seq': n, 'kind': 'text', 'data': text})))
 
-    def _ended(self, run_id, text, status='done', structured=None):
+    def _ended(self, run_id, text, status='done', structured=None, git=None):
         self.running.discard(run_id)
         return {'type': 'run.ended', 'run_id': run_id, 'status': status, 'session_id': 's-' + run_id, 'text': text,
                 'usage': {'input': 1200, 'cached_input': 0, 'cache_write': 0, 'output': 300, 'reasoning': 0}, 'wall_ms': 4200, 'cost_usd': None,
-                'error': 'échec simulé' if status == 'error' else None, 'structured': structured, 'git': None}
+                'error': 'échec simulé' if status == 'error' else None, 'structured': structured, 'git': git}
 
-    def end(self, run_id, text, structured=None, status='done'):
-        self.run(self.ws.send(json.dumps(self._ended(run_id, text, status, structured))))
+    def end(self, run_id, text, structured=None, status='done', git=None):
+        self.run(self.ws.send(json.dumps(self._ended(run_id, text, status, structured, git))))
+
+    def report(self, run_id, code, git=None, review=None, status='done'):
+        """Fin d'une tâche de plan : rapport conforme en sortie structurée, et bilan git de l'exécution."""
+        rep = {'task_id': code, 'status': status, 'summary': f'{code} : livré.', 'files_changed': (git or {}).get('files', []),
+               'tests': [{'command': 'cargo test', 'result': 'passed', 'details': None}], 'decisions': [], 'open_questions': [], 'handoffs': [], 'next_steps': [], 'review': review}
+        self.end(run_id, json.dumps(rep), rep, 'done', git)
+
+    @staticmethod
+    def git(branch, files, commits=1, head='abc1234'):
+        return {'branch': branch, 'head': head, 'base': 'base000', 'commits': commits, 'files': files, 'committed': True, 'pushed': True, 'rejected': [], 'conflicts': [], 'error': None}
+
+    def merge_request(self, t=10):
+        return self.next(lambda m: m['type'] == 'merge.request', t)
+
+    def merge_result(self, req_id, status, head=None, conflicts=(), output=''):
+        self.run(self.ws.send(json.dumps({'type': 'merge.result', 'req_id': req_id, 'status': status, 'head': head, 'conflicts': list(conflicts), 'output': output})))
 
     def lead(self, run_id, reply, plan=None):
         """Réponse de la cheffe de projet en sortie structurée native : `reply` montré dans le fil, `plan` enregistré proposé."""

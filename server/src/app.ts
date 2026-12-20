@@ -286,9 +286,11 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   }));
   fastify.post<{ Params: { id: string } }>('/api/v1/tasks/:id/cancel', { preHandler: user }, async (req) => ({ task: work.cancel(req.user!, req.params.id) }));
   fastify.post<{ Params: { id: string } }>('/api/v1/tasks/:id/close', { preHandler: user }, async (req) => ({ task: work.close(req.user!, req.params.id) }));
-  // RG_33_12 : validation humaine de la revue ; RG_33_07 : fusion par le superviseur ou un admin.
-  fastify.post<{ Params: { id: string }; Body: { action?: string } }>('/api/v1/tasks/:id/review', { preHandler: user }, async (req) => {
-    if ((req.body?.action ?? 'validate') !== 'validate') throw new Problem(400, 'invalid', 'Action : validate.');
+  // RG_33_12 : validation humaine de la revue ; RG_25_08 : reprise demandée par un humain ; RG_33_07 : fusion par le superviseur ou un admin.
+  fastify.post<{ Params: { id: string }; Body: { action?: string; note?: string } }>('/api/v1/tasks/:id/review', { preHandler: user }, async (req) => {
+    const action = req.body?.action ?? 'validate';
+    if (action === 'rework') return { task: work.rework(req.user!, req.params.id, String(req.body?.note ?? '')) };
+    if (action !== 'validate') throw new Problem(400, 'invalid', 'Action : validate ou rework.');
     return { task: work.validateReview(req.user!, req.params.id) };
   });
   fastify.post<{ Params: { id: string } }>('/api/v1/tasks/:id/merge', { preHandler: user }, async (req) => ({ task: work.merge(req.user!, req.params.id) }));

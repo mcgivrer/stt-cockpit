@@ -129,6 +129,8 @@ export interface TaskRow {
   resolves: string | null;
 }
 
+export type TaskView = TaskRow & { usage: { runs: number; tokens: number; machine_ms: number; cost_usd: number }; run_machine: string | null };
+
 export type MergeState = 'ouverte' | 'revue-approuvee' | 'revue-validee' | 'a-fusionner' | 'en-cours' | 'fusionnee' | 'conflit' | 'tests-ko' | 'erreur';
 type MergeResult = Extract<RunnerToServer, { type: 'merge.result' }>;
 
@@ -305,13 +307,12 @@ export class Work {
   }
 
   /** Kanban du projet (RG_33_11) : lots et tâches, avec la consommation imputée. */
-  kanban(u: User, projectId: string): { lots: LotRow[]; tasks: Array<TaskRow & { usage: ReturnType<Work['usageOf']> }> } {
+  kanban(u: User, projectId: string): { lots: LotRow[]; tasks: TaskView[] } {
     const p = this.visibleProject(projectId, u);
     const lots = this.db.prepare('SELECT * FROM lots WHERE project_id = ? ORDER BY created_at').all(p.id) as unknown as LotRow[];
-    const tasks = (this.db.prepare('SELECT * FROM tasks WHERE project_id = ? ORDER BY created_at, rowid').all(p.id) as Array<Record<string, unknown>>).map((r) => {
-      const t = this.taskOf(r);
-      return { ...t, usage: this.usageOf(t.id) };
-    });
+    const tasks = (this.db.prepare('SELECT * FROM tasks WHERE project_id = ? ORDER BY created_at, rowid').all(p.id) as Array<Record<string, unknown>>).map((r) =>
+      this.view(this.taskOf(r)),
+    );
     return { lots, tasks };
   }
 
@@ -327,11 +328,17 @@ export class Work {
     return pl;
   }
 
-  getTask(u: User, id: string): TaskRow & { usage: ReturnType<Work['usageOf']> } {
+  getTask(u: User, id: string): TaskView {
     const t = this.task(id);
     if (!t) throw new Problem(404, 'not_found', 'Tâche introuvable.');
     this.visibleProject(t.project_id, u);
-    return { ...t, usage: this.usageOf(t.id) };
+    return this.view(t);
+  }
+
+  /** Ce que l'interface montre d'une tâche : sa consommation, et la machine de son exécution en cours. */
+  private view(t: TaskRow): TaskView {
+    const run = t.status === 'en-cours' && t.run_id ? this.runs.getRun(t.run_id) : null;
+    return { ...t, usage: this.usageOf(t.id), run_machine: run?.machine_uuid ?? null };
   }
 
   // ---- contexte de la cheffe de projet (RG_25_01) ---------------------------------------------------------------------------
@@ -639,7 +646,7 @@ export class Work {
     const t = this.task(id);
     if (!t) return;
     const p = this.projects.get(t.project_id);
-    if (p) this.hub.broadcast({ type: 'task.updated', task: { ...t, usage: this.usageOf(t.id) } }, { userIds: this.projects.audience(p) });
+    if (p) this.hub.broadcast({ type: 'task.updated', task: this.view(t) }, { userIds: this.projects.audience(p) });
   }
 
   private setTask(id: string, patch: Record<string, unknown>): TaskRow {
@@ -871,7 +878,8 @@ export class Work {
     ].join('\n');
     const run = this.runs.createRun(owner, threadId, persona, clampTo(persona, t.effort), prompt, t.id, 'report');
     this.setTask(t.id, { status: 'en-cours', thread_id: threadId, run_id: run.id, started_at: now(), attempts: t.attempts + 1 });
-    this.runs.dispatch(run.id);
+    // Partie sur une machine : le kanban la montre.
+    if (this.runs.dispatch(run.id)) this.announceTask(t.id);
   }
 
   /** RG_33_13 : une demande directe à une persona du projet (hors cheffe de projet) devient une tâche « Demandes directes ». */
@@ -921,6 +929,9 @@ export class Work {
     if (t.wt_key && run.machine_uuid) this.setTask(t.id, { wt_machine: run.machine_uuid });
     if (g) {
       this.setTask(t.id, { head: g.head, commits: g.commits, files: g.files });
+      // La branche poussée doit se lire tout de suite (diff de la revue, visionneuse).
+      const proj = g.pushed ? this.projects.get(t.project_id) : null;
+      if (proj) this.repos?.stale(proj);
       if (g.rejected.length) {
         this.runs.addMessage({ thread_id: run.thread_id, from_kind: 'system', from_id: null, run_id: run.id, text: `Modifications hors du périmètre de ${t.assignee}, annulées : ${g.rejected.join(', ')}.` });
       }
@@ -972,8 +983,11 @@ export class Work {
     for (const dep of t.deps.map((d) => this.task(d)!).filter((d) => d && d.status === 'en-revue' && this.isReviewOf(t, d))) {
       const verdict = report.review?.verdict;
       if (report.status === 'done' && (verdict === 'approved' || verdict === 'approved_with_comments')) {
-        // RG_33_12 : une branche relue attend la validation humaine de la revue, puis la fusion.
-        if (dep.commits > 0) this.setTask(dep.id, { merge_state: 'revue-approuvee' });
+        // RG_33_12 : une branche relue attend la validation humaine de la revue, puis la fusion. Une revue déjà validée
+        // par un humain pendant la relecture garde son état.
+        if (dep.commits > 0) {
+          if (!dep.merge_state || dep.merge_state === 'ouverte') this.setTask(dep.id, { merge_state: 'revue-approuvee' });
+        }
         else this.setTask(dep.id, { status: 'terminee' });
       } else if (verdict === 'changes_requested') {
         const findings = (report.review?.findings ?? []).map((f) => `- ${f.file}${f.line ? `:${f.line}` : ''} (${f.severity}) ${f.comment}${f.suggestion ? ` → ${f.suggestion}` : ''}`);
@@ -1012,6 +1026,33 @@ export class Work {
     const after = this.setTask(t.id, { merge_state: 'a-fusionner', review_ok_by: u.id, merged_by: u.id });
     this.requestMerge(after);
     return this.task(t.id)!;
+  }
+
+  /**
+   * RG_25_08 : une revue négative renvoie la tâche à son auteur avec les corrections demandées ; ici, celle d'un humain.
+   * La tâche repart (même branche, même fil, donc même session), et sa revue repassera une fois les corrections faites.
+   */
+  rework(u: User, id: string, note: string): TaskRow {
+    const t = this.task(id);
+    if (!t) throw new Problem(404, 'not_found', 'Tâche introuvable.');
+    const p = this.projects.writable(t.project_id, u);
+    if (!this.projects.canManage(p, u) && !this.isMember(p, u)) throw new Problem(404, 'not_found', 'Tâche introuvable.');
+    if (t.origin !== 'plan') throw new Problem(409, 'direct', 'Une demande directe se reprend en écrivant à nouveau dans son fil.');
+    if (t.status !== 'en-revue' || ['a-fusionner', 'en-cours', 'fusionnee'].includes(t.merge_state ?? '')) {
+      throw new Problem(409, 'state', 'Seule une tâche en revue, pas encore partie en fusion, se renvoie en reprise.');
+    }
+    const why = note.trim();
+    if (!why) throw new Problem(400, 'invalid', 'Dis ce qu’il faut corriger.');
+    if (why.length > 4000) throw new Problem(413, 'too_large', 'Corrections trop longues (4 000 caractères au plus).');
+    const feedback = `Reprise demandée par ${u.name} : ${why}`;
+    const after = this.setTask(t.id, { status: 'prete', feedback, merge_state: null, merge_note: null, review_ok_by: null, ended_at: null });
+    for (const r of this.db.prepare('SELECT id FROM tasks WHERE lot_id = ?').all(t.lot_id) as Array<{ id: string }>) {
+      const rt = this.task(r.id)!;
+      if (rt.deps.includes(t.id) && this.isReviewOf(rt, t) && rt.status === 'terminee') this.setTask(rt.id, { status: 'a-faire' });
+    }
+    this.note(t, feedback);
+    this.dispatch();
+    return this.task(after.id)!;
   }
 
   /** Le superviseur du projet ou un admin fusionne une branche relue, ou relance une fusion refusée (RG_33_07). */

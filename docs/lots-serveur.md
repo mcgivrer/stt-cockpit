@@ -13,7 +13,7 @@ Décision du 2026-12-19 : étendre d'abord le serveur aux objets du prototype (p
 | D | Serveur embarqué dans l'application de bureau : Node en sidecar, écoute sur le réseau local, ouverture des ports demandée à l'OS, annonce mDNS (`stt-runner --discover`), TLS auto-signé épinglé (empreinte dans le jeton d'enrôlement), interface hors ligne (`web/vendor`) | RG_37_01 à 09 | fait (Linux vérifié ; Windows et macOS à vérifier) |
 | D2 | Mise à jour automatique de l'application : publications GitHub (`latest.json` par canal), paquets signés, installation quand on quitte l'application, copie de la base, signature Apple et Windows, instance unique | RG_37_10 à 14, RG_37_54 | fait (chaîne vérifiée sous Linux ; workflow à lancer une première fois avec les secrets) |
 | D3 | Icône de la barre d'état : état d'un coup d'œil (repos, tâches en cours, runner hors ligne), menu des runners de l'utilisateur et des runners sur ses tâches, ouverture de la tâche ou du runner, fermer = cacher, Quitter | RG_37_55 à 59 | fait (vérifié sous Linux avec un hôte StatusNotifier ; Windows et macOS par la CI) |
-| W | Branchement du prototype sur l'API, écran par écran : W1 connexion (premier compte admin, session reprise, déconnexion), accueil et sujets, notifications ; puis fils de l'équipe (W2), projets, tâches, personas, machines, consommation, comptes | RG_30_13, RG_25_01 (réunion), RG_21_01, RG_25_03 | en cours : W1 et W2 faits |
+| W | Branchement du prototype sur l'API, écran par écran : W1 connexion (premier compte admin, session reprise, déconnexion), accueil et sujets, notifications ; puis fils de l'équipe (W2), projets, tâches, personas, machines, consommation, comptes | RG_30_13, RG_25_01 (réunion), RG_21_01, RG_25_03, RG_25_08, RG_25_09, RG_33_07, RG_33_12, RG_37_57 | en cours : W1, W2 et W3 faits |
 
 Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTasks()`) sont branchés par S2 sur les tables `lots` et `tasks`.
 
@@ -51,6 +51,16 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 - **Fusion en attente** : sans machine qui a git, la fusion attend ; elle repart à la connexion d'un runner, y compris si la machine qui la faisait a disparu.
 - **Dépôts locaux** : `STT_ALLOW_FILE_REPOS=1` accepte `file:///…` pour les tests et le poste unique (serveur embarqué, lot D).
 - **Protocole v2** : un runner v1 est refusé avec la consigne de se mettre à jour.
+
+## Décisions prises en W3
+
+- **Kanban et fiches branchés** : lots, tâches, colonnes et filtres viennent du serveur et suivent ses événements ; une tâche d'un lot inconnu (plan tout juste validé) fait relire le kanban du projet. « À faire » dit si la tâche est prête ou ce qu'elle attend ; « Bloqué ou annulé » distingue l'échec, la tâche bloquée et l'annulation. La charge des lots est l'estimation humaine du plan.
+- **Fiche d'une tâche** : critères d'acceptation, dépendances, corrections demandées ou raison du blocage, rapport de fin de tâche (tests, questions ouvertes), branche, worktree, état de la fusion et sa note (conflits, sortie de la vérification), diff de la branche (`/tasks/:id/diff`), historique tiré des dates de la tâche. Les gestes sont ceux du serveur : relancer (avec une autre persona au besoin, RG_25_09), valider la revue (membre) ou valider et fusionner (superviseur, admin), fusionner une revue validée, relancer une fusion refusée, demander une reprise avec des corrections, annuler, clore à la main (superviseur, admin). « Démarrer » n'existe plus : une tâche prête part d'elle-même.
+- **Reprise demandée par un humain** (RG_25_08, ajout au serveur) : `POST /tasks/:id/review {action: "rework", note}`. La tâche repart (même branche, même fil, donc même session) avec les corrections dans son prompt, et sa tâche de revue repassera. Une approbation de la persona relectrice qui arrive après la validation humaine ne la défait plus.
+- **Fil d'exécution d'une tâche** : il s'ouvre depuis la fiche (« Ouvrir le fil ») dans l'écran Équipe, en lecture seule ; il n'est listé parmi les fils que tant qu'il est ouvert, et ses messages ne sont lus qu'à l'ouverture. Seul le compte qui a lancé la tâche le voit, comme le serveur le veut.
+- **Ordre des réponses** : la réponse d'une requête arrive parfois après l'événement qui la suit (fusion déjà refusée, exécution déjà arrêtée) ; l'interface garde la version la plus récente de la tâche (`updated_at`).
+- **Dépôt relu dès qu'une branche est poussée** : la fin d'une tâche qui a poussé sa branche marque le clone du serveur à relire, et une référence absente le fait relire une fois ; le diff d'une revue montre donc tout de suite le dernier commit.
+- **Barre d'état** : en mode serveur, elle montre les tâches lancées par le compte qui tournent sur une machine (`run_machine`, ajouté aux tâches) ; une tâche choisie s'ouvre dans le kanban.
 
 ## Décisions prises en W2
 

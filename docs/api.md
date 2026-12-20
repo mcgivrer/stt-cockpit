@@ -55,9 +55,11 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 | POST | `/tasks/:id/retry` | superviseur, admin, personne qui a validé le plan (ou fait la demande directe) | tâche de plan en échec, bloquée ou annulée ; `{assignee?}` : autre persona de l'équipe |
 | POST | `/tasks/:id/cancel` | idem | annule la tâche et son exécution en cours |
 | POST | `/tasks/:id/close` | superviseur, admin | clôture à la main une tâche qui n'est pas en cours |
-| POST | `/tasks/:id/review` | membre, superviseur, admin | `{action: "validate"}` (RG_33_12) : valide la revue ; venant du superviseur ou d'un admin, la branche part en fusion, sinon elle attend le superviseur |
+| POST | `/tasks/:id/review` | membre, superviseur, admin | `{action: "validate"}` (RG_33_12) : valide la revue ; venant du superviseur ou d'un admin, la branche part en fusion, sinon elle attend le superviseur. `{action: "rework", note}` (RG_25_08) : renvoie une tâche de plan en revue, pas encore partie en fusion, à son autrice avec les corrections ; elle repart sur sa branche et dans son fil, et sa tâche de revue repassera |
 | POST | `/tasks/:id/merge` | superviseur, admin | fusionne une branche en revue, ou relance une fusion refusée (conflit, vérification, erreur) |
 | GET | `/tasks/:id/diff` | qui voit le projet | diff de la branche depuis son point de départ : `files` (`status`, `path`), `patch` (200 Ko au plus), `truncated` |
+
+Chaque tâche renvoyée par l'API ou par l'événement `task.updated` porte aussi `usage` (exécutions finies : `runs`, `tokens`, `machine_ms`, `cost_usd`) et `run_machine` (machine de l'exécution en cours, sinon null).
 
 Statuts d'une tâche : `a-faire`, `prete`, `en-cours`, `en-revue` (travail livré, en attente de revue ou de fusion), `terminee`, `bloquee`, `echec`, `annulee`. Origine : `plan` ou `direct`.
 
