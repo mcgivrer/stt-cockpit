@@ -34,11 +34,27 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 | GET | `/personas/export` | admin | fiches actives (`?archived=1` : toutes) au format du pack, un document YAML par fiche, sans état (`application/yaml`) |
 | POST | `/personas/import` | admin | `{yaml, apply}` : documents YAML, chacun une fiche, une liste ou `{personas: [...]}` → `rows` (`id`, `name`, `kind` : `ajout`, `modification` ou `erreur`, `errors`), `applied`. Rien n'est enregistré si une fiche est invalide (RG_30_03) |
 | POST | `/personas/restore` | admin | `{mode: add \| replace}` (RG_30_02) : `add` remet les fiches du pack manquantes ou archivées ; `replace` remet aussi les autres à leurs réglages par défaut et archive les personas hors du pack, sauf celles qui travaillent encore → `added`, `replaced`, `archived`, `busy` |
-| GET | `/machines` | connecté | parc : `name`, `os`, `arch`, `version`, `labels`, `harnesses` (dernière sonde du runner : `provider`, `ok`, `version`, `models`, `error`), `git`, `owner_id`, `reserved`, `slots`, `running`, `online`, `last_seen` |
+| GET | `/machines` | connecté | parc : `name`, `os`, `arch`, `version`, `labels`, `harnesses` (dernière sonde du runner : `provider`, `ok`, `version`, `models`, `error`), `git`, `owner_id`, `reserved`, `slots`, `running`, `online`, `last_seen` ; releases (lot S5) : `channel` (`stable`, `canary`), `pinned_version`, `target` (cible des releases annoncée par le runner), `protocol`, `updates` (le runner sait se mettre à jour), `prev_version` (gardée en `.prev`), `update` (dernière mise à jour : `phase`, `version`, `from`, `at`, `error`, `until`), `blocked_version` (version quittée, plus proposée d'office) |
 | POST | `/machines/enrollments` | admin, ou tout compte si `user_enroll` (RG_28_06) | `{label?, owner_id?}` → jeton d'enrôlement `sttj_…` à usage unique, `code`, `expires_at`, `owner_id` ; avec l'écoute réseau local, `code` vaut `stt1.<jeton>.<empreinte>` et la réponse donne `fingerprint` (`sha256:…`) et `urls`. Un admin choisit le rattachement (`owner_id`, compte actif, ou rien : partagée) ; un utilisateur enrôle toujours une machine rattachée à lui. La machine reçoit ce rattachement à sa première connexion |
 | PATCH | `/machines/:uuid` | admin (RG_28_07) | `name` (64 caractères, lettres, chiffres, espace, `._-`), `slots` (entier de 1 à 64), `labels` (20 au plus, 32 caractères, sans espace), `owner_id` (compte actif ou `null`), `reserved`. Une machine partagée n'est réservée à personne : détacher lève la réservation |
 | DELETE | `/machines/:uuid` | admin | révocation : la clé du runner ne sert plus, sa connexion est fermée (4001), la machine quitte le cockpit (`machine.removed`) |
 | GET · PATCH | `/settings` | connecté · admin | réglages du cockpit : `user_enroll` (les utilisateurs enrôlent leurs machines, rattachées à eux ; non par défaut) |
+
+## Releases des runners (lot S5, RG_23, écran 15)
+
+Admins seulement. Mode d'emploi : [runner-releases.md](runner-releases.md).
+
+| Méthode | Chemin | Usage |
+|---|---|---|
+| GET | `/releases` | `channels` (`stable`, `canary` : version ou `null`), `policy`, `keys` (nombre de clés publiques), `releases_url`, `targets` (les six cibles), `releases` : `version`, `channel`, `status` (`active`, `remplacee`, `retiree`), `notes`, `protocol`, `created_at`, `created_by`, `promoted_at`, `targets` (`target`, `url`, `sha256`, `size`), `machines` |
+| POST | `/releases` | `{version, channel?, notes?}` → 201 `{release}`. Le serveur télécharge `<releases_url>/runner-v<version>/manifest.json` et `.sig`, vérifie la signature avec les clés du pack (et `STT_RUNNER_RELEASE_KEYS`), la version, le protocole et les six cibles ; la version passe en tête du canal (défaut `canary` ; une rc ne va pas en stable ; plus récente que la tête du canal). 400 `bad_signature`, `invalid`, `protocol` (protocole hors de ceux du serveur), `targets` (cible manquante) ; 404 `not_found` si la release n'existe pas ; 409 `exists`, `no_keys` |
+| POST | `/releases/promote` | la version canary passe en stable, mêmes binaires → `{release}` ; 409 `rc` pour une rc, `state` sans canary |
+| POST | `/releases/:version/yank` | retire la version ; son canal revient à la précédente, les machines qui l'ont reviennent en arrière ou reçoivent celle du canal → `{release, channels}` |
+| PATCH | `/releases/policy` | `auto`, `window` (`immediat`, `creuses`, `manuel`), `drain`, `probation_min` (5, 10, 30) → `{policy}` |
+| POST | `/releases/channels/:channel/deploy` | propose tout de suite la version du canal à ses machines en retard, hors fenêtre → `{offered}` |
+| PATCH | `/machines/:uuid/release` | `channel`, `pinned_version` (version non retirée, ou `null`) → `{machine}` |
+| POST | `/machines/:uuid/update` | propose à la machine sa version visée → `{machine}` ; 409 `not_possible` avec la raison (hors ligne, protocole 2, sans clé, pas de binaire pour sa cible, déjà à jour) ou `busy` |
+| POST | `/machines/:uuid/rollback` | la machine reprend sa version gardée en `.prev` → `{machine}` ; 409 `offline`, `no_prev`, `busy` |
 
 ## Projets (lot S1)
 
@@ -135,9 +151,12 @@ Un message de persona peut porter des cartes de décision (bloc ```` ```card ```
 | `machine.hors-ligne`, `machine.retour` | admins | bad, good |
 | `sujet.assigne` : sujet confié ou réassigné par quelqu'un d'autre | personne assignée | info |
 | `sujet.plan-valide` : plan d'un sujet validé | créateur du sujet, s'il n'en est pas l'assigné | good |
+| `release.publiee`, `release.retiree` : version du runner publiée, retirée | admins, sauf l'auteur | good, warn |
+| `release.echec` : mise à jour échouée, ou retour seul en arrière | admins | bad |
+| `release.retour` : retour arrière demandé depuis le cockpit, fait | admins | warn |
 
 ## Événements (`/ws/client?token=…`)
 
-`message.created`, `run.updated`, `run.event`, `machine.updated`, `machine.removed` (`uuid`), `persona.updated`, `project.updated`, `project.deleted`, `sujet.updated`, `plan.updated`, `task.updated`, `card.answered` (`message_id`, `card`, `answer`). Chaque événement ne part qu'aux comptes concernés (propriétaire du fil, membres du projet pour le fil de réunion et le projet, assigné, créateur et superviseur pour un sujet) ; les admins reçoivent tout.
+`message.created`, `run.updated`, `run.event`, `machine.updated`, `machine.removed` (`uuid`), `persona.updated`, `project.updated`, `project.deleted`, `sujet.updated`, `plan.updated`, `task.updated`, `card.answered` (`message_id`, `card`, `answer`), `release.updated` (versions, canaux ou politique changés ; admins). Chaque événement ne part qu'aux comptes concernés (propriétaire du fil, membres du projet pour le fil de réunion et le projet, assigné, créateur et superviseur pour un sujet) ; les admins reçoivent tout.
 
 `notification.created` (`notification`, `unread`) et `notification.read` (`ids` ou `"all"`, `unread`) ne partent qu'au compte destinataire, admins compris (RG_35_01).

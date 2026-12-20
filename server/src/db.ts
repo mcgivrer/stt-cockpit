@@ -327,6 +327,30 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (user_id, project_id, hour)
   );
   `,
+  // 12 : releases des runners (lot S5) : versions importées avec leur manifeste signé tel quel ; par machine, canal,
+  // épinglage, cible, protocole, version gardée en .prev, état de la mise à jour et version dont elle est revenue.
+  `
+  CREATE TABLE runner_releases (
+    version TEXT PRIMARY KEY,
+    channel TEXT NOT NULL,
+    status TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    manifest TEXT NOT NULL,
+    signature TEXT NOT NULL,
+    protocol INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    promoted_at INTEGER
+  );
+  ALTER TABLE machines ADD COLUMN channel TEXT NOT NULL DEFAULT 'stable';
+  ALTER TABLE machines ADD COLUMN pinned_version TEXT;
+  ALTER TABLE machines ADD COLUMN target TEXT;
+  ALTER TABLE machines ADD COLUMN protocol INTEGER;
+  ALTER TABLE machines ADD COLUMN updates INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE machines ADD COLUMN prev_version TEXT;
+  ALTER TABLE machines ADD COLUMN update_state TEXT;
+  ALTER TABLE machines ADD COLUMN blocked_version TEXT;
+  `,
 ];
 
 export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {

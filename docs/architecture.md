@@ -35,14 +35,16 @@ Le runner tient un clone nu de chaque projet (`<dossier de travail>/stt-projets/
 
 Le serveur passe un schéma de sortie aux exécutions qui en attendent une : `{reply, plan}` pour la cheffe de projet dans un fil de projet, le rapport de fin de tâche pour une tâche. Claude Code (`--json-schema`) et Codex (`--output-schema`, mode strict) le suivent nativement ; pour Vibe et Antigravity, le serveur lit le dernier bloc ```json de la réponse. L'objet est toujours revalidé par les schémas du pack. Le fil n'affiche pas l'objet brut : la réponse de la cheffe de projet, ou le résumé du rapport.
 
-## Protocole v2 (WebSocket `/ws/runner`, JSON)
+## Protocole v3 (WebSocket `/ws/runner`, JSON)
 
 | Sens | Messages |
 |---|---|
-| runner → serveur | `hello` (avec la version de `git`), `heartbeat`, `run.event`, `run.ended` (avec `structured` et `git`), `merge.result` |
-| serveur → runner | `welcome`, `reject`, `run.start` (avec `output_schema` et `workspace`), `run.cancel`, `merge.request`, `worktree.remove` |
+| runner → serveur | `hello` (avec la version de `git` ; depuis v3 la cible `target`, la version gardée `prev_version` et `updates`), `heartbeat`, `run.event`, `run.ended` (avec `structured` et `git`), `merge.result`, `update.status` (v3 : `draining`, `downloading`, `installing`, `probation`, `done`, `failed`, `rolled_back`) |
+| serveur → runner | `welcome`, `reject`, `run.start` (avec `output_schema` et `workspace`), `run.cancel`, `merge.request`, `worktree.remove`, `update.offer` et `update.rollback` (v3, avec le drain et son délai) |
 
-Authentification : en-tête `Authorization: Bearer <jeton>` à l'ouverture. En `wss://` vers un serveur au certificat auto-signé, le runner n'accepte que l'empreinte enregistrée (`server_fingerprint`). Premier message : `hello` (10 s maximum). Un runner d'une autre version de protocole est rejeté, avec la consigne de mettre à jour le runner ou le serveur.
+Authentification : en-tête `Authorization: Bearer <jeton>` à l'ouverture. En `wss://` vers un serveur au certificat auto-signé, le runner n'accepte que l'empreinte enregistrée (`server_fingerprint`). Premier message : `hello` (10 s maximum). Le serveur accepte le protocole courant et le précédent (RG_22_06) : un runner v2 travaille, mais ne se met pas à jour seul. Un runner d'une autre version est rejeté, avec la consigne de mettre à jour le runner ou le serveur.
+
+Mise à jour des runners (lot S5) : manifeste signé ed25519, drain, bascule avec `runner.prev`, relance, période probatoire et retour arrière ; voir [runner-releases.md](runner-releases.md).
 
 ## Clients
 

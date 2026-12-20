@@ -1,0 +1,5 @@
+# Clés publiques ed25519 des releases du runner (RG_23_08) : une par ligne, en base64 (32 octets bruts).
+# La courante d'abord, puis la suivante pour préparer une rotation. Le runner les embarque à la compilation et refuse
+# tout binaire dont le manifeste n'est pas signé par l'une d'elles ; le cockpit vérifie les manifestes avec les mêmes.
+# Créer une paire : node scripts/runner-release.mjs keygen (docs/runner-releases.md). La clé privée ne va jamais
+# dans le dépôt : seulement dans le secret RUNNER_SIGNING_KEY de la CI.

@@ -1,8 +1,9 @@
-//! Protocole serveur <-> runner, version 2 (v2 : sortie structurée, worktrees, fusion). Miroir de `server/src/protocol.ts` : toute évolution se fait des deux côtés.
+//! Protocole serveur <-> runner, version 3 (v2 : sortie structurée, worktrees, fusion ; v3 : mises à jour signées).
+//! Miroir de `server/src/protocol.ts` : toute évolution se fait des deux côtés.
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Usage {
@@ -126,6 +127,25 @@ pub enum ToServer {
         harnesses: Vec<HarnessProbe>,
         /// Version de git sur la machine ; sans git, pas de tâche dans un worktree.
         git: Option<String>,
+        /// v3 : triplet Rust du binaire (RG_23_01), pour lui proposer le binaire de sa cible.
+        target: String,
+        /// v3 : version gardée en `.prev`, pour un retour arrière demandé depuis le cockpit.
+        prev_version: Option<String>,
+        /// v3 : le binaire embarque une clé de release et peut donc se mettre à jour seul.
+        updates: bool,
+    },
+    /// v3 : avancement d'une mise à jour (RG_23_04 à RG_23_07).
+    #[serde(rename = "update.status")]
+    UpdateStatus {
+        /// Version visée.
+        version: String,
+        /// Version de départ.
+        from: String,
+        /// draining | downloading | installing | probation | done | failed | rolled_back
+        phase: String,
+        error: Option<String>,
+        /// Fin de la période probatoire (ms depuis l'époque).
+        until: Option<u64>,
     },
     #[serde(rename = "heartbeat")]
     Heartbeat { running: Vec<String> },
@@ -196,6 +216,38 @@ pub enum FromServer {
     /// Supprime un worktree devenu inutile (tâche fusionnée ou close).
     #[serde(rename = "worktree.remove")]
     WorktreeRemove { project_id: String, key: String },
+    /// v3 : nouvelle version à installer, avec le manifeste signé de sa release (RG_23_02 à RG_23_05).
+    #[serde(rename = "update.offer")]
+    UpdateOffer(UpdateOffer),
+    /// v3 : revenir à la version gardée en `.prev` (RG_15_18, « Revenir en … »).
+    #[serde(rename = "update.rollback")]
+    UpdateRollback {
+        #[serde(default = "yes")]
+        drain: bool,
+        #[serde(default = "drain_default")]
+        drain_timeout_s: u64,
+    },
+}
+
+fn drain_default() -> u64 {
+    1800
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateOffer {
+    pub version: String,
+    /// Manifeste tel qu'il a été signé, octet pour octet.
+    pub manifest: String,
+    /// Signature ed25519 du manifeste, en base64.
+    pub signature: String,
+    /// Drain avant bascule (RG_15_10) : les exécutions en cours se terminent d'abord.
+    #[serde(default = "yes")]
+    pub drain: bool,
+    /// Délai maximum du drain ; ensuite, les exécutions restantes sont arrêtées proprement.
+    #[serde(default = "drain_default")]
+    pub drain_timeout_s: u64,
+    /// Période probatoire (RG_15_12).
+    pub probation_s: u64,
 }
 
 #[cfg(test)]
@@ -237,6 +289,21 @@ mod tests {
             FromServer::MergeRequest(r) => assert!(r.check),
             _ => panic!("mauvais type"),
         }
+    }
+
+    #[test]
+    fn parses_v3_update_messages() {
+        let j = r#"{"type":"update.offer","version":"0.5.0","manifest":"{}","signature":"c2ln","drain":false,"drain_timeout_s":60,"probation_s":600}"#;
+        match serde_json::from_str::<FromServer>(j).unwrap() {
+            FromServer::UpdateOffer(o) => assert_eq!((o.version.as_str(), o.drain, o.probation_s), ("0.5.0", false, 600)),
+            _ => panic!("mauvais type"),
+        }
+        match serde_json::from_str::<FromServer>(r#"{"type":"update.rollback"}"#).unwrap() {
+            FromServer::UpdateRollback { drain, drain_timeout_s } => assert!(drain && drain_timeout_s == 1800),
+            _ => panic!("mauvais type"),
+        }
+        let s = ToServer::UpdateStatus { version: "0.5.0".into(), from: "0.4.0".into(), phase: "probation".into(), error: None, until: Some(5) };
+        assert_eq!(serde_json::to_string(&s).unwrap(), r#"{"type":"update.status","version":"0.5.0","from":"0.4.0","phase":"probation","error":null,"until":5}"#);
     }
 
     #[test]

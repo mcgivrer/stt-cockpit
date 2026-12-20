@@ -94,3 +94,55 @@ describe('publication de l’application', () => {
     }
   });
 });
+
+// Lot S5 : clé de signature, manifeste signé et vérification des releases du runner (RG_23_02, RG_23_08).
+describe('publication du runner', () => {
+  const rr = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'runner-release.mjs');
+  const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const TARGETS = ['x86_64-unknown-linux-musl', 'aarch64-unknown-linux-musl', 'x86_64-apple-darwin', 'aarch64-apple-darwin', 'x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc'];
+  const run = (args: string[], env: Record<string, string> = {}) => spawnSync(process.execPath, [rr, ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
+
+  it('crée la clé hors du dépôt, signe les six cibles et vérifie la signature et les empreintes', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'stt-runner-release-'));
+    try {
+      const inRepo = run(['keygen', '--out', join(repo, 'pack', 'cle-test.key')]);
+      assert.notEqual(inRepo.status, 0);
+      assert.match(inRepo.stderr, /dans le dépôt/);
+      const key = join(dir, 'cle', 'release.key');
+      const k = run(['keygen', '--out', key]);
+      assert.equal(k.status, 0, k.stderr);
+      const pub = k.stdout.trim().split('\n').at(-1)!;
+      assert.equal(Buffer.from(pub, 'base64').length, 32);
+      assert.notEqual(run(['keygen', '--out', key]).status, 0, 'une clé existante n’est jamais écrasée');
+      const keys = join(dir, 'cles.txt');
+      writeFileSync(keys, `# test\n${pub}\n`);
+
+      const bin = join(dir, 'bin');
+      mkdirSync(bin);
+      for (const t of TARGETS.slice(1)) writeFileSync(join(bin, `stt-runner-0.5.0-${t}${t.includes('windows') ? '.exe' : ''}`), `binaire ${t}`);
+      const env = { RUNNER_SIGNING_KEY: readFileSync(key, 'utf8') };
+      const missing = run(['manifest', '--dir', bin, '--out', join(dir, 'dist'), '--version', '0.5.0'], env);
+      assert.notEqual(missing.status, 0);
+      assert.match(missing.stderr, /binaire manquant pour : x86_64-unknown-linux-musl/);
+      writeFileSync(join(bin, `stt-runner-0.5.0-${TARGETS[0]}`), 'binaire linux');
+      assert.notEqual(run(['manifest', '--dir', bin, '--out', join(dir, 'dist'), '--version', '0.5.0']).status, 0, 'sans RUNNER_SIGNING_KEY');
+      const m = run(['manifest', '--dir', bin, '--out', join(dir, 'dist'), '--version', '0.5.0', '--base', 'https://exemple.fr/r'], env);
+      assert.equal(m.status, 0, m.stderr);
+      const manifest = JSON.parse(readFileSync(join(dir, 'dist', 'manifest.json'), 'utf8'));
+      assert.equal(manifest.version, '0.5.0');
+      assert.deepEqual(Object.keys(manifest.targets).sort(), [...TARGETS].sort());
+      assert.equal(manifest.targets[TARGETS[0]].url, `https://exemple.fr/r/runner-v0.5.0/stt-runner-0.5.0-${TARGETS[0]}`);
+
+      const ok = run(['verify', '--dir', join(dir, 'dist'), '--keys', keys]);
+      assert.equal(ok.status, 0, ok.stderr);
+      assert.match(ok.stdout, /signature valide, 6 cibles/);
+      const other = join(dir, 'autres.txt');
+      writeFileSync(other, `${Buffer.alloc(32, 7).toString('base64')}\n`);
+      assert.match(run(['verify', '--dir', join(dir, 'dist'), '--keys', other]).stderr, /signature invalide/);
+      writeFileSync(join(dir, 'dist', `stt-runner-0.5.0-${TARGETS[0]}`), 'binaire modifié');
+      assert.match(run(['verify', '--dir', join(dir, 'dist'), '--keys', keys]).stderr, /binaire différent du manifeste/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

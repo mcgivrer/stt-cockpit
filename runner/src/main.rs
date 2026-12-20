@@ -8,21 +8,23 @@ mod exec;
 mod git;
 mod protocol;
 mod state;
+mod update;
 
 use anyhow::{bail, Context, Result};
 use clap::Parser;
 use config::Config;
 use futures_util::{SinkExt, StreamExt};
-use protocol::{FromServer, ToServer, Usage, PROTOCOL_VERSION};
+use protocol::{FromServer, ToServer, UpdateOffer, Usage, PROTOCOL_VERSION};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
 
 #[derive(Parser)]
-#[command(name = "stt-runner", version, about = "Runner du cockpit STT")]
+#[command(name = "stt-runner", version = update::VERSION, about = "Runner du cockpit STT")]
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,
@@ -162,10 +164,15 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
+    // Lot S5 : état d'une mise à jour laissé par le binaire précédent (RG_23_07).
+    let ctl = Arc::new(UpdateCtl::start(&path)?);
+
     // Reconnexion avec attente croissante (1 s -> 30 s) ; un rejet définitif arrête le runner.
     let mut wait = 1u64;
     loop {
-        match session(&mut cfg, &path).await {
+        match session(&mut cfg, &path, &ctl).await {
+            // En probation, un refus du cockpit est un échec de la nouvelle version : retour à la précédente (RG_23_07).
+            Ok(Outcome::Rejected(reason)) if ctl.in_probation() => ctl.roll_back(&format!("refusée par le cockpit : {reason}")),
             Ok(Outcome::Rejected(reason)) => bail!("rejeté par le serveur : {reason}"),
             Ok(Outcome::Closed(was_up)) => {
                 if was_up {
@@ -199,6 +206,199 @@ struct Running {
     cancel: oneshot::Sender<()>,
 }
 
+type RunningMap = Arc<Mutex<HashMap<String, Running>>>;
+
+/// Mise à jour du runner (lot S5) : état sur disque, drain en cours, connexion acceptée.
+struct UpdateCtl {
+    paths: update::Paths,
+    state_path: PathBuf,
+    state: Mutex<Option<update::UpdateState>>,
+    /// Une mise à jour ou un retour arrière est en cours : une seule à la fois.
+    busy: AtomicBool,
+    /// Drain (RG_23_04) : plus aucune exécution acceptée.
+    draining: AtomicBool,
+    /// Le cockpit a accepté ce binaire (`welcome`).
+    welcomed: Arc<AtomicBool>,
+}
+
+impl UpdateCtl {
+    /// Au démarrage : compte les démarrages de la probation, revient en arrière si besoin, arme le délai de 2 minutes.
+    fn start(cfg_path: &Path) -> Result<UpdateCtl> {
+        let state_path = cfg_path.with_file_name("update.json");
+        let mut state = update::UpdateState::load(&state_path);
+        let decision = update::on_startup(&mut state, update::VERSION, update::now_ms());
+        if let Some(s) = &state {
+            s.save(&state_path)?;
+        }
+        let ctl = UpdateCtl {
+            paths: update::Paths::current()?,
+            state_path,
+            state: Mutex::new(state),
+            busy: AtomicBool::new(false),
+            draining: AtomicBool::new(false),
+            welcomed: Arc::new(AtomicBool::new(false)),
+        };
+        match decision {
+            update::Startup::RollBack(why) => ctl.roll_back(&why),
+            update::Startup::Probation => {
+                tracing::info!("version {} en probation : connexion attendue sous {} s", update::VERSION, update::hello_deadline().as_secs());
+                let (welcomed, paths, state_path) = (ctl.welcomed.clone(), ctl.paths.clone(), ctl.state_path.clone());
+                tokio::spawn(async move {
+                    tokio::time::sleep(update::hello_deadline()).await;
+                    if !welcomed.load(Ordering::SeqCst) {
+                        let state = Mutex::new(update::UpdateState::load(&state_path));
+                        let c = UpdateCtl { paths, state_path, state, busy: AtomicBool::new(true), draining: AtomicBool::new(true), welcomed };
+                        c.roll_back(&format!("pas de connexion au cockpit au bout de {} s", update::hello_deadline().as_secs()));
+                    }
+                });
+            }
+            update::Startup::Normal => {}
+        }
+        Ok(ctl)
+    }
+
+    fn save(&self) {
+        if let Some(s) = self.state.lock().unwrap().as_ref() {
+            if let Err(e) = s.save(&self.state_path) {
+                tracing::warn!("état de mise à jour non enregistré : {e:#}");
+            }
+        }
+    }
+
+    fn in_probation(&self) -> bool {
+        self.state.lock().unwrap().as_ref().is_some_and(|s| s.phase == "probation" && s.to == update::VERSION)
+    }
+
+    /// Version gardée en `.prev`, si le fichier est toujours là.
+    fn prev_version(&self) -> Option<String> {
+        if !self.paths.prev.exists() {
+            return None;
+        }
+        self.state.lock().unwrap().as_ref().and_then(|s| s.prev_version.clone())
+    }
+
+    /// État à rapporter au cockpit, une fois.
+    fn pending_report(&self) -> Option<ToServer> {
+        let mut g = self.state.lock().unwrap();
+        let s = g.as_mut()?;
+        if s.reported {
+            return None;
+        }
+        s.reported = true;
+        let until = (s.phase == "probation").then_some(s.until);
+        let msg = ToServer::UpdateStatus { version: s.to.clone(), from: s.from.clone(), phase: s.phase.clone(), error: s.error.clone(), until };
+        drop(g);
+        self.save();
+        Some(msg)
+    }
+
+    /// Retour à la version précédente (RG_23_07, RG_15_18), puis relance ; sans version précédente, l'échec est gardé.
+    fn roll_back(&self, why: &str) -> ! {
+        tracing::warn!("retour à la version précédente : {why}");
+        let prev = self.state.lock().unwrap().as_ref().and_then(|s| s.prev_version.clone()).unwrap_or_else(|| "précédente".into());
+        match update::restore(&self.paths) {
+            Ok(()) => {
+                *self.state.lock().unwrap() = Some(update::UpdateState {
+                    phase: "rolled_back".into(),
+                    from: update::VERSION.into(),
+                    to: prev,
+                    until: 0,
+                    starts: 0,
+                    error: Some(why.into()),
+                    prev_version: None,
+                    reported: false,
+                });
+                self.save();
+                update::relaunch(&self.paths.exe)
+            }
+            Err(e) => {
+                tracing::error!("retour arrière impossible : {e:#}");
+                *self.state.lock().unwrap() = Some(update::UpdateState {
+                    phase: "failed".into(),
+                    from: update::VERSION.into(),
+                    to: prev,
+                    until: 0,
+                    starts: 0,
+                    error: Some(format!("{why} ; retour arrière impossible : {e:#}")),
+                    prev_version: None,
+                    reported: false,
+                });
+                self.save();
+                std::process::exit(1)
+            }
+        }
+    }
+}
+
+/// RG_23_04 : attend la fin des exécutions en cours, au plus `timeout` ; ensuite, ou sans drain, les arrête proprement.
+async fn drain(running: &RunningMap, wait: bool, timeout: Duration) {
+    let start = std::time::Instant::now();
+    while wait && !running.lock().unwrap().is_empty() && start.elapsed() < timeout {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let left: Vec<Running> = running.lock().unwrap().drain().map(|(_, r)| r).collect();
+    if !left.is_empty() {
+        tracing::warn!("{} exécution(s) arrêtée(s) avant la mise à jour", left.len());
+        for r in left {
+            let _ = r.cancel.send(());
+        }
+        // Le temps que leurs fins (run.ended) partent au cockpit.
+        tokio::time::sleep(Duration::from_secs(10)).await;
+    }
+}
+
+/// Mise à jour proposée par le cockpit : signature, drain, téléchargement, bascule, puis relance en probation.
+async fn apply_offer(o: UpdateOffer, ctl: Arc<UpdateCtl>, out: mpsc::UnboundedSender<ToServer>, running: RunningMap) {
+    let status = |phase: &str, error: Option<String>| {
+        let _ = out.send(ToServer::UpdateStatus { version: o.version.clone(), from: update::VERSION.into(), phase: phase.into(), error, until: None });
+    };
+    let fail = |e: anyhow::Error| {
+        tracing::warn!("mise à jour vers {} abandonnée : {e:#}", o.version);
+        status("failed", Some(format!("{e:#}")));
+        ctl.draining.store(false, Ordering::SeqCst);
+        ctl.busy.store(false, Ordering::SeqCst);
+    };
+    // RG_23_05 : la signature d'abord ; un manifeste non signé ne déclenche même pas de drain.
+    let target = match update::target_of(&o.manifest, &o.signature, &update::release_keys(), &o.version, update::TARGET) {
+        Ok(t) => t,
+        Err(e) => return fail(e),
+    };
+    tracing::info!("mise à jour vers {} : drain{}", o.version, if o.drain { "" } else { " sans attente" });
+    ctl.draining.store(true, Ordering::SeqCst);
+    status("draining", None);
+    drain(&running, o.drain, Duration::from_secs(o.drain_timeout_s)).await;
+    status("downloading", None);
+    let paths = ctl.paths.clone();
+    let version = o.version.clone();
+    match tokio::task::spawn_blocking(move || update::download(&target, &paths.download).and_then(|_| update::smoke_test(&paths.download, &version))).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            let _ = std::fs::remove_file(&ctl.paths.download);
+            return fail(e);
+        }
+        Err(e) => return fail(e.into()),
+    }
+    status("installing", None);
+    if let Err(e) = update::install(&ctl.paths) {
+        let _ = std::fs::remove_file(&ctl.paths.download);
+        return fail(e);
+    }
+    *ctl.state.lock().unwrap() = Some(update::UpdateState {
+        phase: "probation".into(),
+        from: update::VERSION.into(),
+        to: o.version.clone(),
+        until: update::now_ms() + o.probation_s * 1000,
+        starts: 0,
+        error: None,
+        prev_version: Some(update::VERSION.into()),
+        reported: false,
+    });
+    ctl.save();
+    // Le temps que les derniers messages partent.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    update::relaunch(&ctl.paths.exe)
+}
+
 /// Cherche le cockpit sur le réseau local ; avec une empreinte épinglée, seul le serveur qui l'annonce est retenu.
 /// Rend vrai si l'adresse a changé.
 async fn rediscover(cfg: &mut Config) -> bool {
@@ -229,7 +429,7 @@ async fn rediscover(cfg: &mut Config) -> bool {
     }
 }
 
-async fn session(cfg: &mut Config, cfg_path: &Path) -> Result<Outcome> {
+async fn session(cfg: &mut Config, cfg_path: &Path, ctl: &Arc<UpdateCtl>) -> Result<Outcome> {
     let token = cfg.machine_token.clone().or_else(|| cfg.join_token.clone()).context("ni jeton de machine ni jeton d'enrôlement : relancez avec --join-token")?;
     let mut req = cfg.ws_url().into_client_request()?;
     req.headers_mut().insert("Authorization", format!("Bearer {token}").parse()?);
@@ -252,18 +452,21 @@ async fn session(cfg: &mut Config, cfg_path: &Path) -> Result<Outcome> {
         protocol: PROTOCOL_VERSION,
         uuid: cfg.uuid.clone().unwrap(),
         name,
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: update::VERSION.into(),
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
         labels: cfg.labels.clone(),
         slots: cfg.slots,
         harnesses,
         git: git_version,
+        target: update::TARGET.into(),
+        prev_version: ctl.prev_version(),
+        updates: !update::release_keys().is_empty(),
     };
     tx.send(Message::text(serde_json::to_string(&hello)?)).await?;
 
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<ToServer>();
-    let running: Arc<Mutex<HashMap<String, Running>>> = Arc::new(Mutex::new(HashMap::new()));
+    let running: RunningMap = Arc::new(Mutex::new(HashMap::new()));
     // Cumul d'usage par session, gardé sur disque : sert au delta des CLI qui rapportent un total.
     let usages = Arc::new(Mutex::new(state::SessionUsage::load(&cfg_path.with_file_name("sessions.json"))));
     let workdir = cfg.workdir.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -291,8 +494,16 @@ async fn session(cfg: &mut Config, cfg_path: &Path) -> Result<Outcome> {
                         heartbeat = Duration::from_secs(heartbeat_s.max(1));
                         ticker = tokio::time::interval(heartbeat);
                         tracing::info!("connecté à {}", cfg.server_url);
+                        // RG_23_07 : ce binaire est accepté ; le cockpit apprend où en est la mise à jour.
+                        ctl.welcomed.store(true, Ordering::SeqCst);
+                        if let Some(m) = ctl.pending_report() {
+                            let _ = out_tx.send(m);
+                        }
                     }
                     Ok(FromServer::Reject { reason }) => return Ok(Outcome::Rejected(reason)),
+                    Ok(FromServer::RunStart(r)) if ctl.draining.load(Ordering::SeqCst) => {
+                        let _ = out_tx.send(ended_error(r.run_id, "runner en cours de mise à jour : exécution refusée, à relancer".into()));
+                    }
                     Ok(FromServer::RunStart(r)) => {
                         let Some((idx, _)) = registry.iter().enumerate().find(|(_, (a, _))| a.provider() == r.provider) else {
                             let _ = out_tx.send(ended_error(r.run_id, format!("fournisseur {} inconnu de ce runner", r.provider)));
@@ -369,11 +580,36 @@ async fn session(cfg: &mut Config, cfg_path: &Path) -> Result<Outcome> {
                     Ok(FromServer::RunCancel { run_id }) => {
                         if let Some(r) = running.lock().unwrap().remove(&run_id) { let _ = r.cancel.send(()); }
                     }
+                    Ok(FromServer::UpdateOffer(o)) => {
+                        if ctl.busy.swap(true, Ordering::SeqCst) {
+                            tracing::info!("mise à jour vers {} ignorée : une autre est en cours", o.version);
+                        } else {
+                            tokio::spawn(apply_offer(o, ctl.clone(), out_tx.clone(), running.clone()));
+                        }
+                    }
+                    Ok(FromServer::UpdateRollback { drain: wait, drain_timeout_s }) => {
+                        if ctl.prev_version().is_none() {
+                            let _ = out_tx.send(ToServer::UpdateStatus { version: update::VERSION.into(), from: update::VERSION.into(), phase: "failed".into(), error: Some("aucune version précédente gardée sur cette machine".into()), until: None });
+                        } else if !ctl.busy.swap(true, Ordering::SeqCst) {
+                            let (c, run) = (ctl.clone(), running.clone());
+                            ctl.draining.store(true, Ordering::SeqCst);
+                            tokio::spawn(async move {
+                                drain(&run, wait, Duration::from_secs(drain_timeout_s)).await;
+                                c.roll_back("retour arrière demandé depuis le cockpit");
+                            });
+                        }
+                    }
                     Err(e) => tracing::warn!("message serveur ignoré : {e}"),
                 }
             }
             Some(m) = out_rx.recv() => tx.send(Message::text(serde_json::to_string(&m)?)).await?,
             _ = ticker.tick() => {
+                // Fin de la période probatoire : la nouvelle version est confirmée (RG_23_07).
+                let confirmed = update::confirm_if_due(&mut ctl.state.lock().unwrap(), update::now_ms());
+                if confirmed {
+                    ctl.save();
+                    if let Some(m) = ctl.pending_report() { tx.send(Message::text(serde_json::to_string(&m)?)).await?; }
+                }
                 let ids: Vec<String> = running.lock().unwrap().keys().cloned().collect();
                 tx.send(Message::text(serde_json::to_string(&ToServer::Heartbeat { running: ids })?)).await?;
             }

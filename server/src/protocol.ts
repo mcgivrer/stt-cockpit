@@ -1,8 +1,11 @@
 // Protocole entre le serveur et les runners (WebSocket /ws/runner, JSON, une trame par message).
-// Version 2 (sortie structurée, worktrees, fusion). Toute évolution incompatible incrémente PROTOCOL_VERSION ;
-// le serveur refuse les runners d'une autre version. Miroir : runner/src/protocol.rs.
+// Version 3 (v2 : sortie structurée, worktrees, fusion ; v3 : mises à jour signées). Toute évolution incrémente
+// PROTOCOL_VERSION ; pendant une transition, le serveur accepte aussi la version précédente (RG_22_06, RG_37_13) et
+// ne lui envoie que ce qu'elle connaît. Miroir : runner/src/protocol.rs.
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
+/** Plus ancienne version acceptée : un runner en v2 travaille, mais ne se met pas à jour seul. */
+export const PROTOCOL_MIN = 2;
 
 export const PROVIDERS = ['claude', 'codex', 'agy', 'vibe', 'ollama'] as const;
 export type Provider = (typeof PROVIDERS)[number];
@@ -79,6 +82,21 @@ export type RunnerToServer =
       harnesses: HarnessProbe[];
       /** Version de git ; sans git, la machine ne reçoit pas d'exécution de projet. */
       git: string | null;
+      /** v3 : triplet Rust du binaire (RG_23_01). */
+      target?: string;
+      /** v3 : version gardée en `.prev`, pour un retour arrière. */
+      prev_version?: string | null;
+      /** v3 : le binaire embarque une clé de release et peut se mettre à jour seul. */
+      updates?: boolean;
+    }
+  | {
+      /** v3 : avancement d'une mise à jour (RG_23_04 à RG_23_07). */
+      type: 'update.status';
+      version: string;
+      from: string;
+      phase: 'draining' | 'downloading' | 'installing' | 'probation' | 'done' | 'failed' | 'rolled_back';
+      error: string | null;
+      until: number | null;
     }
   | { type: 'heartbeat'; running: string[] }
   | { type: 'run.event'; run_id: string; seq: number; kind: 'text' | 'tool' | 'status' | 'raw'; data: unknown }
@@ -141,7 +159,10 @@ export type ServerToRunner =
   | RunStart
   | { type: 'run.cancel'; run_id: string }
   | MergeRequest
-  | { type: 'worktree.remove'; project_id: string; key: string };
+  | { type: 'worktree.remove'; project_id: string; key: string }
+  // v3 : version à installer, avec le manifeste signé de sa release ; retour à la version gardée en `.prev`.
+  | { type: 'update.offer'; version: string; manifest: string; signature: string; drain: boolean; drain_timeout_s: number; probation_s: number }
+  | { type: 'update.rollback'; drain: boolean; drain_timeout_s: number };
 
 // serveur -> clients (web, Tauri)
 export type ClientEvent =
@@ -151,6 +172,8 @@ export type ClientEvent =
   | { type: 'machine.updated'; machine: unknown }
   // Lot W : machine révoquée, retirée du cockpit.
   | { type: 'machine.removed'; uuid: string }
+  // Lot S5 : releases des runners publiées, promues ou retirées, politique changée.
+  | { type: 'release.updated' }
   | { type: 'persona.updated'; persona: unknown }
   | { type: 'project.updated'; project: unknown }
   | { type: 'project.deleted'; project_id: string }

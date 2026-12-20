@@ -19,15 +19,28 @@ PROTOCOL = int(re.search(r'PROTOCOL_VERSION = (\d+)', (REPO / 'server/src/protoc
 class Verif:
     """Compte les contrôles et lance le serveur du dépôt sur un port et un dossier de données à part."""
 
-    def __init__(self, name, port):
+    def __init__(self, name, port, env=None):
         self.base = f'http://127.0.0.1:{port}'
         self.out = Path(tempfile.gettempdir()) / f'stt-{name}'
         self.out.mkdir(exist_ok=True)
         self.data = tempfile.mkdtemp(prefix=f'stt-{name}-')
         self.ok = True
-        self.srv = subprocess.Popen(['node', 'server/src/main.ts'], cwd=REPO,
-                                    env={**os.environ, 'STT_PORT': str(port), 'STT_DATA_DIR': self.data, 'STT_ALLOW_FILE_REPOS': '1'},
-                                    stdout=open(self.out / 'serveur.log', 'w'), stderr=subprocess.STDOUT)
+        self.env = {**os.environ, 'STT_PORT': str(port), 'STT_DATA_DIR': self.data, 'STT_ALLOW_FILE_REPOS': '1', **(env or {})}
+        (self.out / 'serveur.log').write_text('')
+        self.start()
+
+    def start(self):
+        """(Re)lance le serveur sur le même port et les mêmes données."""
+        self.srv = subprocess.Popen(['node', 'server/src/main.ts'], cwd=REPO, env=self.env,
+                                    stdout=open(self.out / 'serveur.log', 'a'), stderr=subprocess.STDOUT)
+
+    def halt(self):
+        """Arrête le serveur sans effacer ses données."""
+        self.srv.terminate()
+        try:
+            self.srv.wait(10)
+        except subprocess.TimeoutExpired:
+            self.srv.kill()
 
     def check(self, cond, label):
         print(('OK   ' if cond else 'ÉCHEC ') + label, flush=True)

@@ -24,6 +24,19 @@ export interface MachineRow {
   last_seen: number | null;
   online: boolean;
   running: number;
+  /** Lot S5 : canal (RG_15_21), version épinglée, cible (triplet Rust), protocole du runner. */
+  channel: 'stable' | 'canary';
+  pinned_version: string | null;
+  target: string | null;
+  protocol: number | null;
+  /** Le runner embarque une clé de release : il se met à jour seul. */
+  updates: boolean;
+  /** Version gardée en `.prev`, pour « Revenir en … ». */
+  prev_version: string | null;
+  /** Mise à jour en cours ou dernière connue (phase, version visée, erreur, fin de probation). */
+  update: { phase: string; version: string; from: string | null; at: number; error: string | null; until: number | null; asked?: boolean } | null;
+  /** Version dont la machine est revenue : elle n'y repart pas d'office. */
+  blocked_version: string | null;
 }
 
 export class Machines {
@@ -140,6 +153,14 @@ export class Machines {
       last_seen: (r.last_seen as number) ?? null,
       online,
       running: conn ? conn.running.size : 0,
+      channel: r.channel === 'canary' ? 'canary' : 'stable',
+      pinned_version: (r.pinned_version as string) ?? null,
+      target: (r.target as string) ?? null,
+      protocol: (r.protocol as number) ?? null,
+      updates: !!r.updates,
+      prev_version: (r.prev_version as string) ?? null,
+      update: parse<MachineRow['update']>((r.update_state as string) ?? null, null),
+      blocked_version: (r.blocked_version as string) ?? null,
     };
   }
 }

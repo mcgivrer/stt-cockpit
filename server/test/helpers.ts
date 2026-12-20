@@ -114,7 +114,16 @@ export class FakeRunner {
 }
 
 /** Runner simulé connecté ; `token` : jeton d'enrôlement (`sttj_…`) ou jeton de machine pour une reconnexion. */
-export async function connectRunner(wsBase: string, token: string, uuid: string, providers: string[] = ['ollama'], slots = 1, git: string | null = '2.43.0'): Promise<FakeRunner> {
+export async function connectRunner(
+  wsBase: string,
+  token: string,
+  uuid: string,
+  providers: string[] = ['ollama'],
+  slots = 1,
+  git: string | null = '2.43.0',
+  /** Lot S5 : ce que le hello annonce de plus (version, cible, clé de release, version gardée, protocole). */
+  more: { version?: string; target?: string; updates?: boolean; prev_version?: string | null; protocol?: number } = {},
+): Promise<FakeRunner> {
   const ws = new WebSocket(`${wsBase}/ws/runner`, { headers: { authorization: `Bearer ${token}` } });
   await new Promise((r, j) => {
     ws.once('open', r);
@@ -124,16 +133,19 @@ export async function connectRunner(wsBase: string, token: string, uuid: string,
   ws.send(
     JSON.stringify({
       type: 'hello',
-      protocol: PROTOCOL_VERSION,
+      protocol: more.protocol ?? PROTOCOL_VERSION,
       uuid,
       name: `runner-${uuid.slice(0, 4)}`,
-      version: '0.1.0',
+      version: more.version ?? '0.1.0',
       os: 'linux',
       arch: 'x86_64',
       labels: [],
       slots,
       harnesses: providers.map((provider) => ({ provider, ok: true, version: '1', models: [], error: null })),
       git,
+      target: more.target,
+      updates: more.updates,
+      prev_version: more.prev_version ?? null,
     }),
   );
   await runner.next((m) => m.type === 'welcome');

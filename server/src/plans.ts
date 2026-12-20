@@ -1082,7 +1082,7 @@ export class Work {
   private requestMerge(t: TaskRow): void {
     const p = this.projects.get(t.project_id);
     if (!p || !t.branch || t.merge_state !== 'a-fusionner') return;
-    const online = [...this.hub.runners.values()].filter((c) => c.git && c.socket.readyState === 1);
+    const online = [...this.hub.runners.values()].filter((c) => c.git && c.socket.readyState === 1 && !c.updating);
     const conn = online.find((c) => c.uuid === t.wt_machine) ?? online.sort((a, b) => a.running.size / Math.max(1, a.slots) - b.running.size / Math.max(1, b.slots))[0];
     if (!conn) return;
     const persona = this.personas.get(t.assignee);

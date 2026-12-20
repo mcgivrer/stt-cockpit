@@ -12,6 +12,12 @@ export interface RunnerConn {
   git: string | null;
   running: Set<string>;
   lastSeen: number;
+  /** Protocole du runner (v3 : mises à jour signées), sa cible, et s'il peut se mettre à jour seul. */
+  protocol?: number;
+  target?: string | null;
+  updates?: boolean;
+  /** Mise à jour en cours (proposée, drain, téléchargement, bascule) : aucune exécution n'y est placée (RG_15_11). */
+  updating?: boolean;
 }
 
 export interface ClientConn {

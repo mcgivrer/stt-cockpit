@@ -23,6 +23,8 @@ export interface Config {
   tlsCert: string | null;
   tlsKey: string | null;
   version: string;
+  /** Lot S5 : adresse des releases du runner (`<base>/runner-v<version>/manifest.json`), GitHub ou un miroir. */
+  runnerReleasesUrl: string;
 }
 
 // Origines acceptées par défaut : le navigateur lui-même (même origine), le serveur de développement de Vite/Tauri,
@@ -53,6 +55,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     tlsCert: env.STT_TLS_CERT ?? null,
     tlsKey: env.STT_TLS_KEY ?? null,
     version: '0.1.0',
+    runnerReleasesUrl: env.STT_RUNNER_RELEASES_URL ?? 'https://github.com/mcgivrer/stt-cockpit/releases/download',
   };
   return { ...cfg, ...overrides };
 }

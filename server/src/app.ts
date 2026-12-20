@@ -20,7 +20,8 @@ import { Work } from './plans.ts';
 import { Problem, Projects, Sujets } from './projects.ts';
 import { Repos } from './repos.ts';
 import { enrollmentCode, fingerprintOf, type LanInfo, listenLan, showFingerprint } from './lan.ts';
-import { PROTOCOL_VERSION, type RunnerToServer } from './protocol.ts';
+import { PROTOCOL_MIN, PROTOCOL_VERSION, type RunnerToServer } from './protocol.ts';
+import { Releases } from './releases.ts';
 import { Runs } from './runs.ts';
 
 export interface App {
@@ -37,6 +38,8 @@ export interface App {
   work: Work;
   repos: Repos;
   notifications: Notifications;
+  /** Lot S5 : releases des runners et déploiement par machine. */
+  releases: Releases;
   cards: Cards;
   comptes: Comptes;
   presence: Presence;
@@ -79,6 +82,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   // Lot W : comptes, invitations, liens de réinitialisation, profil (RG_28_09, RG_28_16, RG_29_04, RG_29_05, RG_29_14).
   const comptes = new Comptes(db, hub, auth);
   const usageBoard = new UsageBoard(db, projects, personas, config.packDir);
+  const releases = new Releases(db, hub, machines, notifications, config.packDir, config.runnerReleasesUrl);
   runs.priceOf = (provider, model, usage) => usageBoard.costOf(provider, model, usage);
 
   const fastify = Fastify({ logger: process.env.STT_LOG === '1' ? { level: 'info' } : false, bodyLimit: 1_000_000 });
@@ -506,6 +510,28 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   fastify.get<{ Querystring: { since?: string; tz?: string } }>('/api/v1/usage/me/days', { preHandler: user }, async (req) => ({
     days: comptes.days(req.user!.id, Math.max(now() - 190 * 86400_000, Number(req.query.since) || now() - 190 * 86400_000), Number(req.query.tz) || 0),
   }));
+  // Lot S5 + W9 : releases des runners (écran 15, admins).
+  fastify.get('/api/v1/releases', { preHandler: admin }, async () => releases.view());
+  fastify.post<{ Body: { version?: string; channel?: string; notes?: string } }>('/api/v1/releases', { preHandler: admin }, async (req, reply) =>
+    reply.code(201).send({ release: await releases.publish(req.user!.id, req.body ?? {}) }),
+  );
+  fastify.post('/api/v1/releases/promote', { preHandler: admin }, async () => ({ release: releases.promote() }));
+  fastify.post<{ Params: { version: string } }>('/api/v1/releases/:version/yank', { preHandler: admin }, async (req) => releases.yank(req.params.version, req.user!.id));
+  fastify.patch<{ Body: Partial<{ auto: boolean; window: 'immediat' | 'creuses' | 'manuel'; drain: boolean; probation_min: 5 | 10 | 30 }> }>('/api/v1/releases/policy', { preHandler: admin }, async (req) => ({
+    policy: releases.setPolicy(req.body ?? {}),
+  }));
+  // RG_15_06 : « Déployer maintenant » un canal, hors fenêtre.
+  fastify.post<{ Params: { channel: string } }>('/api/v1/releases/channels/:channel/deploy', { preHandler: admin }, async (req, reply) => {
+    const ch = req.params.channel;
+    if (ch !== 'stable' && ch !== 'canary') return reply.code(400).send({ error: 'invalid', message: 'Canal : stable ou canary.' });
+    return { offered: releases.tick(releases.clock(), ch) };
+  });
+  fastify.patch<{ Params: { uuid: string }; Body: { channel?: string; pinned_version?: string | null } }>('/api/v1/machines/:uuid/release', { preHandler: admin }, async (req) => ({
+    machine: releases.setMachine(req.params.uuid, req.body ?? {}),
+  }));
+  fastify.post<{ Params: { uuid: string } }>('/api/v1/machines/:uuid/update', { preHandler: admin }, async (req) => ({ machine: releases.updateNow(req.params.uuid) }));
+  fastify.post<{ Params: { uuid: string } }>('/api/v1/machines/:uuid/rollback', { preHandler: admin }, async (req) => ({ machine: releases.rollback(req.params.uuid) }));
+
   // Lot W8 : tableau de bord de la consommation (RG_26_07 à RG_26_12, RG_28_04) et battement du temps humain actif (RG_26_05).
   fastify.get<{ Querystring: { scope?: string; days?: string; tz?: string } }>('/api/v1/usage/board', { preHandler: user }, async (req) =>
     usageBoard.board(req.user!, String(req.query.scope ?? 'all'), Math.min(90, Math.max(1, Number(req.query.days) || 30)), Number(req.query.tz) || 0),
@@ -554,9 +580,10 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
       }
       if (!uuid) {
         if (msg.type !== 'hello') return socket.close(4400, 'hello attendu');
-        if (msg.protocol !== PROTOCOL_VERSION) {
-          const hint = msg.protocol < PROTOCOL_VERSION ? ' Mettez stt-runner à jour.' : ' Mettez le serveur à jour.';
-          socket.send(JSON.stringify({ type: 'reject', reason: `Protocole ${msg.protocol} non pris en charge (serveur : ${PROTOCOL_VERSION}).${hint}` }));
+        // RG_22_06 : le protocole courant et le précédent ; un runner trop ancien ou trop récent est refusé.
+        if (!(msg.protocol >= PROTOCOL_MIN && msg.protocol <= PROTOCOL_VERSION)) {
+          const hint = msg.protocol < PROTOCOL_MIN ? ' Mettez stt-runner à jour.' : ' Mettez le serveur à jour.';
+          socket.send(JSON.stringify({ type: 'reject', reason: `Protocole ${msg.protocol} non pris en charge (serveur : ${PROTOCOL_MIN} à ${PROTOCOL_VERSION}).${hint}` }));
           return socket.close(4426, 'protocole');
         }
         let machineToken: string | null = null;
@@ -576,7 +603,21 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
         const old = hub.runners.get(uuid);
         if (old) old.socket.close(4409, 'remplacée');
         machines.touch(uuid, msg);
-        hub.runners.set(uuid, { uuid, name: msg.name, socket, labels: msg.labels, slots: msg.slots, harnesses: msg.harnesses, git: msg.git ?? null, running: new Set(), lastSeen: now() });
+        hub.runners.set(uuid, {
+          uuid,
+          name: msg.name,
+          socket,
+          labels: msg.labels,
+          slots: msg.slots,
+          harnesses: msg.harnesses,
+          git: msg.git ?? null,
+          running: new Set(),
+          lastSeen: now(),
+          protocol: msg.protocol,
+          target: msg.target ?? null,
+          updates: !!msg.updates,
+        });
+        releases.onHello(uuid, msg);
         socket.send(JSON.stringify({ type: 'welcome', machine_uuid: uuid, machine_token: machineToken, heartbeat_s: config.heartbeatSeconds }));
         hub.broadcast({ type: 'machine.updated', machine: machines.get(uuid) });
         presence.back(uuid);
@@ -593,6 +634,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
       } else if (msg.type === 'run.event') runs.onEvent(uuid, msg);
       else if (msg.type === 'run.ended') runs.onEnded(uuid, msg);
       else if (msg.type === 'merge.result') work.onMergeResult(uuid, msg);
+      else if (msg.type === 'update.status') releases.onStatus(uuid, msg);
     });
 
     const gone = () => {
@@ -637,6 +679,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     sujets,
     work,
     notifications,
+    releases,
     cards,
     comptes,
     presence,
@@ -655,6 +698,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
       closing = true;
       clearInterval(purge);
       presence.stop();
+      releases.stop();
       for (const r of hub.runners.values()) r.socket.close(1001, 'arrêt');
       for (const c of hub.clients) c.socket.close(1001, 'arrêt');
       if (lan.server) {

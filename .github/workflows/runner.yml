@@ -1,0 +1,153 @@
+# Publication du runner (lot S5, RG_23_01, RG_23_02, RG_23_08).
+#
+# Étiquette runner-v<version> poussée : tests du runner, construction des six cibles, manifeste signé ed25519, vérifié
+# avec les clés publiques du dépôt (pack/config/runner-release-keys.txt), puis release GitHub runner-v<version> :
+# un binaire par cible, manifest.json et manifest.json.sig. Le cockpit l'importe ensuite depuis l'écran Releases des
+# runners (« Publier une version ») et la propose aux machines.
+#   runner-v0.5.0        -> release
+#   runner-v0.6.0-rc.1   -> préversion (à publier en canary dans le cockpit)
+# Lancement à la main (workflow_dispatch) : construction seule, binaires en artefacts, rien n'est publié ni signé.
+#
+# Secret à remplir une fois : RUNNER_SIGNING_KEY (clé privée PEM, voir docs/runner-releases.md).
+
+name: Runner
+
+on:
+  push:
+    tags: ['runner-v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version à construire sans la publier (ex. 0.5.0-rc.1)
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: runner-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preparer:
+    name: Version, clés et secret
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then V="${GITHUB_REF_NAME#runner-v}"; PUB=true; else V="$INPUT_VERSION"; PUB=false; fi
+          # RG_15_13 : 1.2.3 ou 1.2.3-rc.4, le seul format que le cockpit accepte.
+          if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then echo "::error::version invalide : $V (1.2.3 ou 1.2.3-rc.4)"; exit 1; fi
+          PRE=false; [[ "$V" == *-* ]] && PRE=true
+          { echo "version=$V"; echo "prerelease=$PRE"; echo "publish=$PUB"; } >> "$GITHUB_OUTPUT"
+      - name: Clé de signature et clés publiques présentes
+        if: steps.v.outputs.publish == 'true'
+        env:
+          KEY: ${{ secrets.RUNNER_SIGNING_KEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "::error::secret RUNNER_SIGNING_KEY absent (docs/runner-releases.md)"; exit 1; }
+          grep -qvE '^\s*(#|$)' pack/config/runner-release-keys.txt || { echo "::error::aucune clé publique dans pack/config/runner-release-keys.txt : les runners refuseraient la release"; exit 1; }
+
+  verifier:
+    name: Tests du runner
+    needs: preparer
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p stt-runner -p stt-net
+
+  construire:
+    name: Construire (${{ matrix.target }})
+    needs: [preparer, verifier]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # RG_23_01 : sous Linux, musl donne un binaire statique, indépendant de la glibc de la machine.
+          # `native` : la machine de construction exécute le binaire, pour vérifier la version qu'il annonce.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-musl, zig: true, native: true }
+          - { os: ubuntu-22.04, target: aarch64-unknown-linux-musl, zig: true }
+          - { os: macos-14, target: x86_64-apple-darwin }
+          - { os: macos-14, target: aarch64-apple-darwin, native: true }
+          - { os: windows-2022, target: x86_64-pc-windows-msvc, native: true }
+          - { os: windows-2022, target: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    env:
+      # Version annoncée par le binaire (et vérifiée par le cockpit après la mise à jour).
+      STT_RUNNER_VERSION: ${{ needs.preparer.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: runner-${{ matrix.target }}
+      - name: Zig et cargo-zigbuild (cibles musl)
+        if: matrix.zig
+        run: |
+          pip3 install ziglang==0.13.0
+          cargo install cargo-zigbuild --locked
+      - name: Construction
+        shell: bash
+        run: |
+          if [ "${{ matrix.zig }}" = true ]; then
+            cargo zigbuild --release -p stt-runner --target ${{ matrix.target }}
+          else
+            cargo build --release -p stt-runner --target ${{ matrix.target }}
+          fi
+          ext=; [[ "${{ matrix.target }}" == *windows* ]] && ext=.exe
+          mkdir -p out
+          cp "target/${{ matrix.target }}/release/stt-runner$ext" "out/stt-runner-$STT_RUNNER_VERSION-${{ matrix.target }}$ext"
+      - name: Version annoncée
+        if: matrix.native
+        shell: bash
+        run: |
+          # Le binaire de cette machine annonce bien la version de la release.
+          ext=; [[ "${{ matrix.target }}" == *windows* ]] && ext=.exe
+          "out/stt-runner-$STT_RUNNER_VERSION-${{ matrix.target }}$ext" --version | grep -F "$STT_RUNNER_VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runner-${{ matrix.target }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+
+  publier:
+    name: Signer et publier
+    needs: [preparer, construire]
+    if: needs.preparer.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.preparer.outputs.version }}
+      PRERELEASE: ${{ needs.preparer.outputs.prerelease }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: runner-*
+          path: bin
+          merge-multiple: true
+      - name: Manifeste signé
+        env:
+          RUNNER_SIGNING_KEY: ${{ secrets.RUNNER_SIGNING_KEY }}
+        run: node scripts/runner-release.mjs manifest --dir bin --out dist --version "$VERSION" --base "https://github.com/$GITHUB_REPOSITORY/releases/download"
+      - name: Signature vérifiée avec les clés du dépôt
+        run: node scripts/runner-release.mjs verify --dir dist
+      - name: Release
+        run: |
+          PRE=; [ "$PRERELEASE" = true ] && PRE=--prerelease
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Runner $VERSION" --generate-notes $PRE

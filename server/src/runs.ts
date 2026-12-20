@@ -309,6 +309,8 @@ export class Runs {
   // Machine éligible : en ligne, harness du fournisseur opérationnel, réservation et placement respectés (créneau libre à part).
   private eligible(conn: RunnerConn, run: RunRow, persona: Persona, needsGit = false): boolean {
     if (conn.socket.readyState !== 1) return false;
+    // RG_15_11 : une machine en cours de mise à jour ne reçoit plus d'exécution.
+    if (conn.updating) return false;
     if (needsGit && !conn.git) return false;
     const h = conn.harnesses.find((x) => x.provider === run.provider);
     if (!h || !h.ok) return false;

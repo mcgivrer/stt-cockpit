@@ -45,10 +45,10 @@ Les runners se connectent au serveur : une machine n'ouvre aucun port. Chaque ru
 | Dossier | Rôle | État |
 |---|---|---|
 | `server/` | API REST, WebSocket clients et runners, SQLite, répartiteur ; projets et sujets (lot S1) | fonctionnel, testé |
-| `runner/` | Agent Rust d'une machine, adaptateurs par CLI, banc de contrat | fonctionnel ; contrat hors ligne validé sur Claude Code, Codex, Vibe |
+| `runner/` | Agent Rust d'une machine, adaptateurs par CLI, banc de contrat, mise à jour par lui-même (binaires signés) | fonctionnel ; contrat hors ligne validé sur Claude Code, Codex, Vibe |
 | `desktop/` | Application Tauri 2 : client d'un serveur distant, ou serveur embarqué (Node en sidecar) ouvert au réseau local | compilée et vérifiée sous Linux ; Windows et macOS à vérifier |
 | `pack/` | Personas, prompts, schémas, config des fournisseurs | repris de la spécification |
-| `web/` | Interface du cockpit, bibliothèques et polices embarquées dans `web/vendor` (`npm run vendor:web`). Servie par le serveur, elle travaille sur ses données (mode serveur) ; ouverte ailleurs, ou avec `?demo`, c'est la démo du prototype | lot W en cours : tous les écrans branchés sauf les releases des runners |
+| `web/` | Interface du cockpit, bibliothèques et polices embarquées dans `web/vendor` (`npm run vendor:web`). Servie par le serveur, elle travaille sur ses données (mode serveur) ; ouverte ailleurs, ou avec `?demo`, c'est la démo du prototype | tous les écrans branchés (lot W) |
 | `crates/stt-net/` | Réseau local partagé par le runner et l'application : TLS épinglé, code d'enrôlement, mDNS, pare-feu | testé |
 | `docs/` | Architecture, protocole, décisions (ADR) ; avancement illustré dans `docs/avancement.md` | |
 
@@ -151,11 +151,11 @@ sequenceDiagram
 
 ## Démarrer
 
-Prérequis : Node ≥ 22.18, Rust stable.
+Prérequis : Node ≥ 22.18 (le serveur exécute ses `.ts` directement ; `nvm use` lit `.nvmrc`, et `npm install` s'arrête net sur un Node plus ancien), Rust stable.
 
 ```sh
 npm install
-npm test                               # serveur : 92 tests (runner Rust compris s'il est compilé)
+npm test                               # serveur : 101 tests (runner Rust compris s'il est compilé)
 npm run server                         # http://127.0.0.1:7420 ; au premier lancement, la page crée le compte admin
 
 cargo build -p stt-runner
@@ -187,6 +187,10 @@ Une machine qui doit travailler sur les projets a besoin de `git` (version annon
 
 Le runner écrit son jeton de machine (`sttm_…`) dans `~/.config/stt-runner/config.toml` (droits 0600 ; sous Windows `%APPDATA%\stt-runner\config.toml`) et efface le jeton d'enrôlement.
 
+### Mise à jour des runners
+
+Les runners se mettent à jour seuls depuis l'écran Releases des runners. Une étiquette `runner-v<version>` fait construire et signer (ed25519) les six binaires par la CI ; l'admin importe la release dans le cockpit, qui la propose aux machines selon leur canal (stable ou canary) et la politique de mise à jour. Chaque runner vérifie la signature avec les clés qu'il embarque, attend la fin de ses exécutions, installe le binaire en gardant l'ancien (`stt-runner.prev`) et se relance ; sans connexion au cockpit dans les 2 minutes, il revient seul à l'ancienne version. Mise en place de la clé de signature et procédure : `docs/runner-releases.md`.
+
 ## Application Tauri
 
 `desktop/` demande WebKitGTK sous Linux (`libwebkit2gtk-4.1-dev`) ; elle est donc hors du workspace Cargo racine.
@@ -208,4 +212,4 @@ Variables du serveur pour le réseau local (posées par l'application, utilisabl
 - Dépôts : https ou ssh. `STT_ALLOW_FILE_REPOS=1` accepte aussi `file:///…`, seulement quand serveur et runners partagent le disque (tests, poste unique).
 - Les agents tournent avec les droits du runner : un harness en écriture agit sur le disque de la machine. Restreindre l'accès (`read-only`, `docs-only`, `write`) par persona.
 
-Voir `docs/avancement.md` (étapes réalisées et restantes, avec captures et liens vers la spec), `docs/architecture.md`, `docs/api.md`, `docs/desktop.md`, `docs/lots-serveur.md` (décisions de chaque lot) et `docs/adr/`.
+Voir `docs/avancement.md` (étapes réalisées et points ouverts, avec captures et liens vers la spec), `docs/architecture.md`, `docs/api.md`, `docs/desktop.md`, `docs/runner-releases.md`, `docs/lots-serveur.md` (décisions de chaque lot) et `docs/adr/`.

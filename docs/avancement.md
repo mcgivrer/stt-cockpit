@@ -10,10 +10,7 @@
 - **En Markdown** : [spécification principale](spec/harness-multi-personas.md) (vision, personas, runners, plans, projets, règles `RG_xx`), [comptes, personas et machines](spec/comptes-personas-machines.md), [maquettes des écrans](spec/maquettes-des-ecrans.md).
 - **En HTML** : [spec des écrans](spec/ecrans/index.html), avec les repères numérotés, les commandes, les règles et les contrôles de chaque écran. Elle s'ouvre dans un navigateur depuis le dépôt cloné ; GitHub n'en affiche que le source. Les liens « écran HTML » ci-dessous mènent à ses sections.
 
-**D'où viennent les captures :**
-
-- **Étapes réalisées** : captures des vérifications de bout en bout, sur un vrai serveur avec des données de test.
-- **Étapes restantes** : maquettes du prototype, tirées de la spec.
+**D'où viennent les captures :** des vérifications de bout en bout, sur un vrai serveur avec des données de test.
 
 ## En bref
 
@@ -34,7 +31,7 @@
 | [W6 · Machines](#w6--machines) | Parc et enrôlement depuis l'interface | fait |
 | [W7 · Personas](#w7--personas) | Liste et éditeur des personas | fait |
 | [W8 · Consommation](#w8--consommation) | Tokens, coût, temps, budgets | fait |
-| [S5 et W9 · Releases des runners](#s5-et-w9--releases-des-runners) | Publication et déploiement des versions du runner | à faire |
+| [S5 et W9 · Releases des runners](#s5-et-w9--releases-des-runners) | Mise à jour des runners par eux-mêmes, avec des binaires signés | fait (Linux vérifié ; première release à lancer) |
 
 ## Étapes réalisées
 
@@ -303,33 +300,36 @@ L'écran Consommation montre ce que coûte l'équipe, sur le projet courant ou s
 - **Spec HTML** : [Consommation](spec/ecrans/index.html#consommation)
 - **Vérification** : `e2e/interface/w8_consommation.py` (32 contrôles, deux navigateurs, deux projets, une exécution Mistral Vibe au forfait) · décisions [W8](lots-serveur.md#décisions-prises-en-w8)
 
-## Étapes restantes
-
-Effort et valeur sont des estimations relatives, pour aider à choisir l'ordre.
-
-| Étape | Effort | Valeur | Pourquoi |
-|---|---|---|---|
-| S5 et W9 · Releases | élevé | élevée sur un parc, faible sur un poste unique | Publication signée, mise à jour du runner en Rust, déploiement progressif, puis l'écran |
-
 ### S5 et W9 · Releases des runners
 
-**Côté serveur et runner (S5) :**
-- publication de versions signées du runner, sur deux canaux (stable et canary) ;
-- épinglage d'une machine sur une version ;
-- déploiement progressif, qui attend la fin des exécutions en cours ;
-- période probatoire, et retour arrière vers la version précédente.
+Les runners se mettent à jour seuls, avec des binaires signés par la CI. L'écran Releases des runners pilote le déploiement. Mode d'emploi : [runner-releases.md](runner-releases.md).
 
-**Côté interface (W9) :** l'écran Releases des runners. Règles RG_23_xx.
+**Scope :**
+- **Publication** : une étiquette `runner-v<version>` lance la CI, qui construit les six cibles et signe le manifeste (ed25519) ; le cockpit importe la release et vérifie la signature avec les clés du pack.
+- **Canaux** : stable et canary, épinglage d'une machine, promotion à la main, retrait d'une version.
+- **Politique de mise à jour** : automatique ou non, fenêtre immédiate, en heures creuses ou manuelle, drain des exécutions en cours, période probatoire de 5, 10 ou 30 minutes.
+- **Sur la machine** : signature, empreinte et version du binaire vérifiées, bascule en gardant `stt-runner.prev`, relance par le runner lui-même, période probatoire, retour arrière seul ou demandé depuis l'écran.
+- **Protocole runner v3** ; le cockpit accepte encore le v2, dont les runners se réinstallent une fois à la main.
 
-![Maquette : Releases des runners](spec/ecrans/img/releases.webp)
+![Releases des runners : canaux, politique de mise à jour, version publiée et ses six cibles signées](avancement/w9-releases.webp)
+
+![Déploiement par machine : la machine passée en 0.9.0, en période probatoire, peut revenir en 0.8.0](avancement/w9-probatoire.webp)
+
+![Binaire défectueux : refusé avant installation, la machine reste en 0.8.0 et l'écran dit pourquoi](avancement/w9-echec.webp)
 
 - **Spec Markdown** : [Mises à jour automatiques](spec/harness-multi-personas.md#mises-à-jour-automatiques) · [Cibles de compilation](spec/harness-multi-personas.md#cibles-de-compilation) · maquette [15](spec/maquettes-des-ecrans.md#15--releases-des-runners)
 - **Spec HTML** : [Releases](spec/ecrans/index.html#releases)
+- **Vérification** : `e2e/interface/w9_releases.py` (38 contrôles, avec deux vrais runners compilés et des releases signées servies en local) · décisions [S5 et W9](lots-serveur.md#décisions-prises-en-s5-et-w9)
+
+## Étapes restantes
+
+Toutes les étapes prévues sont faites : chaque écran du prototype travaille sur le serveur. Restent les points ouverts ci-dessous.
 
 ## Points ouverts, hors écrans
 
 - **Systèmes** : vérifier l'application de bureau sous Windows et macOS ([limites connues](desktop.md#limites-connues)).
-- **Première publication** : lancer une première fois la publication signée avec les secrets ([publier une version](desktop.md#publier-une-version)).
+- **Première publication de l'application** : lancer une première fois la publication signée avec les secrets ([publier une version](desktop.md#publier-une-version)).
+- **Première release du runner** : créer la clé de signature, la mettre dans le secret `RUNNER_SIGNING_KEY`, commiter la clé publique, pousser `runner-v<version>`, puis réinstaller une fois les runners existants ([mise en place](runner-releases.md#mise-en-place-une-fois)). La cible Windows arm64 est à confirmer au premier passage de la CI.
 - **Contrats** : valider Codex et Antigravity en direct, et dérouler le scénario de contrat complet en direct ([tests de contrat](tests-de-contrat.md#en-direct---live)).
 - **Routage** : choisir la machine d'une exécution selon les modèles qu'elle annonce ([placement des personas](spec/harness-multi-personas.md#placement-des-personas)). Chaque machine peut déclarer ses modèles (`stt-runner --models`) ; sans déclaration, Codex, Antigravity et Vibe n'en annoncent pas, et l'éditeur laisse saisir le nom.
 - **Prompt commun** : `_commun.md` nomme encore Frédéric comme DP et Camille comme cheffe de projet dans son introduction ; le tableau de l'équipe, lui, suit les personas actives.
@@ -337,7 +337,7 @@ Effort et valeur sont des estimations relatives, pour aider à choisir l'ordre.
   - SSO Google et GitHub (RG_29_06 à 09) ;
   - inscriptions libres ;
   - délai après des échecs de connexion (RG_29_03) ;
-  - journal d'audit (RG_28_10) ;
+  - journal d'audit (RG_28_10), avec les publications, promotions et retours arrière des runners (RG_15_05, RG_15_19, RG_15_22) ;
   - second facteur pour les admins (RG_29_15), prévu pour un lot ultérieur.
 - **Indicateurs restants** : temps humain `review`, `decision_wait` et `manual`, levier par lot (RG_26_10) et taux de reprise (RG_26_11). Les tarifs de `config/pricing.yaml` sont à renseigner pour que l'équivalent coût de Codex, d'Antigravity et des modèles Mistral couverts par l'abonnement soit calculé.
 
@@ -347,7 +347,7 @@ Effort et valeur sont des estimations relatives, pour aider à choisir l'ordre.
 npm test                                   # serveur : tests unitaires et de bout en bout
 cd server && npx tsc --noEmit && cd ..     # types
 cargo test                                 # runner
-python3 e2e/interface/w1_connexion_accueil.py   # puis w2_fils_equipe … w8_consommation
+python3 e2e/interface/w1_connexion_accueil.py   # puis w2_fils_equipe … w9_releases
 ```
 
-Les vérifications de l'interface demandent Playwright et Chromium, ainsi que `pip install websockets` à partir de W2 ; le détail est dans [e2e/README.md](../e2e/README.md). Leurs captures vont dans le dossier temporaire du système (`stt-w1/` à `stt-w8/`) ; celles de ce document en viennent.
+Les vérifications de l'interface demandent Playwright et Chromium, ainsi que `pip install websockets` à partir de W2 ; le détail est dans [e2e/README.md](../e2e/README.md). Leurs captures vont dans le dossier temporaire du système (`stt-w1/` à `stt-w9/`) ; celles de ce document en viennent.
