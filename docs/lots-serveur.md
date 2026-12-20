@@ -52,6 +52,11 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 - **Dépôts locaux** : `STT_ALLOW_FILE_REPOS=1` accepte `file:///…` pour les tests et le poste unique (serveur embarqué, lot D).
 - **Protocole v2** : un runner v1 est refusé avec la consigne de se mettre à jour.
 
+## Décisions prises après W9
+
+- **Dossier du runner** (demandé par le DP, 2026-12-20) : un chemin standard, le même d'une machine à l'autre, `~/.stt-cockpit/runners/<nom du runner>/<projet>` (clone nu `repo.git`, worktrees `wt/`, `fusion/`), au lieu de `stt-projets/` sous le répertoire d'où le runner était lancé. Le dossier du projet porte son identifiant, stable, et non son nom affiché. Les exécutions hors projet travaillent dans `_hors-projet`, qu'aucun identifiant de projet ne peut prendre. Le dossier est choisi au premier démarrage d'après le nom du runner (`--name`, sinon le nom de la machine ; caractères hors `[A-Za-z0-9._-]` remplacés par `-`) et gardé dans la configuration (`workdir`) : renommer le runner ne déplace pas ses projets. `--workdir` le change. Les anciens dossiers `stt-projets/` peuvent être supprimés : les branches sont sur le dépôt distant, et le runner reclone ce qu'il lui faut.
+- **Ré-enrôlement** : un code `--join-token` remplace le jeton de machine d'un enrôlement précédent ; la machine garde son identité.
+
 ## Décisions prises en S5 et W9
 
 Mode d'emploi : [runner-releases.md](runner-releases.md).

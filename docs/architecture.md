@@ -22,7 +22,7 @@ Un projet (RG_33) réunit un dépôt, un superviseur, des membres et une équipe
 
 ## Dépôts, worktrees et fusion (lot S3)
 
-Le runner tient un clone nu de chaque projet (`<dossier de travail>/stt-projets/<projet>/repo.git`) et un worktree par tâche ou par fil (`…/wt/<clé>`). Toute exécution dans un fil de projet travaille dans un worktree ; une machine sans git ne reçoit donc pas ces exécutions.
+Le runner tient un clone nu de chaque projet (`~/.stt-cockpit/runners/<nom du runner>/<projet>/repo.git`) et un worktree par tâche ou par fil (`…/wt/<clé>`) ; les exécutions hors projet travaillent dans `…/<nom du runner>/_hors-projet`. Toute exécution dans un fil de projet travaille dans un worktree ; une machine sans git ne reçoit donc pas ces exécutions.
 
 - **Mode `branch`** : tâche de plan d'une persona qui écrit. Branche `persona/<persona>/<tâche>-<titre>` créée depuis la branche principale (RG_33_05). Après l'exécution, le runner annule ce qui sort du périmètre `paths` de la persona, commite (auteur : la persona, co-auteur : le compte qui a lancé la tâche, RG_33_06) et pousse.
 - **Mode `read`** : copie détachée, sans commit. Une revue lit la branche de la tâche relue ; les autres exécutions (fils privés, cadrage, réunion, persona en lecture seule) lisent la branche principale, dans un worktree propre au fil.

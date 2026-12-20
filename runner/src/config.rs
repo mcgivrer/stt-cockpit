@@ -29,7 +29,9 @@ pub struct Config {
     pub labels: Vec<String>,
     #[serde(default = "default_slots")]
     pub slots: u32,
-    /// Répertoire où les agents travaillent (les worktrees de projet viendront ensuite).
+    /// Dossier du runner : un dossier par projet (clone nu et worktrees) et `_hors-projet` pour les exécutions sans
+    /// projet. Par défaut `~/.stt-cockpit/runners/<nom du runner>`, choisi au premier démarrage puis gardé ici : renommer
+    /// le runner ne le déplace pas. `--workdir` le change.
     #[serde(default)]
     pub workdir: Option<PathBuf>,
     /// Binaire à utiliser par fournisseur : `claude = "/opt/bin/claude"`.
@@ -47,6 +49,33 @@ pub struct Config {
 
 fn default_slots() -> u32 {
     2
+}
+
+/// Dossier personnel : `$HOME`, sinon `%USERPROFILE%` (Windows).
+fn home() -> PathBuf {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Nom de dossier tiré du nom du runner : lettres et chiffres ASCII, `-`, `_` et `.` ; le reste devient `-`.
+pub fn dir_name(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.trim().chars() {
+        let c = if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' };
+        if !(c == '-' && out.ends_with('-')) {
+            out.push(c);
+        }
+    }
+    let out = out.trim_matches(|c| c == '-' || c == '.').to_string();
+    if out.is_empty() { "runner".into() } else { out }
+}
+
+/// `~/.stt-cockpit/runners/<nom>` : le même chemin d'une machine à l'autre, un dossier par runner.
+pub fn default_runner_dir(name: &str) -> PathBuf {
+    home().join(".stt-cockpit").join("runners").join(dir_name(name))
 }
 
 impl Config {
@@ -77,6 +106,11 @@ impl Config {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?; // contient un jeton
         }
         Ok(())
+    }
+
+    /// Dossier du runner, `~/.stt-cockpit/runners/<nom>` sauf réglage `workdir` (voir ce champ).
+    pub fn runner_dir(&self, name: &str) -> PathBuf {
+        self.workdir.clone().unwrap_or_else(|| default_runner_dir(name))
     }
 
     /// Empreinte épinglée, si la configuration en porte une.
@@ -126,6 +160,20 @@ mod tests {
         assert!(c.fingerprint().unwrap().is_none());
         let c: Config = toml::from_str(&format!("server_url = \"https://x\"\nserver_fingerprint = \"sha256:{}\"", "ab".repeat(32))).unwrap();
         assert_eq!(c.fingerprint().unwrap(), Some(stt_net::Fingerprint([0xab; 32])));
+    }
+
+    #[test]
+    fn runner_dir_is_standard_and_named_after_the_runner() {
+        assert_eq!(dir_name("portable-fred"), "portable-fred");
+        assert_eq!(dir_name("  Poste de Léa / GPU  "), "Poste-de-L-a-GPU");
+        assert_eq!(dir_name("../.."), "runner");
+        assert_eq!(dir_name(""), "runner");
+        let tail: Vec<String> = default_runner_dir("atelier").components().rev().take(3).map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        assert_eq!(tail, ["atelier", "runners", ".stt-cockpit"]);
+        let mut c = cfg("http://x");
+        assert!(c.runner_dir("atelier").ends_with(".stt-cockpit/runners/atelier"));
+        c.workdir = Some(PathBuf::from("/srv/stt"));
+        assert_eq!(c.runner_dir("atelier"), PathBuf::from("/srv/stt"), "réglage explicite");
     }
 
     #[test]

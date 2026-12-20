@@ -29,7 +29,7 @@ const children: ChildProcess[] = [];
 function runner(name: string, server: string, code: string): { child: ChildProcess; log: () => string; cfg: string } {
   const cfg = join(dir, `${name}.toml`);
   let out = '';
-  const child = spawn(bin, ['--config', cfg, '--server', server, '--join-token', code, '--name', name, '--mock'], { cwd: dir, env: { ...process.env, RUST_LOG: 'info' } });
+  const child = spawn(bin, ['--config', cfg, '--server', server, '--join-token', code, '--name', name, '--mock'], { cwd: dir, env: { ...process.env, RUST_LOG: 'info', HOME: dir, USERPROFILE: dir } });
   child.stdout!.on('data', (d) => (out += d));
   child.stderr!.on('data', (d) => (out += d));
   children.push(child);

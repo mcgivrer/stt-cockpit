@@ -5,8 +5,8 @@
 //! libre est la vérification avant fusion, `.stt/check`, qui vient du dépôt lui-même, comme une CI.
 //! Les identifiants du dépôt sont ceux de la machine (clé SSH, gestionnaire d'identifiants git).
 //!
-//! Disposition : `<dossier de travail>/stt-projets/<projet>/repo.git` (clone nu), `…/wt/<clé>` (worktrees),
-//! `…/fusion` (worktree détaché des fusions).
+//! Disposition : `<dossier du runner>/<projet>/repo.git` (clone nu), `…/wt/<clé>` (worktrees), `…/fusion` (worktree
+//! détaché des fusions). Le dossier du runner est `~/.stt-cockpit/runners/<nom du runner>` par défaut (`config.rs`).
 
 use crate::protocol::{GitResult, MergeRequest, Person, Workspace};
 use anyhow::{anyhow, bail, Context, Result};
@@ -32,11 +32,6 @@ impl Locks {
     pub fn of(&self, project: &str) -> Arc<Mutex<()>> {
         self.0.lock().unwrap().entry(project.to_string()).or_default().clone()
     }
-}
-
-/// Racine des dépôts de projets sous le dossier de travail du runner.
-pub fn root_of(workdir: &Path) -> PathBuf {
-    workdir.join("stt-projets")
 }
 
 // ---- commandes ----------------------------------------------------------------------------------------------------------------

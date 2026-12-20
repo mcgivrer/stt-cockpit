@@ -58,12 +58,20 @@ describe('runner Rust <-> serveur', { skip: !existsSync(bin) }, () => {
 
     dir = mkdtempSync(join_(tmpdir(), 'stt-runner-'));
     const cfg = join_(dir, 'runner.toml');
-    // Dossier de travail du runner : son répertoire courant (les dépôts des projets vont dans stt-projets/).
-    child = spawn(bin, ['--config', cfg, '--server', base, '--join-token', joinToken, '--name', 'rust-e2e', '--mock'], { stdio: 'inherit', cwd: dir });
+    // Dossier du runner : ~/.stt-cockpit/runners/<nom>, avec un HOME de test (et lancé ailleurs, pour vérifier que le
+    // répertoire courant n'y est pour rien).
+    child = spawn(bin, ['--config', cfg, '--server', base, '--join-token', joinToken, '--name', 'rust-e2e', '--mock'], {
+      stdio: 'inherit',
+      cwd: tmpdir(),
+      env: { ...process.env, HOME: dir, USERPROFILE: dir },
+    });
 
     await until(async () => (await api('/api/v1/machines', { token })).json.machines?.find((m: any) => m.name === 'rust-e2e' && m.online));
     assert.match(readFileSync(cfg, 'utf8'), /machine_token = "sttm_/); // jeton de machine écrit, jeton d'enrôlement effacé
     assert.doesNotMatch(readFileSync(cfg, 'utf8'), /join_token = "sttj_/);
+    // Dossier du runner choisi au premier démarrage et gardé dans la configuration.
+    assert.ok(readFileSync(cfg, 'utf8').includes(`workdir = "${join_(dir, '.stt-cockpit', 'runners', 'rust-e2e')}"`), readFileSync(cfg, 'utf8'));
+    assert.ok(existsSync(join_(dir, '.stt-cockpit', 'runners', 'rust-e2e', '_hors-projet')));
 
     const thread = (await api('/api/v1/threads', { token, body: {} })).json.thread;
     await api(`/api/v1/threads/${thread.id}/messages`, { token, body: { text: '@lea premier tour' } });
@@ -119,7 +127,9 @@ describe('runner Rust <-> serveur', { skip: !existsSync(bin) }, () => {
     assert.match(log, /Léa <lea@personas\.stt>\nT1 · Premier fichier\n\nCo-authored-by: F <f@exemple\.fr>/);
     assert.match(log, /Fusion de T1 · Premier fichier \(persona\/lea\/t1-premier-fichier\)/);
     // Le worktree de la tâche est nettoyé ; l'explorateur voit le fichier dans la branche principale.
-    await until(async () => !existsSync(join_(dir, 'stt-projets', 'e2e', 'wt', t1.wt_key)));
+    const pdir = join_(dir, '.stt-cockpit', 'runners', 'rust-e2e', 'e2e');
+    assert.ok(existsSync(join_(pdir, 'repo.git', 'HEAD')), 'clone nu du projet dans le dossier du runner');
+    await until(async () => !existsSync(join_(pdir, 'wt', t1.wt_key)));
     const tree = (await api('/api/v1/projects/e2e/repo/tree?path=src', { token })).json;
     assert.ok(tree.entries.some((e: any) => `src/${e.name}` === t1.files[0]), JSON.stringify(tree));
   });
@@ -130,7 +140,11 @@ describe('runner Rust <-> serveur', { skip: !existsSync(bin) }, () => {
     const cfg = join_(other, 'runner.toml');
     writeFileSync(cfg, `server_url = "http://127.0.0.1:9"\nuuid = "9b2f7c1e-4d5a-4f6b-8c7d-0e1f2a3b4c5d"\nmachine_token = "sttm_ancien"\n`);
     const code = (await api('/api/v1/machines/enrollments', { token, body: { label: 're-enrolement' } })).json.token;
-    const again = spawn(bin, ['--config', cfg, '--server', base, '--join-token', code, '--name', 'portable', '--mock'], { stdio: 'inherit', cwd: other });
+    const again = spawn(bin, ['--config', cfg, '--server', base, '--join-token', code, '--name', 'portable', '--mock'], {
+      stdio: 'inherit',
+      cwd: other,
+      env: { ...process.env, HOME: other, USERPROFILE: other },
+    });
     try {
       const m = await until(async () => (await api('/api/v1/machines', { token })).json.machines?.find((x: any) => x.name === 'portable' && x.online));
       assert.equal(m.uuid, '9b2f7c1e-4d5a-4f6b-8c7d-0e1f2a3b4c5d', 'la machine garde son identité');

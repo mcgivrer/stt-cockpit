@@ -183,7 +183,7 @@ stt-runner --models vibe=mistral-5-0-nano,mistral-medium-3.5,devstral-small   # 
 
 Les modèles accessibles dépendent du compte et de l'abonnement de chaque machine : avec Mistral Vibe, le modèle par défaut (`mistral-large-4-0`) demande un abonnement supérieur. `--models <fournisseur>=<modèles>` les déclare (gardés dans la configuration, section `[models]` ; `vibe=` rend la main à l'adaptateur), le runner les annonce au cockpit, et l'éditeur des personas ne propose qu'eux (RG_30_16). Sans déclaration, Vibe n'annonce rien et une persona garde le modèle actif de la machine ; Claude Code annonce `opus`, `sonnet` et `haiku`.
 
-Une machine qui doit travailler sur les projets a besoin de `git` (version annoncée au serveur) et d'un accès au dépôt de chaque projet (clé SSH ou gestionnaire d'identifiants git). Les dépôts vont sous `stt-projets/` dans le dossier de travail du runner (`workdir` dans sa configuration, sinon le répertoire courant).
+Une machine qui doit travailler sur les projets a besoin de `git` (version annoncée au serveur) et d'un accès au dépôt de chaque projet (clé SSH ou gestionnaire d'identifiants git). Chaque runner a son dossier, au même endroit sur toutes les machines : `~/.stt-cockpit/runners/<nom du runner>/`, avec un dossier par projet (`<projet>/repo.git` et ses worktrees) et `_hors-projet` pour les fils sans projet. Il est choisi au premier démarrage, gardé dans la configuration (`workdir`), et `--workdir <dossier>` le change ; le répertoire d'où l'on lance le runner n'y est pour rien.
 
 Le runner écrit son jeton de machine (`sttm_…`) dans `~/.config/stt-runner/config.toml` (droits 0600 ; sous Windows `%APPDATA%\stt-runner\config.toml`) et efface le jeton d'enrôlement.
 

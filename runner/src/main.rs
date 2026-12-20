@@ -47,6 +47,9 @@ struct Cli {
     /// `--models vibe=mistral-5-0-nano,devstral-small` (répétable ; `vibe=` rend la main à l'adaptateur).
     #[arg(long = "models", value_name = "FOURNISSEUR=MODÈLES")]
     models: Vec<String>,
+    /// Dossier du runner (projets et exécutions hors projet) ; défaut : ~/.stt-cockpit/runners/<nom du runner>.
+    #[arg(long)]
+    workdir: Option<PathBuf>,
     /// Active l'adaptateur factice (tests de bout en bout).
     #[arg(long)]
     mock: bool,
@@ -153,6 +156,13 @@ async fn main() -> Result<()> {
         }
     }
     cfg.mock |= cli.mock;
+    // Dossier du runner, choisi une fois puis gardé : renommer le runner ne déplace pas ses projets.
+    if let Some(w) = cli.workdir {
+        cfg.workdir = Some(std::path::absolute(&w).unwrap_or(w));
+    }
+    if cfg.workdir.is_none() {
+        cfg.workdir = Some(config::default_runner_dir(&cfg.name.clone().unwrap_or_else(hostname)));
+    }
     if cfg.uuid.is_none() {
         cfg.uuid = Some(uuid::Uuid::new_v4().to_string());
     }
@@ -454,7 +464,7 @@ async fn session(cfg: &mut Config, cfg_path: &Path, ctl: &Arc<UpdateCtl>) -> Res
     let hello = ToServer::Hello {
         protocol: PROTOCOL_VERSION,
         uuid: cfg.uuid.clone().unwrap(),
-        name,
+        name: name.clone(),
         version: update::VERSION.into(),
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
@@ -472,8 +482,11 @@ async fn session(cfg: &mut Config, cfg_path: &Path, ctl: &Arc<UpdateCtl>) -> Res
     let running: RunningMap = Arc::new(Mutex::new(HashMap::new()));
     // Cumul d'usage par session, gardé sur disque : sert au delta des CLI qui rapportent un total.
     let usages = Arc::new(Mutex::new(state::SessionUsage::load(&cfg_path.with_file_name("sessions.json"))));
-    let workdir = cfg.workdir.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-    let repos = git::root_of(&workdir);
+    // Projets dans <dossier du runner>/<projet> ; les exécutions hors projet dans _hors-projet (un identifiant de projet
+    // ne commence jamais par « _ »), plus dans le répertoire d'où le runner a été lancé.
+    let repos = cfg.runner_dir(&name);
+    let workdir = repos.join("_hors-projet");
+    std::fs::create_dir_all(&workdir).with_context(|| format!("création de {}", workdir.display()))?;
     let locks = git::Locks::default();
     let mut heartbeat = Duration::from_secs(15);
     let mut ticker = tokio::time::interval(heartbeat);

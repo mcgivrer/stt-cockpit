@@ -85,7 +85,7 @@ try:
     enr = api('/machines/enrollments', adm, {'label': 'atelier'})
     log = open(V.out / 'runner.log', 'w')
     runner = subprocess.Popen([str(exe), '--config', str(run_dir / 'config.toml'), '--server', V.base, '--join-token', enr['code'], '--name', 'atelier'],
-                              env={**os.environ, 'NO_PROXY': '127.0.0.1,localhost', 'no_proxy': '127.0.0.1,localhost'}, stdout=log, stderr=subprocess.STDOUT)
+                              env={**os.environ, 'NO_PROXY': '127.0.0.1,localhost', 'no_proxy': '127.0.0.1,localhost', 'HOME': str(run_dir)}, stdout=log, stderr=subprocess.STDOUT)
     machine = lambda: next((m for m in api('/machines', adm)['machines'] if m['name'] == 'atelier'), None)
     m = until(lambda: (x := machine()) and x['online'] and x, 30)
     check(m and m['version'] == OLD and m['target'] == LINUX and m['protocol'] == 3 and m['updates'],
