@@ -228,7 +228,7 @@ pub fn relaunch_args(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> 
 /// systemd ou launchd n'y voit rien) ; sous Windows, le nouveau binaire est lancé et celui-ci s'arrête.
 pub fn relaunch(exe: &Path) -> ! {
     let args = relaunch_args(std::env::args_os().skip(1));
-    tracing::info!("relance de {}", exe.display());
+    tracing::info!("relance de {}", crate::journal::Redactor::new().redact(&exe.display().to_string()));
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

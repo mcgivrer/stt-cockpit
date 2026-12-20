@@ -185,6 +185,8 @@ Les modèles accessibles dépendent du compte et de l'abonnement de chaque machi
 
 Une machine qui doit travailler sur les projets a besoin de `git` (version annoncée au serveur) et d'un accès au dépôt de chaque projet (clé SSH ou gestionnaire d'identifiants git). Chaque runner a son dossier, au même endroit sur toutes les machines : `~/.stt-cockpit/runners/<nom du runner>/`, avec un dossier par projet (`<projet>/repo.git` et ses worktrees) et `_hors-projet` pour les fils sans projet. Il est choisi au premier démarrage, gardé dans la configuration (`workdir`), et `--workdir <dossier>` le change ; le répertoire d'où l'on lance le runner n'y est pour rien.
 
+Le journal du runner (sa sortie) montre chaque demande du cockpit et chaque réponse, horodatées à l'heure locale : persona, moteur, modèle, projet et branche, le texte de la demande, puis le statut, la durée, les tokens, le coût, le bilan git et le texte de la réponse ; les fusions aussi. Avant d'écrire, il masque le nom et le courriel de l'utilisateur derrière la tâche, toute adresse de courriel, les identifiants et jetons reconnaissables (adresses `https://nom:jeton@…`, `Bearer`, `sk-…`, `ghp_…`, `sttm_…`, clés privées, `password=…`) et le dossier personnel des chemins (`~`). Le prompt système des personas n'y figure pas. Les longs textes sont abrégés à 4 000 caractères, début et fin gardés (`journal_max` dans la configuration, 0 pour tout garder) ; `RUST_LOG=journal=info` n'affiche que ce journal.
+
 Le runner écrit son jeton de machine (`sttm_…`) dans `~/.config/stt-runner/config.toml` (droits 0600 ; sous Windows `%APPDATA%\stt-runner\config.toml`) et efface le jeton d'enrôlement.
 
 ### Mise à jour des runners

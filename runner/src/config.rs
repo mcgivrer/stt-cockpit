@@ -45,6 +45,13 @@ pub struct Config {
     /// Active l'adaptateur factice (tests de bout en bout).
     #[serde(default)]
     pub mock: bool,
+    /// Journal des demandes et des réponses : longueur gardée de chaque texte (début et fin), 0 pour tout garder.
+    #[serde(default = "default_journal_max")]
+    pub journal_max: usize,
+}
+
+fn default_journal_max() -> usize {
+    4000
 }
 
 fn default_slots() -> u32 {

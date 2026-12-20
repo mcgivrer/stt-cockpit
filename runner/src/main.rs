@@ -3,6 +3,7 @@
 
 mod adapters;
 mod config;
+mod journal;
 mod contract;
 mod exec;
 mod git;
@@ -88,7 +89,12 @@ enum Cmd {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into())).init();
+    // Heure locale avec son décalage ; couleurs seulement dans un terminal (pas dans un fichier ou journald).
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_timer(tracing_subscriber::fmt::time::ChronoLocal::new("%Y-%m-%d %H:%M:%S%.3f %:z".into()))
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
+        .init();
     let cli = Cli::parse();
     let path = cli.config.clone().unwrap_or_else(Config::default_path);
 
@@ -488,6 +494,7 @@ async fn session(cfg: &mut Config, cfg_path: &Path, ctl: &Arc<UpdateCtl>) -> Res
     let workdir = repos.join("_hors-projet");
     std::fs::create_dir_all(&workdir).with_context(|| format!("création de {}", workdir.display()))?;
     let locks = git::Locks::default();
+    let journal_max = cfg.journal_max;
     let mut heartbeat = Duration::from_secs(15);
     let mut ticker = tokio::time::interval(heartbeat);
     let mut accepted = false;
@@ -525,6 +532,9 @@ async fn session(cfg: &mut Config, cfg_path: &Path, ctl: &Arc<UpdateCtl>) -> Res
                             let _ = out_tx.send(ended_error(r.run_id, format!("fournisseur {} inconnu de ce runner", r.provider)));
                             continue;
                         };
+                        // Journal : la personne derrière la tâche (co-auteur des commits) est masquée, comme les secrets.
+                        let red = journal::Redactor::new().person(r.workspace.as_ref().and_then(|w| w.co_author.as_ref()));
+                        journal::request(&r, &red, journal_max);
                         let (ctx_tx, ctx_rx) = oneshot::channel();
                         running.lock().unwrap().insert(r.run_id.clone(), Running { cancel: ctx_tx });
                         let (reg, out, run, use_map) = (registry.clone(), out_tx.clone(), running.clone(), usages.clone());
@@ -568,6 +578,7 @@ async fn session(cfg: &mut Config, cfg_path: &Path, ctl: &Arc<UpdateCtl>) -> Res
                                 _ => None,
                             };
                             let ended = outcome.into_message(run_id.clone(), &prev, git_result);
+                            journal::response(&ended, &red, journal_max);
                             if let ToServer::RunEnded { session_id: Some(sid), usage, .. } = &ended {
                                 use_map.lock().unwrap().add(sid, usage);
                             }
@@ -576,10 +587,12 @@ async fn session(cfg: &mut Config, cfg_path: &Path, ctl: &Arc<UpdateCtl>) -> Res
                         });
                     }
                     Ok(FromServer::MergeRequest(m)) => {
+                        journal::merge_request(&m);
                         let (out, root, locks) = (out_tx.clone(), repos.clone(), locks.clone());
                         tokio::spawn(async move {
                             let lock = locks.of(&m.project_id);
                             let o = { let _g = lock.lock().await; git::merge(&root, &m).await };
+                            journal::merge_result(&m.req_id, o.status, &o.conflicts, &o.output, &journal::Redactor::new().person(Some(&m.author)));
                             let _ = out.send(ToServer::MergeResult { req_id: m.req_id, status: o.status.into(), head: o.head, conflicts: o.conflicts, output: o.output });
                         });
                     }
@@ -594,6 +607,7 @@ async fn session(cfg: &mut Config, cfg_path: &Path, ctl: &Arc<UpdateCtl>) -> Res
                         });
                     }
                     Ok(FromServer::RunCancel { run_id }) => {
+                        tracing::info!(target: "journal", "→ arrêt demandé {}", &run_id[..run_id.len().min(8)]);
                         if let Some(r) = running.lock().unwrap().remove(&run_id) { let _ = r.cancel.send(()); }
                     }
                     Ok(FromServer::UpdateOffer(o)) => {

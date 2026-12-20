@@ -14,6 +14,8 @@ let base: string;
 let child: ChildProcess | null = null;
 let token = '';
 let dir = '';
+// Sortie du runner (son journal), gardée pour les vérifications et recopiée dans la sortie du test.
+let logs = '';
 
 const api = async (path: string, init: { method?: string; token?: string; body?: unknown } = {}) => {
   const res = await fetch(base + path, {
@@ -61,9 +63,13 @@ describe('runner Rust <-> serveur', { skip: !existsSync(bin) }, () => {
     // Dossier du runner : ~/.stt-cockpit/runners/<nom>, avec un HOME de test (et lancé ailleurs, pour vérifier que le
     // répertoire courant n'y est pour rien).
     child = spawn(bin, ['--config', cfg, '--server', base, '--join-token', joinToken, '--name', 'rust-e2e', '--mock'], {
-      stdio: 'inherit',
+      stdio: ['ignore', 'pipe', 'inherit'],
       cwd: tmpdir(),
       env: { ...process.env, HOME: dir, USERPROFILE: dir },
+    });
+    child.stdout!.on('data', (d: Buffer) => {
+      logs += d.toString();
+      process.stdout.write(d);
     });
 
     await until(async () => (await api('/api/v1/machines', { token })).json.machines?.find((m: any) => m.name === 'rust-e2e' && m.online));
@@ -132,6 +138,16 @@ describe('runner Rust <-> serveur', { skip: !existsSync(bin) }, () => {
     await until(async () => !existsSync(join_(pdir, 'wt', t1.wt_key)));
     const tree = (await api('/api/v1/projects/e2e/repo/tree?path=src', { token })).json;
     assert.ok(tree.entries.some((e: any) => `src/${e.name}` === t1.files[0]), JSON.stringify(tree));
+
+    // Journal du runner : demandes et réponses horodatées, sans courriel de l'utilisateur ni chemin du compte.
+    assert.match(logs, /\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} [+-]\d\d:\d\d .*→ demande [\w-]{8} : persona lea · ollama/);
+    assert.match(logs, /← réponse [\w-]{8} : done en [\d.]+ s · tokens .*branche persona\/lea\/t1-premier-fichier, 1 commit\(s\)/);
+    assert.match(logs, /│ @lea premier tour/);
+    assert.match(logs, /→ fusion [\w-]{8} : projet e2e · persona\/lea\/t1-premier-fichier dans main/);
+    assert.match(logs, /← fusion [\w-]{8} : merged/);
+    assert.ok(!logs.includes('f@exemple.fr'), 'courriel de l’utilisateur masqué');
+    assert.ok(!logs.includes(dir), 'dossier du compte masqué');
+    assert.ok(!/\x1b\[/.test(logs), 'pas de couleurs hors terminal');
   });
 
   it('un nouveau code d’enrôlement passe devant le jeton de machine d’un enrôlement précédent', async () => {
