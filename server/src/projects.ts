@@ -24,6 +24,8 @@ export class Problem extends Error {
 export interface Project {
   id: string;
   name: string;
+  /** Une phrase, 200 caractères au plus. */
+  description: string;
   repo_url: string;
   main_branch: string;
   supervisor_id: string;
@@ -110,6 +112,8 @@ export class Projects {
   private check(body: Partial<Project>, creating: boolean): void {
     if (creating && !PROJECT_ID.test(body.id ?? '')) throw new Problem(400, 'invalid', 'Identifiant invalide : 2 à 48 caractères, minuscules, chiffres et tirets.');
     if (body.name !== undefined && !String(body.name).trim()) throw new Problem(400, 'invalid', 'Nom requis.');
+    if (body.name !== undefined && String(body.name).trim().length > 80) throw new Problem(400, 'invalid', 'Nom trop long : 80 caractères au plus.');
+    if (body.description !== undefined && (typeof body.description !== 'string' || body.description.length > 200)) throw new Problem(400, 'invalid', 'Description trop longue : 200 caractères au plus.');
     const url = String(body.repo_url ?? '');
     if (body.repo_url !== undefined && !REPO.test(url) && !(this.allowFileRepos && FILE_REPO.test(url))) {
       throw new Problem(400, 'invalid', 'Dépôt invalide : adresse https ou ssh attendue.');
@@ -147,8 +151,8 @@ export class Projects {
     if (this.get(data.id!)) throw new Problem(409, 'exists', 'Un projet porte déjà cet identifiant.');
     const t = now();
     this.db
-      .prepare('INSERT INTO projects (id, name, repo_url, main_branch, supervisor_id, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)')
-      .run(data.id!, String(data.name).trim(), data.repo_url!, data.main_branch, supervisor, 'actif', t, t);
+      .prepare('INSERT INTO projects (id, name, description, repo_url, main_branch, supervisor_id, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(data.id!, String(data.name).trim(), String(data.description ?? '').trim(), data.repo_url!, data.main_branch, supervisor, 'actif', t, t);
     this.writeLinks(data.id!, data.members ?? [], data.personas ?? []);
     return this.announce(this.get(data.id!)!);
   }
@@ -167,8 +171,8 @@ export class Projects {
     this.check(patch, false);
     const next = { ...p, ...patch };
     this.db
-      .prepare('UPDATE projects SET name = ?, repo_url = ?, main_branch = ?, supervisor_id = ?, status = ?, updated_at = ? WHERE id = ?')
-      .run(String(next.name).trim(), next.repo_url, next.main_branch, next.supervisor_id, next.status, now(), id);
+      .prepare('UPDATE projects SET name = ?, description = ?, repo_url = ?, main_branch = ?, supervisor_id = ?, status = ?, updated_at = ? WHERE id = ?')
+      .run(String(next.name).trim(), String(next.description ?? '').trim(), next.repo_url, next.main_branch, next.supervisor_id, next.status, now(), id);
     this.writeLinks(id, patch.members, patch.personas);
     const after = this.get(id)!;
     // Un membre retiré ne doit plus recevoir les événements : il est prévenu une dernière fois.

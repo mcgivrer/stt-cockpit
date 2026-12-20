@@ -278,6 +278,10 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (message_id, card)
   );
   `,
+  // 7 : description d'un projet (lot W, écran Projets).
+  `
+  ALTER TABLE projects ADD COLUMN description TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {

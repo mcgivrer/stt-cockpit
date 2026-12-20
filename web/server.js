@@ -63,7 +63,8 @@
     try {
       res = await fetch('/api/v1' + path, {
         method,
-        headers: { 'content-type': 'application/json', ...(S.token ? { authorization: 'Bearer ' + S.token } : {}) },
+        // Sans corps (GET, DELETE), pas de content-type : le serveur refuserait un JSON vide.
+        headers: { ...(opts.body !== undefined ? { 'content-type': 'application/json' } : {}), ...(S.token ? { authorization: 'Bearer ' + S.token } : {}) },
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
         cache: 'no-store',
       });

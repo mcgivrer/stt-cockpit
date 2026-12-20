@@ -167,6 +167,31 @@ export class Repos {
     return { ref: r, commit, path: at, size, binary, truncated, content: binary ? null : buf.subarray(0, MAX_FILE).toString('utf8') };
   }
 
+  /**
+   * Commits pour l'explorateur : de toutes les branches (`ref` absent, avec la branche par laquelle chacun est atteint),
+   * d'une référence, ou seulement ceux d'une branche qui ne sont pas sur la principale (`ahead`). `since` en ms.
+   */
+  async log(p: Project, opts: { ref?: string; ahead?: boolean; since?: number; limit?: number }): Promise<Array<{ sha: string; branch: string | null; author: string; at: number; subject: string; files: string[] }>> {
+    const dir = await this.ensure(p);
+    const limit = Math.min(500, Math.max(1, Math.floor(opts.limit ?? 30)));
+    const args = ['log', `--max-count=${limit}`, '--no-color', '--name-only', '--format=%x1e%H%x1f%S%x1f%an%x1f%at%x1f%s'];
+    if (opts.since && Number.isFinite(opts.since)) args.push(`--since=@${Math.floor(opts.since / 1000)}`);
+    if (opts.ref) {
+      const head = await this.resolve(p, dir, opts.ref);
+      args.push(head);
+      if (opts.ahead && opts.ref !== p.main_branch) args.push(`^${await this.commit(dir, p.main_branch)}`);
+    } else args.push('--all', '--source');
+    const out = (await git(dir, args, { maxBuffer: 32 * 1024 * 1024 })).toString('utf8');
+    return out
+      .split('\x1e')
+      .filter((c) => c.trim())
+      .map((c) => {
+        const [head, ...files] = c.split('\n');
+        const [sha, source, author, at, subject] = head.split('\x1f');
+        return { sha, branch: source ? source.replace(/^refs\/heads\//, '') : null, author, at: Number(at) * 1000, subject, files: files.filter(Boolean) };
+      });
+  }
+
   /** Diff d'une branche depuis son point de départ sur la branche principale (vue « demande de fusion »). */
   async diff(p: Project, branch: string): Promise<{ base: string; head: string; files: Array<{ path: string; status: string }>; patch: string; truncated: boolean }> {
     const dir = await this.ensure(p);

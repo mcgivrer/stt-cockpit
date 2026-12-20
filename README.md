@@ -18,7 +18,7 @@ Harnesses pris en charge : **Claude Code**, **Codex**, **Antigravity (agy)**, **
 | `runner/` | Agent Rust d'une machine, adaptateurs par CLI, banc de contrat | fonctionnel ; contrat hors ligne validé sur Claude Code, Codex, Vibe |
 | `desktop/` | Application Tauri 2 : client d'un serveur distant, ou serveur embarqué (Node en sidecar) ouvert au réseau local | compilée et vérifiée sous Linux ; Windows et macOS à vérifier |
 | `pack/` | Personas, prompts, schémas, config des fournisseurs | repris de la spécification |
-| `web/` | Interface du cockpit, bibliothèques et polices embarquées dans `web/vendor` (`npm run vendor:web`). Servie par le serveur, elle travaille sur ses données (mode serveur) ; ouverte ailleurs, ou avec `?demo`, c'est la démo du prototype | lot W en cours : connexion, accueil, notifications, fils de l’équipe et tâches branchés |
+| `web/` | Interface du cockpit, bibliothèques et polices embarquées dans `web/vendor` (`npm run vendor:web`). Servie par le serveur, elle travaille sur ses données (mode serveur) ; ouverte ailleurs, ou avec `?demo`, c'est la démo du prototype | lot W en cours : connexion, accueil, notifications, fils de l’équipe, tâches et projets branchés |
 | `crates/stt-net/` | Réseau local partagé par le runner et l'application : TLS épinglé, code d'enrôlement, mDNS, pare-feu | testé |
 | `docs/` | Architecture, protocole, décisions (ADR) | |
 
@@ -28,7 +28,7 @@ Prérequis : Node ≥ 22.18, Rust stable.
 
 ```sh
 npm install
-npm test                               # serveur : 69 tests (runner Rust compris s'il est compilé)
+npm test                               # serveur : 70 tests (runner Rust compris s'il est compilé)
 npm run server                         # http://127.0.0.1:7420 ; au premier lancement, la page crée le compte admin
 
 cargo build -p stt-runner

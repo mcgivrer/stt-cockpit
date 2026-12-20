@@ -10,6 +10,7 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 | POST | `/setup` | public, une fois | premier compte (admin) |
 | POST | `/auth/login`, `/auth/logout` · GET `/auth/me` | — | session |
 | GET, POST · PATCH `/users/:id` | `/users` | admin | comptes, rôles (`user`, `superviseur`, `admin`), statut |
+| GET | `/users/directory` | superviseur, admin | annuaire des comptes actifs (`id`, `name`, `role`, sans e-mail) : pour choisir les membres et le superviseur d'un projet |
 
 ## Personas et machines
 
@@ -26,7 +27,7 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 | Méthode | Chemin | Droits | Usage |
 |---|---|---|---|
 | GET | `/projects` | connecté | projets visibles (RG_33_02) |
-| POST | `/projects` | superviseur, admin | `{id, name, repo_url, main_branch?, members?, personas?, supervisor_id? (admin)}` |
+| POST | `/projects` | superviseur, admin | `{id, name, description?, repo_url, main_branch?, members?, personas?, supervisor_id? (admin)}` ; `description` : 200 caractères au plus |
 | GET | `/projects/:id` | qui voit le projet | projet, `people` (noms des membres), `team` (fiches), `lead` |
 | PATCH | `/projects/:id` | superviseur du projet, admin | champs, `members`, `personas`, `status: archive \| actif` ; `supervisor_id` : admin |
 | DELETE | `/projects/:id` | admin, projet archivé | retire le projet du cockpit, sans toucher au dépôt |
@@ -74,6 +75,10 @@ Lecture seule, depuis le clone du cockpit (mis à jour au plus toutes les 30 s).
 | GET | `/projects/:id/repo/branches` | qui voit le projet | branches, du plus récent commit au plus ancien |
 | GET | `/projects/:id/repo/tree` | idem | `?ref=` (défaut : branche principale) `&path=` : entrées `dir`, `file`, `link`, `submodule` |
 | GET | `/projects/:id/repo/file` | idem | `?ref=&path=` : contenu (1 Mo au plus, `truncated`), `binary` sans contenu |
+| GET | `/projects/:id/repo/commits` | idem | `?ref=&ahead=1&since=<ms>&limit=` (500 au plus, 30 par défaut) : `sha`, `branch` (sans `ref` : toutes les branches, et la branche par laquelle le commit est atteint), `author`, `at`, `subject`, `files` ; `ahead=1` : seulement les commits de la branche absents de la principale |
+| GET | `/projects/:id/repo/diff` | idem | `?ref=` : diff de la branche depuis son départ de la principale, comme celui d'une tâche (`files`, `patch`, `truncated`) |
+
+Une branche absente du clone le fait relire une fois (une tâche vient peut-être de la pousser) ; la fin d'une tâche qui a poussé sa branche le marque aussi à relire.
 
 ## Fils et exécutions
 

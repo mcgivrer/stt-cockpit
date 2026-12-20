@@ -46,11 +46,22 @@ describe('lot S1 : projets et sujets', () => {
     assert.equal((await api('/api/v1/projects', { token: tok.sup, body: { ...projet, id: 'Moteur STT' } })).status, 400);
     assert.equal((await api('/api/v1/projects', { token: tok.sup, body: { ...projet, repo_url: 'ftp://x' } })).status, 400);
     assert.equal((await api('/api/v1/projects', { token: tok.sup, body: { ...projet, personas: ['inconnue'] } })).status, 400);
-    const ok = await api('/api/v1/projects', { token: tok.sup, body: { ...projet, members: [uid.ana, uid.bob] } });
+    assert.equal((await api('/api/v1/projects', { token: tok.sup, body: { ...projet, description: 'x'.repeat(201) } })).status, 400);
+    const ok = await api('/api/v1/projects', { token: tok.sup, body: { ...projet, description: 'Le moteur de simulation.', members: [uid.ana, uid.bob] } });
     assert.equal(ok.status, 201);
+    assert.equal(ok.json.project.description, 'Le moteur de simulation.');
     assert.equal(ok.json.project.supervisor_id, uid.sup);
     assert.equal(ok.json.project.main_branch, 'main');
     assert.equal((await api('/api/v1/projects', { token: tok.sup, body: projet })).status, 409);
+  });
+
+  it('annuaire des comptes actifs pour choisir les membres : superviseurs et admins', async () => {
+    const d = await api('/api/v1/users/directory', { token: tok.sup });
+    assert.equal(d.status, 200);
+    assert.ok(d.json.users.some((u: any) => u.id === uid.ana && u.name === 'Ana' && u.role === 'user' && !('email' in u)));
+    assert.equal((await api('/api/v1/users/directory', { token: tok.ana })).status, 403);
+    const p = await api('/api/v1/projects/stt-moteur', { method: 'PATCH', token: tok.sup, body: { description: 'Moteur et physique.' } });
+    assert.equal(p.json.project.description, 'Moteur et physique.');
   });
 
   it('RG_33_02 : chacun ne voit que ses projets', async () => {

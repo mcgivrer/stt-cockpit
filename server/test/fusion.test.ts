@@ -295,5 +295,17 @@ describe('lots S2b et S3 : sortie structurée, branches et fusion', () => {
     assert.match(r.json.patch, /\+fn a\(\) \{ println!\("STT"\); \}/);
     r = await api(`/api/v1/projects/stt/repo/file?path=src/a.rs&ref=${encodeURIComponent(c1.branch)}`, { token: tok.ana });
     assert.match(r.json.content, /println/);
+    // Explorateur : diff d'une branche, commits de toutes les branches (avec la leur), commits d'une branche seule.
+    r = await api(`/api/v1/projects/stt/repo/diff?ref=${encodeURIComponent(c1.branch)}`, { token: tok.ana });
+    assert.deepEqual([r.json.main_branch, r.json.files], ['main', [{ status: 'M', path: 'src/a.rs' }]]);
+    assert.equal((await api('/api/v1/projects/stt/repo/diff', { token: tok.ana })).status, 400);
+    r = await api('/api/v1/projects/stt/repo/commits?limit=5', { token: tok.ana });
+    assert.deepEqual(r.json.commits[0], { ...r.json.commits[0], subject: 'C1', branch: c1.branch, files: ['src/a.rs'] });
+    assert.ok(r.json.commits.some((c: any) => c.branch === 'main' && c.subject === 'départ'));
+    r = await api(`/api/v1/projects/stt/repo/commits?ahead=1&ref=${encodeURIComponent(c1.branch)}`, { token: tok.ana });
+    assert.deepEqual(r.json.commits.map((c: any) => c.subject), ['C1']);
+    r = await api(`/api/v1/projects/stt/repo/commits?since=${Date.now() + 3600_000}`, { token: tok.ana });
+    assert.deepEqual(r.json.commits, []);
+    assert.equal((await api('/api/v1/projects/stt/repo/commits?ref=--all', { token: tok.ana })).status, 400);
   });
 });

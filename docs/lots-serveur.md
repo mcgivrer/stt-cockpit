@@ -13,7 +13,7 @@ Décision du 2026-12-19 : étendre d'abord le serveur aux objets du prototype (p
 | D | Serveur embarqué dans l'application de bureau : Node en sidecar, écoute sur le réseau local, ouverture des ports demandée à l'OS, annonce mDNS (`stt-runner --discover`), TLS auto-signé épinglé (empreinte dans le jeton d'enrôlement), interface hors ligne (`web/vendor`) | RG_37_01 à 09 | fait (Linux vérifié ; Windows et macOS à vérifier) |
 | D2 | Mise à jour automatique de l'application : publications GitHub (`latest.json` par canal), paquets signés, installation quand on quitte l'application, copie de la base, signature Apple et Windows, instance unique | RG_37_10 à 14, RG_37_54 | fait (chaîne vérifiée sous Linux ; workflow à lancer une première fois avec les secrets) |
 | D3 | Icône de la barre d'état : état d'un coup d'œil (repos, tâches en cours, runner hors ligne), menu des runners de l'utilisateur et des runners sur ses tâches, ouverture de la tâche ou du runner, fermer = cacher, Quitter | RG_37_55 à 59 | fait (vérifié sous Linux avec un hôte StatusNotifier ; Windows et macOS par la CI) |
-| W | Branchement du prototype sur l'API, écran par écran : W1 connexion (premier compte admin, session reprise, déconnexion), accueil et sujets, notifications ; puis fils de l'équipe (W2), projets, tâches, personas, machines, consommation, comptes | RG_30_13, RG_25_01 (réunion), RG_21_01, RG_25_03, RG_25_08, RG_25_09, RG_33_07, RG_33_12, RG_37_57 | en cours : W1, W2 et W3 faits |
+| W | Branchement du prototype sur l'API, écran par écran : W1 connexion (premier compte admin, session reprise, déconnexion), accueil et sujets, notifications ; puis fils de l'équipe (W2), projets, tâches, personas, machines, consommation, comptes | RG_30_13, RG_25_01 (réunion), RG_21_01, RG_25_03, RG_25_08, RG_25_09, RG_33_07, RG_33_12, RG_37_57 | en cours : W1 à W4 faits |
 
 Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTasks()`) sont branchés par S2 sur les tables `lots` et `tasks`.
 
@@ -51,6 +51,16 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 - **Fusion en attente** : sans machine qui a git, la fusion attend ; elle repart à la connexion d'un runner, y compris si la machine qui la faisait a disparu.
 - **Dépôts locaux** : `STT_ALLOW_FILE_REPOS=1` accepte `file:///…` pour les tests et le poste unique (serveur embarqué, lot D).
 - **Protocole v2** : un runner v1 est refusé avec la consigne de se mettre à jour.
+
+## Décisions prises en W4
+
+- **Écrans Projets et Projet branchés** : liste (actifs, archivés), création et gestion (nom, description, dépôt, branche principale, superviseur pour un admin, membres, équipe de personas), archivage, restauration, suppression par un admin ; vue d'ensemble, kanban du projet, worktrees, explorateur du dépôt. Une erreur du serveur s'affiche sous le champ qu'elle concerne (dépôt, identifiant, branche…).
+- **Ajouts au serveur** : description d'un projet (migration 7, 200 caractères au plus) ; annuaire des comptes actifs pour les superviseurs (`/users/directory`, sans e-mail), puisque `/users` reste aux admins ; commits du dépôt (`/repo/commits` : toutes les branches, une branche, ou ce qu'elle a d'avance sur la principale) et diff d'une branche (`/repo/diff`) pour l'explorateur.
+- **Explorateur par dossier** : le serveur lit son clone dossier par dossier ; l'arborescence se charge à l'ouverture de chaque dossier, les dossiers menant au fichier affiché s'ouvrent d'eux-mêmes. Sur une branche de travail, les fichiers ajoutés ou modifiés sont marqués, et le fichier affiché montre ses différences avec la principale (partie du diff de la branche). « Relire » oublie ce qui a été lu du dépôt.
+- **Worktrees** : ceux des tâches en service (ni terminées ni annulées) ; le serveur les retire après la fusion, et ne propose pas de les supprimer à la main. « Explorer » ouvre la branche, « Voir la tâche » sa fiche.
+- **Vue d'ensemble** : les livrables par persona viennent de son périmètre (`paths`) et de son accès, plutôt que d'un tableau fixe ; « branches de travail » : celles des tâches qui ont des commits pas encore fusionnés.
+- **Création** : le dépôt n'est plus « initialisé » par le cockpit ; il doit exister. Juste après la création, l'interface demande ses branches au serveur et prévient si le serveur ne le joint pas. La cheffe de projet reste exigée dans l'équipe par l'interface, comme dans le prototype ; le serveur refuse seulement le cadrage sans elle.
+- **Requêtes sans corps** (GET, DELETE) : plus d'en-tête `content-type`, que le serveur refusait sur un DELETE.
 
 ## Décisions prises en W3
 

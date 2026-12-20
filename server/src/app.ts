@@ -133,6 +133,10 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   fastify.get('/api/v1/users', { preHandler: admin }, async () => ({
     users: db.prepare('SELECT id, email, name, role, status, created_at FROM users ORDER BY created_at').all(),
   }));
+  // Annuaire des comptes actifs (nom et rôle, sans e-mail) : ce qu'il faut pour choisir les membres d'un projet.
+  fastify.get('/api/v1/users/directory', { preHandler: supervisor }, async () => ({
+    users: db.prepare("SELECT id, name, role FROM users WHERE status = 'actif' ORDER BY name").all(),
+  }));
   fastify.post<{ Body: { email: string; name: string; role: Role; password: string } }>('/api/v1/users', { preHandler: admin }, async (req, reply) => {
     const b = req.body ?? ({} as never);
     if (!EMAIL.test(b.email ?? '') || !b.name || !['user', 'superviseur', 'admin'].includes(b.role)) return reply.code(400).send({ error: 'invalid', message: 'E-mail, nom et rôle valides requis.' });
@@ -314,6 +318,24 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   fastify.get<{ Params: { id: string }; Querystring: { ref?: string; path?: string } }>('/api/v1/projects/:id/repo/file', { preHandler: user }, async (req) =>
     repos.file(visible(req.params.id, req.user!), req.query.ref, req.query.path),
   );
+  fastify.get<{ Params: { id: string }; Querystring: { ref?: string; ahead?: string; since?: string; limit?: string } }>(
+    '/api/v1/projects/:id/repo/commits',
+    { preHandler: user },
+    async (req) => ({
+      commits: await repos.log(visible(req.params.id, req.user!), {
+        ref: req.query.ref || undefined,
+        ahead: req.query.ahead === '1',
+        since: req.query.since ? Number(req.query.since) : undefined,
+        limit: req.query.limit ? Number(req.query.limit) : undefined,
+      }),
+    }),
+  );
+  // Diff d'une branche depuis son départ de la branche principale (explorateur), comme celui d'une tâche.
+  fastify.get<{ Params: { id: string }; Querystring: { ref?: string } }>('/api/v1/projects/:id/repo/diff', { preHandler: user }, async (req) => {
+    const p = visible(req.params.id, req.user!);
+    if (!req.query.ref) throw new Problem(400, 'invalid', 'Branche attendue (ref).');
+    return { branch: req.query.ref, main_branch: p.main_branch, ...(await repos.diff(p, req.query.ref)) };
+  });
 
   // ---- sujets (RG_36) --------------------------------------------------------------------------------------------------------
   fastify.get<{ Querystring: { project?: string; assignee?: string; state?: string; q?: string } }>('/api/v1/sujets', { preHandler: user }, async (req) => ({

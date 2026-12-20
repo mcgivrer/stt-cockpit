@@ -6,12 +6,14 @@ Scripts lancés à la main, hors `npm test` : ils demandent un navigateur (Playw
 
 - `interface/w2_fils_equipe.py` (lot W, étape 2) : même serveur, plus un runner simulé (`interface/outils.py`, il parle le vrai protocole et répond ce que le test lui dicte). Cadrage d'un sujet : fiche en carte, texte de la cheffe de projet en direct, carte de choix répondue, plan proposé, validé, première tâche lancée ; réunion (réponse sans mention, message d'un autre membre en direct) ; fil privé avec effort ponctuel et exécution arrêtée ; consommation du jour ; notification « Plan à valider » qui ouvre le fil ; rechargement. Captures sous `stt-w2/`.
 - `interface/w3_taches.py` (lot W, étape 3) : même serveur, runner simulé, et un vrai dépôt git (dépôt nu local) où le test pousse les branches des personas. Kanban d'un lot validé (ce que chaque tâche attend), tâche fusionnée d'office, fil d'exécution en lecture seule, diff d'une branche en revue, reprise demandée, revue validée par une membre puis fusion par la superviseure dans un second navigateur (conflit, tâche de résolution, fusion), échec relancé avec une autre persona, annulation, relance, filtres, rechargement. Captures sous `stt-w3/`.
+- `interface/w4_projets.py` (lot W, étape 4) : même serveur, runner simulé et vrai dépôt git. Création d'un projet par une superviseure (annuaire des comptes, cheffe de projet exigée, dépôt refusé par le serveur), vue d'ensemble lue dans le dépôt, explorateur de la branche principale puis de la branche d'une tâche (fichiers marqués, différences, commits d'avance), worktrees, gestion des membres, vue d'une simple membre, archivage, restauration, suppression par un admin vue en direct. Captures sous `stt-w4/`.
 
 ```sh
 pip install playwright websockets && playwright install chromium
 python3 e2e/interface/w1_connexion_accueil.py
 python3 e2e/interface/w2_fils_equipe.py
 python3 e2e/interface/w3_taches.py
+python3 e2e/interface/w4_projets.py
 ```
 
 L'application de bureau a ses propres vérifications dans `desktop/e2e/`.

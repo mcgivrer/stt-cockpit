@@ -413,10 +413,10 @@ function toast(text, kind = '') { const t = { id: Math.random(), text, kind }; t
 const SRVX = window.STTServer || null;
 const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
 /** État des fils (W2) : fils connus par id, id par clé du prototype, exécutions en cours, projets chargés, consommation, fichiers lus. */
-function srvThreadState() { return { threads: {}, keys: {}, runs: {}, loaded: {}, asked: {}, msgs: {}, usage: null, files: {} }; }
+function srvThreadState() { return { threads: {}, keys: {}, runs: {}, loaded: {}, asked: {}, msgs: {}, usage: null, files: {}, repo: {}, dir: null }; }
 const SRV_UI = 'stt-cockpit-serveur-v1';
 /** Écrans branchés sur le serveur ; les autres attendent la suite du lot W. */
-const SRV_WIRED = ['accueil', 'equipe', 'taches'];
+const SRV_WIRED = ['accueil', 'equipe', 'taches', 'projets', 'projet'];
 const SRV_TASK = { 'a-faire': 'a-faire', prete: 'a-faire', 'en-cours': 'en-cours', 'en-revue': 'revue', terminee: 'fait', bloquee: 'bloquee', echec: 'echec', annulee: 'annule' };
 /** État de la demande de fusion d'une tâche (S3), pour le kanban et sa fiche. */
 const SRV_MERGE = { ouverte: ['revue ouverte', 'warn'], 'revue-approuvee': ['relue, à valider', 'warn'], 'revue-validee': ['revue validée, fusion attendue', 'warn'],
@@ -461,7 +461,7 @@ function srvUser(x, i = 0) {
   });
 }
 function srvProject(x) {
-  return { id: x.id, name: x.name, desc: '', owner: x.supervisor_id, members: x.members || [], personas: x.personas || [], status: x.status, repo: x.repo_url, branch: x.main_branch, created: x.created_at };
+  return { id: x.id, name: x.name, desc: x.description || '', owner: x.supervisor_id, members: x.members || [], personas: x.personas || [], status: x.status, repo: x.repo_url, branch: x.main_branch, created: x.created_at };
 }
 function srvPersona(x) {
   const prev = store.personas.find(p => p.id === x.id) || D.personas.find(p => p.id === x.id) || {};
@@ -860,6 +860,61 @@ function srvBranch(x) {
 /** Diff d'une branche, en lignes colorées comme celles de l'explorateur. */
 function srvDiffLines(patch) {
   return String(patch || '').split('\n').map(s => ({ s, c: /^(diff |index |\+\+\+ |--- |new file|deleted file|similarity|rename )/.test(s) ? 'meta' : s.startsWith('@@') ? 'hunk' : s.startsWith('+') ? 'add' : s.startsWith('-') ? 'del' : '' }));
+}
+
+// ---- projets et dépôt (W4) ----
+/** Annuaire des comptes actifs (superviseurs, admins) : pour choisir les membres et le superviseur d'un projet. */
+async function srvLoadDirectory() {
+  try {
+    const r = await SRVX.api('/users/directory');
+    r.users.forEach((u, i) => srvUpsert(store.users, srvUser(u, store.users.length + i)));
+    SRV.dir = r.users.map(u => u.id);
+  } catch (e) { SRV.dir = SRV.dir || []; }
+}
+/** Worktrees en service : ceux des tâches qui ne sont ni terminées ni annulées (le serveur les retire après la fusion). */
+function srvWorktrees(pid) {
+  return Object.values(SRV.tasks).filter(t => t.project_id === pid && t.wt_key && !['terminee', 'annulee'].includes(t.status));
+}
+/** État de l'explorateur d'un projet : branches, dossiers lus, diffs des branches, journaux de commits. */
+function srvRepo(pid) {
+  if (!SRV.repo[pid]) SRV.repo[pid] = { branches: null, err: '', trees: {}, diffs: {}, logs: {}, week: null, recent: null };
+  return SRV.repo[pid];
+}
+async function srvRepoGet(pid, path, put) {
+  const r = srvRepo(pid);
+  try { const out = await SRVX.api(`/projects/${pid}/repo/${path}`); r.err = ''; put(out); return out; }
+  catch (e) { if (e.status === 503) r.err = e.message; else if (e.status !== 404) toast(e.message, 'bad'); put(null); return null; }
+}
+const enc = encodeURIComponent;
+function srvRepoTree(pid, ref, path) {
+  const r = srvRepo(pid), k = `${ref}|${path}`;
+  if (!(k in r.trees)) { r.trees[k] = undefined; srvRepoGet(pid, `tree?ref=${enc(ref)}&path=${enc(path)}`, out => { r.trees[k] = out ? out.entries : null; }); }
+  return r.trees[k];
+}
+function srvRepoDiff(pid, ref, main) {
+  const r = srvRepo(pid);
+  if (ref === main) return null;
+  if (!(ref in r.diffs)) { r.diffs[ref] = undefined; srvRepoGet(pid, `diff?ref=${enc(ref)}`, out => { r.diffs[ref] = out; }); }
+  return r.diffs[ref];
+}
+function srvRepoLog(pid, key, query) {
+  const r = srvRepo(pid);
+  if (!(key in r.logs)) { r.logs[key] = undefined; srvRepoGet(pid, `commits?${query}`, out => { r.logs[key] = out ? out.commits : []; }); }
+  return r.logs[key];
+}
+/** « Relire le dépôt » : tout ce qui vient du dépôt est oublié, puis relu à l'affichage. */
+function srvRepoReset(pid) {
+  delete SRV.repo[pid];
+  for (const k of Object.keys(SRV.files)) if (k.startsWith(pid + '|')) delete SRV.files[k];
+}
+/** Partie du diff d'une branche qui concerne un fichier. */
+function srvFilePatch(patch, path) {
+  const out = []; let on = false;
+  for (const l of String(patch || '').split('\n')) {
+    if (l.startsWith('diff --git ')) on = l.endsWith(' b/' + path);
+    if (on) out.push(l);
+  }
+  return out.length ? srvDiffLines(out.join('\n')) : null;
 }
 
 const clock = ref(Date.now());
@@ -1501,7 +1556,7 @@ const app = createApp({
       <b>Serveur</b>
       <span class="mono">{{ SRV.info.name }} {{ SRV.info.version }}</span>
       <span class="srv-live" :class="SRV.live"><span class="dot"></span>{{ SRV.live==='en-ligne' ? 'en direct' : SRV.live==='reconnexion' ? 'reconnexion…' : SRV.live==='connexion' ? 'connexion…' : 'hors connexion' }}</span>
-      <span class="help" style="margin:0">Branchés : connexion, accueil, notifications, fils de l’équipe, tâches. Les autres écrans suivent dans le lot W.</span>
+      <span class="help" style="margin:0">Branchés : connexion, accueil, notifications, fils de l’équipe, tâches, projets. Les autres écrans suivent dans le lot W.</span>
     </div>
     <div v-else class="foot">
       <b>Prototype</b>
@@ -1572,6 +1627,7 @@ const app = createApp({
       <home-view v-else-if="view==='accueil'" :key="'home-' + me.id"/>
       <team-view v-else-if="view==='equipe'" :key="curProj"/>
       <projects-view v-else-if="view==='projets'"/>
+      <srv-project-view v-else-if="view==='projet' && SRV.on" :key="'s-' + curProj"/>
       <project-view v-else-if="view==='projet'" :key="curProj"/>
       <personas-view v-else-if="view==='personas'"/>
       <persona-editor v-else-if="view==='persona'" :key="store.ui.editId || 'new'"/>
@@ -1861,7 +1917,7 @@ app.component('doc-viewer', {
     const base = p => p.split('/').pop();
     function pick(d) { openViewer({ src: 'doc', proj: d.proj, branch: d.branch, path: d.path, full: v.value?.full }); }
     function copy() { navigator.clipboard?.writeText(String(content.value ?? '')).then(() => toast('Contenu copié.', 'good'), () => toast('Copie refusée par le navigateur.', 'bad')); }
-    function explore() { store.ui.explore[v.value.proj] = { branch: v.value.branch, path: v.value.path }; store.ui.projTab = 'explorer'; v.value.full = false; location.hash = 'projet'; }
+    function explore() { store.ui.explore[v.value.proj] = { branch: v.value.branch, path: v.value.path }; setProject(v.value.proj); store.ui.projTab = 'explorer'; v.value.full = false; location.hash = 'projet'; }
     function close() { store.ui.viewer[store.session] = null; }
     function onKey(e) { if (e.key === 'Escape' && v.value?.full) v.value.full = false; }
     onMounted(() => addEventListener('keydown', onKey)); onBeforeUnmount(() => removeEventListener('keydown', onKey));
@@ -1878,7 +1934,7 @@ app.component('doc-viewer', {
     <div class="dv-acts">
       <div class="seg sm" role="group" aria-label="Affichage" v-if="kind!=='code'"><button :class="{on: v.mode==='rendu'}" :aria-pressed="v.mode==='rendu'" @click="v.mode='rendu'">Rendu</button><button :class="{on: v.mode==='source'}" :aria-pressed="v.mode==='source'" @click="v.mode='source'">Source</button></div>
       <button class="btn icon sm ghost" @click="copy" title="Copier le contenu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.copy"></svg><span class="sr">Copier le contenu</span></button>
-      <button v-if="v.src==='doc' && !SRV.on" class="btn icon sm ghost" @click="explore" title="Ouvrir dans l’explorateur du dépôt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.git"></svg><span class="sr">Ouvrir dans l’explorateur</span></button>
+      <button v-if="v.src==='doc'" class="btn icon sm ghost" @click="explore" title="Ouvrir dans l’explorateur du dépôt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.git"></svg><span class="sr">Ouvrir dans l’explorateur</span></button>
       <button class="btn icon sm ghost dv-full" @click="v.full=!v.full" :title="v.full ? 'Quitter le plein écran' : 'Plein écran'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="v.full ? SVG.shrink : SVG.expand"></svg><span class="sr">Plein écran</span></button>
       <button class="btn icon sm ghost" @click="close" title="Fermer la visionneuse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" v-html="SVG.x"></svg><span class="sr">Fermer</span></button>
     </div>
@@ -1982,7 +2038,7 @@ app.component('srv-pending', {
   template: `<div class="srv-wait">
   <h1 class="h1">{{ name }}</h1>
   <div class="card pad">
-    <p class="t2" style="margin:0">Cet écran n’est pas encore branché sur le serveur. Le lot W branche l’interface écran par écran : la connexion, l’accueil, les notifications, les fils de l’équipe et les tâches sont faits ; viennent ensuite les projets, les personas, les machines et le reste. D’ici là, la démo du prototype, ouverte hors serveur, le montre avec des données fictives.</p>
+    <p class="t2" style="margin:0">Cet écran n’est pas encore branché sur le serveur. Le lot W branche l’interface écran par écran : la connexion, l’accueil, les notifications, les fils de l’équipe, les tâches et les projets sont faits ; viennent ensuite les comptes, les personas, les machines et le reste. D’ici là, la démo du prototype, ouverte hors serveur, le montre avec des données fictives.</p>
     <p style="margin:14px 0 0"><a class="btn" href="#accueil">Revenir à l’accueil</a></p>
   </div>
 </div>`,
@@ -3086,6 +3142,11 @@ function lineDiff(a, b) {
   return out;
 }
 function projStats(pr) {
+  if (SRV.on) {
+    const ts = Object.values(SRV.tasks).filter(t => t.project_id === pr.id);
+    return { open: ts.filter(t => ['a-faire', 'prete', 'en-cours', 'en-revue'].includes(t.status)).length, done: ts.filter(t => t.status === 'terminee').length,
+      total: ts.filter(t => t.status !== 'annulee').length, wts: srvWorktrees(pr.id).length, brs: ts.filter(t => t.branch && t.commits && t.merge_state !== 'fusionnee').length };
+  }
   const ts = allTasks(pr.id), repo = store.git[pr.id];
   const wts = (repo?.worktrees || []).filter(w => w.state !== 'fusionne');
   const brs = Object.entries(repo?.branches || {}).filter(([k, b]) => k !== 'main' && !b.merged);
@@ -3097,10 +3158,14 @@ app.component('project-form', {
   setup(props, { emit }) {
     const me = me_(), isNew = !props.pr;
     const f = reactive(props.pr ? clone(props.pr) : { id: '', name: '', desc: '', repo: '', branch: 'main', owner: me.role === 'superviseur' ? me.id : (store.users.find(u => u.role === 'superviseur' && u.status === 'actif')?.id || me.id), members: [me.id], personas: active().map(p => p.id), status: 'actif' });
-    const err = reactive({}), idTouched = ref(!isNew);
+    const err = reactive({}), idTouched = ref(!isNew), busy = ref(false);
     watch(() => f.name, n => { if (!idTouched.value) f.id = slug(n).slice(0, 40); });
-    const owners = computed(() => store.users.filter(u => u.status === 'actif' && (u.role === 'superviseur' || u.role === 'admin')));
-    const users = computed(() => store.users.filter(u => u.status === 'actif'));
+    // Mode serveur : les comptes viennent de l'annuaire du serveur (actifs seulement).
+    if (SRV.on && !SRV.dir) srvLoadDirectory();
+    const pool = computed(() => (SRV.on ? store.users.filter(u => (SRV.dir || []).includes(u.id)) : store.users.filter(u => u.status === 'actif')));
+    if (SRV.on && isNew && me.role === 'admin') f.owner = me.id;
+    const owners = computed(() => pool.value.filter(u => u.role === 'superviseur' || u.role === 'admin'));
+    const users = computed(() => pool.value);
     function toggle(list, v) { const i = f[list].indexOf(v); i < 0 ? f[list].push(v) : f[list].splice(i, 1); }
     function save() {
       Object.keys(err).forEach(k => delete err[k]);
@@ -3111,29 +3176,59 @@ app.component('project-form', {
       if (!/^[\w./-]{1,60}$/.test(f.branch)) err.branch = 'Nom de branche invalide.';
       if (!f.personas.some(id => P(id) && isLead(P(id)))) err.personas = 'L’équipe doit compter une cheffe ou un chef de projet.';
       if (!f.members.includes(f.owner)) f.members.push(f.owner);
+      if (SRV.on) { delete err.repo; delete err.id; if (isNew && !/^[a-z0-9][a-z0-9-]{1,47}$/.test(f.id)) err.id = '2 à 48 caractères : minuscules, chiffres, tirets.'; if (!f.repo.trim()) err.repo = 'Adresse du dépôt requise (https ou ssh).'; }
       if (Object.keys(err).length) return;
+      if (SRV.on) return srvSave(name);
       const out = { ...clone(f), name, repo: f.repo.trim() };
       if (isNew) { store.projects.push({ ...out, created: Date.now() }); store.git[out.id] = emptyRepo(name, out.desc, me.name); setProject(out.id); toast(`Projet ${name} créé, dépôt initialisé.`, 'good'); }
       else { Object.assign(props.pr, out); toast('Projet mis à jour.', 'good'); }
       emit('close');
     }
-    return { f, err, isNew, idTouched, owners, users, toggle, save, me, active, P };
+    /** Mode serveur : création ou modification par l'API ; une erreur du serveur va sous le champ qu'elle concerne. */
+    async function srvSave(name) {
+      const body = { name, description: f.desc.trim(), repo_url: f.repo.trim(), main_branch: f.branch, members: f.members, personas: f.personas };
+      if (me.role === 'admin') body.supervisor_id = f.owner;
+      busy.value = true;
+      try {
+        const r = isNew ? await SRVX.api('/projects', { body: { id: f.id, ...body } }) : await SRVX.api(`/projects/${props.pr.id}`, { method: 'PATCH', body });
+        srvUpsert(store.projects, srvProject(r.project));
+        await srvLoadProject(r.project.id).catch(() => {});
+        if (isNew) {
+          setProject(r.project.id);
+          toast(`Projet ${name} créé.`, 'good');
+          // Le serveur lit le dépôt pour l'explorateur et les revues : on vérifie tout de suite qu'il le joint.
+          SRVX.api(`/projects/${r.project.id}/repo/branches`).catch(e => toast(`Dépôt injoignable depuis le serveur : ${e.message}`, 'warn'));
+        } else {
+          if (props.pr.repo !== body.repo_url) srvRepoReset(props.pr.id);
+          toast('Projet mis à jour.', 'good');
+        }
+        emit('close');
+      } catch (e) {
+        const m = e.message || '';
+        const field = e.code === 'exists' || /Identifiant/.test(m) ? 'id' : /Dépôt/.test(m) ? 'repo' : /Branche/.test(m) ? 'branch' : /Nom/.test(m) ? 'name' : /Description/.test(m) ? 'desc' : /superviseur/i.test(m) ? 'owner' : 'form';
+        err[field] = m;
+      } finally {
+        busy.value = false;
+      }
+    }
+    return { f, err, isNew, idTouched, owners, users, toggle, save, me, active, P, busy, SRV };
   },
   template: `<modal-box :title="isNew ? 'Nouveau projet' : 'Gérer ' + pr.name" wide @close="$emit('close')">
     <div class="form-grid" style="padding:0">
       <div><label class="label" for="pf-name">Nom</label><input id="pf-name" class="input" :class="{bad: err.name}" v-model="f.name" maxlength="60"><div v-if="err.name" class="err">{{ err.name }}</div></div>
       <div><label class="label" for="pf-id">Identifiant</label><input id="pf-id" class="input mono" :class="{bad: err.id}" v-model="f.id" :disabled="!isNew" @input="idTouched=true"><div v-if="err.id" class="err">{{ err.id }}</div><div v-else class="help">Sert de préfixe aux fils et aux worktrees ; ne change plus après la création.</div></div>
       <div class="span2"><label class="label" for="pf-desc">Description</label><input id="pf-desc" class="input" :class="{bad: err.desc}" v-model="f.desc" maxlength="200"><div v-if="err.desc" class="err">{{ err.desc }}</div></div>
-      <div><label class="label" for="pf-repo">Dépôt git</label><input id="pf-repo" class="input mono" :class="{bad: err.repo}" v-model="f.repo" placeholder="https://git.exemple.fr/equipe/projet.git"><div v-if="err.repo" class="err">{{ err.repo }}</div><div v-else class="help">Tous les livrables y sont stockés : code, docs, maquettes.</div></div>
+      <div><label class="label" for="pf-repo">Dépôt git</label><input id="pf-repo" class="input mono" :class="{bad: err.repo}" v-model="f.repo" placeholder="https://git.exemple.fr/equipe/projet.git"><div v-if="err.repo" class="err">{{ err.repo }}</div><div v-else class="help">{{ SRV.on ? 'Tous les livrables y sont stockés. Le serveur du cockpit et les runners doivent pouvoir le cloner, et les runners y pousser.' : 'Tous les livrables y sont stockés : code, docs, maquettes.' }}</div></div>
       <div><label class="label" for="pf-br">Branche principale</label><input id="pf-br" class="input mono" :class="{bad: err.branch}" v-model="f.branch"><div v-if="err.branch" class="err">{{ err.branch }}</div></div>
       <div><label class="label" for="pf-own">Superviseur</label><select id="pf-own" class="input" v-model="f.owner" :disabled="me.role !== 'admin'"><option v-for="u in owners" :key="u.id" :value="u.id">{{ u.name }} · {{ ROLES[u.role] }}</option></select>
-        <div class="help">{{ me.role === 'admin' ? 'Seul un admin change le superviseur d’un projet.' : 'Tu supervises les projets que tu crées.' }}</div></div>
+        <div v-if="err.owner" class="err">{{ err.owner }}</div><div v-else class="help">{{ me.role === 'admin' ? 'Seul un admin change le superviseur d’un projet.' : 'Tu supervises les projets que tu crées.' }}</div></div>
       <div><span class="label">Membres</span><div class="row" style="gap:6px"><button v-for="u in users" :key="u.id" type="button" class="chip" :class="{on: f.members.includes(u.id)}" :aria-pressed="f.members.includes(u.id)" :disabled="u.id===f.owner" @click="toggle('members', u.id)"><user-av :u="u" sm/>{{ u.first || u.name }}</button></div>
         <div class="help">Un utilisateur ne voit que les projets dont il est membre.</div></div>
       <div class="span2"><span class="label">Équipe de personas</span><div class="row" style="gap:6px"><button v-for="p in active()" :key="p.id" type="button" class="chip" :class="{on: f.personas.includes(p.id)}" :aria-pressed="f.personas.includes(p.id)" @click="toggle('personas', p.id)"><p-icon :p="p" :size="22"/>{{ p.prenom }}</button></div>
         <div v-if="err.personas" class="err">{{ err.personas }}</div><div v-else class="help">Seules ces personas peuvent être mentionnées et recevoir des tâches dans le projet.</div></div>
+      <div v-if="err.form" class="span2 err" role="alert">{{ err.form }}</div>
     </div>
-    <template #foot><button class="btn ghost" @click="$emit('close')">Annuler</button><button class="btn primary" @click="save">{{ isNew ? 'Créer le projet' : 'Enregistrer' }}</button></template>
+    <template #foot><button class="btn ghost" @click="$emit('close')">Annuler</button><button class="btn primary" :disabled="busy" @click="save">{{ isNew ? 'Créer le projet' : 'Enregistrer' }}</button></template>
   </modal-box>`,
 });
 
@@ -3152,11 +3247,26 @@ app.component('projects-view', {
       menu.value = null;
       if (allTasks(p.id).some(w => w.t.status === 'en-cours')) return toast('Des exécutions sont en cours dans ce projet : archive-le quand elles sont finies.', 'warn');
       dialog.value = { title: `Archiver ${p.name}`, text: 'Le projet passe en lecture seule : plus de messages, de plans ni de tâches. Le dépôt, les fils et l’historique sont conservés. Tu peux le restaurer.', ok: 'Archiver',
-        run: () => { p.status = 'archive'; p.archived = Date.now(); toast(`${p.name} archivé.`); } };
+        run: () => { if (SRV.on) return srvStatus(p, 'archive', `${p.name} archivé.`); p.status = 'archive'; p.archived = Date.now(); toast(`${p.name} archivé.`); } };
     }
-    function restore(p) { menu.value = null; p.status = 'actif'; delete p.archived; toast(`${p.name} restauré.`, 'good'); }
-    function remove() {
+    function restore(p) { menu.value = null; if (SRV.on) return srvStatus(p, 'actif', `${p.name} restauré.`); p.status = 'actif'; delete p.archived; toast(`${p.name} restauré.`, 'good'); }
+    async function srvStatus(p, status, ok) {
+      const r = await srvTry(() => SRVX.api(`/projects/${p.id}`, { method: 'PATCH', body: { status } }), ok);
+      if (r) srvUpsert(store.projects, srvProject(r.project));
+    }
+    async function remove() {
       const p = del.value; if (!p || delTxt.value !== p.id) return;
+      if (SRV.on) {
+        const r = await srvTry(() => SRVX.api(`/projects/${p.id}`, { method: 'DELETE' }), `${p.name} supprimé définitivement.`);
+        if (!r) return;
+        const i = store.projects.findIndex(x => x.id === p.id); if (i >= 0) store.projects.splice(i, 1);
+        for (const [k, t] of Object.entries(SRV.tasks)) if (t.project_id === p.id) delete SRV.tasks[k];
+        for (const [k, l] of Object.entries(SRV.lots)) if (l.project_id === p.id) delete SRV.lots[k];
+        for (const [k, pl] of Object.entries(SRV.plans)) if (pl.project_id === p.id) delete SRV.plans[k];
+        store.sujets = store.sujets.filter(x => x.project !== p.id);
+        del.value = null; delTxt.value = '';
+        return;
+      }
       store.projects.splice(store.projects.indexOf(p), 1); delete store.git[p.id];
       store.tasks = store.tasks.filter(t => t.project !== p.id);
       Object.keys(store.plans).forEach(k => { if (store.plans[k].project === p.id) delete store.plans[k]; });
@@ -3347,6 +3457,160 @@ app.component('project-view', {
 </div>`,
 });
 
+/* ---------- projet en mode serveur (lot W4) : dépôt lu par le serveur, explorateur par dossier ---------- */
+app.component('srv-project-view', {
+  setup() {
+    const pr = computed(() => curProject());
+    const pid = pr.value?.id;
+    const tab = computed({ get: () => store.ui.projTab || 'apercu', set: v => { store.ui.projTab = v; } });
+    const form = ref(false), showDiff = ref(true), opened = reactive({});
+    if (pid) srvRepo(pid);
+    if (pid && !store.ui.explore[pid]) store.ui.explore[pid] = { branch: pr.value.branch, path: 'README.md' };
+    const R = computed(() => SRV.repo[pid] || null);
+    const ex = computed(() => store.ui.explore[pid] || { branch: pr.value?.branch || 'main', path: 'README.md' });
+    const main = computed(() => pr.value?.branch || 'main');
+    const user = id => store.users.find(u => u.id === id);
+    const stats = computed(() => projStats(pr.value));
+    const wts = computed(() => srvWorktrees(pid).map(t => ({ t, last: (R.value?.branches || []).find(b => b.name === t.branch) || null })));
+    const merged = computed(() => new Set(Object.values(SRV.tasks).filter(t => t.project_id === pid && t.merge_state === 'fusionnee').map(t => t.branch)));
+    const team = computed(() => (pr.value?.personas || []).map(P).filter(Boolean));
+    // Ce que chaque onglet lit du dépôt, à son ouverture.
+    function load() {
+      if (!pid) return;
+      const r = srvRepo(pid);
+      if (tab.value === 'apercu') {
+        if (r.recent === null) { r.recent = undefined; srvRepoGet(pid, 'commits?limit=8', o => { r.recent = o ? o.commits : null; }); }
+        if (r.week === null) { r.week = undefined; srvRepoGet(pid, `commits?since=${Date.now() - 7 * 86400e3}&limit=500`, o => { r.week = o ? o.commits.length : null; }); }
+      }
+      if (tab.value !== 'taches' && r.branches === null) { r.branches = undefined; srvRepoGet(pid, 'branches', o => { r.branches = o ? o.branches : null; }); }
+    }
+    watch(tab, load, { immediate: true });
+    function refresh() { srvRepoReset(pid); srvRepo(pid); load(); toast('Dépôt relu.'); }
+    // explorateur
+    const diffObj = computed(() => srvRepoDiff(pid, ex.value.branch, main.value));
+    const diffFiles = computed(() => (diffObj.value ? Object.fromEntries(diffObj.value.files.map(f => [f.path, f.status])) : null));
+    const tree = computed(() => {
+      const rows = [], ref = ex.value.branch, d = diffFiles.value;
+      const walk = (path, depth) => {
+        const entries = srvRepoTree(pid, ref, path);
+        if (entries === undefined) { rows.push({ loading: true, depth, path: path + '/…' }); return; }
+        if (entries === null) { if (!path) rows.push({ missing: true, depth, path: '/!' }); return; }
+        for (const e of entries) {
+          if (e.type === 'dir') {
+            const open = opened[e.path] ?? ex.value.path.startsWith(e.path + '/');
+            rows.push({ dir: true, name: e.name, path: e.path, depth, open, changed: !!d && Object.keys(d).some(p => p.startsWith(e.path + '/')) });
+            if (open) walk(e.path, depth + 1);
+          } else rows.push({ dir: false, name: e.name, path: e.path, depth, st: d?.[e.path] || '', other: e.type !== 'file' });
+        }
+      };
+      walk('', 0);
+      return rows;
+    });
+    function toggleDir(r) { opened[r.path] = !r.open; }
+    const content = computed(() => srvFile(pid, ex.value.branch, ex.value.path));
+    const state = computed(() => diffFiles.value?.[ex.value.path] || '');
+    const fileDiff = computed(() => (showDiff.value && state.value && diffObj.value ? srvFilePatch(diffObj.value.patch, ex.value.path) : null));
+    const commits = computed(() => srvRepoLog(pid, 'b:' + ex.value.branch, ex.value.branch === main.value ? `ref=${enc(main.value)}&limit=30` : `ref=${enc(ex.value.branch)}&ahead=1&limit=50`));
+    function setBranch(b) { ex.value.branch = b; }
+    function explore(t) { ex.value.branch = t.branch; ex.value.path = t.files?.[0] || 'README.md'; tab.value = 'explorer'; }
+    function openTask(t) { store.ui.openTask = t.id; tab.value = 'taches'; }
+    const short = b => b.split('/').slice(2).join('/') || b;
+    return { SRV, pr, tab, form, showDiff, R, ex, main, user, stats, wts, merged, team, refresh, tree, toggleDir, content, state, fileDiff, diffObj, commits, setBranch, explore, openTask, short,
+      relTime, P, SVG, copy, canManage, SRV_MERGE, SRV_TASK, ST_LABEL, srvMachineName };
+  },
+  template: `<div v-if="pr">
+  <div class="between"><div style="min-width:0"><h1 class="h1">{{ pr.name }} <span v-if="pr.status==='archive'" class="badge off" style="vertical-align:middle">archivé · lecture seule</span></h1><p class="sub">{{ pr.desc || 'Pas de description.' }}</p></div>
+    <div class="row"><button class="btn" @click="copy('git clone ' + pr.repo)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg>Copier git clone</button><button v-if="canManage(pr) && pr.status==='actif'" class="btn" @click="form=true">Gérer</button></div></div>
+  <div class="seg" role="tablist" style="margin-top:14px"><button v-for="[k,l] in [['apercu','Vue d’ensemble'],['taches','Tâches · ' + stats.open],['worktrees','Worktrees · ' + stats.wts],['explorer','Explorer le dépôt']]" :key="k" role="tab" :aria-selected="tab===k" :class="{on: tab===k}" @click="tab=k">{{ l }}</button></div>
+  <div v-if="R && R.err && tab!=='taches'" class="card pad srv-fb warn" role="alert" style="margin-top:14px"><b>Dépôt injoignable depuis le serveur</b><p class="t2" style="margin:4px 0 8px">{{ R.err }}</p><button class="btn sm" @click="refresh">Réessayer</button></div>
+
+  <tasks-view v-if="tab==='taches'" :proj="pr.id" embedded :key="'tv-' + pr.id"/>
+  <template v-else-if="tab==='apercu'">
+    <div class="stats">
+      <div class="card stat clickable" role="button" tabindex="0" @click="tab='taches'" @keydown.enter="tab='taches'" title="Voir le kanban du projet"><small>Tâches ouvertes</small><b>{{ stats.open }}</b><div class="help" style="margin:2px 0 0">{{ stats.done }} terminées sur {{ stats.total }}</div></div>
+      <div class="card stat clickable" role="button" tabindex="0" @click="tab='worktrees'" @keydown.enter="tab='worktrees'"><small>Worktrees actifs</small><b>{{ stats.wts }}</b></div>
+      <div class="card stat"><small>Branches de travail</small><b>{{ stats.brs }}</b><div class="help" style="margin:2px 0 0">avec des commits, pas encore fusionnées</div></div>
+      <div class="card stat"><small>Commits sur 7 jours</small><b>{{ R && R.week !== undefined && R.week !== null ? (R.week >= 500 ? '500+' : R.week) : '—' }}</b></div>
+    </div>
+    <div class="cols2" style="margin-top:0">
+      <section class="card pad">
+        <h2 class="h2">Où vont les livrables</h2>
+        <p class="help" style="margin:4px 0 10px">Tout ce que l’équipe produit est commité dans <span class="mono">{{ pr.repo }}</span>, sur la branche de la persona, puis fusionné dans <span class="mono">{{ pr.branch }}</span> après revue. Chaque persona n’écrit que dans son périmètre.</p>
+        <table class="t"><thead><tr><th>Persona</th><th>Périmètre</th><th>Accès</th></tr></thead><tbody>
+          <tr v-for="p in team" :key="p.id"><td><span class="row nw" style="gap:8px"><p-icon :p="p" :size="22"/>{{ p.prenom }} <span class="muted">· {{ p.role }}</span></span></td><td class="mono t2">{{ (p.paths || []).join(', ') || (p.access==='lecture' ? '—' : 'tout le dépôt') }}</td><td class="t2">{{ {lecture: 'lecture seule', docs: 'documentation', ecriture: 'écriture'}[p.access] || p.access }}</td></tr>
+        </tbody></table>
+      </section>
+      <div style="display:grid;gap:16px;align-content:start">
+        <section class="card pad"><h2 class="h2">Équipe</h2>
+          <div class="row nw" style="gap:8px;margin-top:10px"><user-av v-if="user(pr.owner)" :u="user(pr.owner)" sm/><b>{{ user(pr.owner)?.name || '—' }}</b><span class="badge sup">Superviseur</span></div>
+          <div class="row" style="gap:6px;margin-top:8px"><span v-for="id in pr.members.filter(x => x!==pr.owner && user(x))" :key="id" class="chip"><user-av :u="user(id)" sm/>{{ user(id)?.name }}</span></div>
+          <div class="row" style="gap:4px;margin-top:10px"><span v-for="p in team" :key="p.id" class="chip"><p-icon :p="p" :size="20"/>{{ p.prenom }}</span></div></section>
+        <section class="card pad"><h2 class="h2">Derniers commits</h2>
+          <p v-if="R && R.recent === undefined" class="help">Lecture du dépôt…</p>
+          <div v-for="c in (R && R.recent) || []" :key="c.sha" class="commit"><span class="mono sha">{{ c.sha.slice(0, 7) }}</span><span class="grow" style="min-width:0"><span class="cm">{{ c.subject }}</span><span class="help" style="margin:0;display:block">{{ c.author }} · {{ relTime(c.at) }}<template v-if="c.branch"> · <span class="mono">{{ c.branch }}</span></template></span></span></div>
+          <p v-if="R && R.recent && !R.recent.length" class="help">Aucun commit.</p></section>
+      </div>
+    </div>
+  </template>
+
+  <section v-else-if="tab==='worktrees'" class="card" style="margin-top:16px">
+    <div class="card-h"><h3>Worktrees des personas</h3><span class="help" style="margin:0">Un worktree par tâche, sur la machine où elle s’exécute ; le cockpit le retire après la fusion.</span></div>
+    <div class="scroll"><table class="t stack">
+      <thead><tr><th>Persona</th><th>Branche et dernier commit</th><th>Tâche</th><th>Machine et dossier</th><th>État</th><th><span class="sr">Actions</span></th></tr></thead>
+      <tbody><tr v-for="w in wts" :key="w.t.id">
+        <td class="lead"><div class="row nw" style="gap:8px"><p-icon v-if="P(w.t.assignee)" :p="P(w.t.assignee)" :size="28"/><b>{{ P(w.t.assignee)?.prenom || w.t.assignee }}</b></div></td>
+        <td style="max-width:300px"><span v-if="w.t.branch" class="mono" style="font-size:12.5px;overflow-wrap:anywhere">{{ w.t.branch }}</span><span v-else class="t2">lecture seule, pas de branche</span>
+          <div class="help" style="margin:2px 0 0"><template v-if="w.last">{{ w.last.subject }} · {{ relTime(Date.parse(w.last.date)) }}</template><template v-else-if="w.t.branch">{{ w.t.commits ? w.t.commits + ' commit' + (w.t.commits > 1 ? 's' : '') : 'aucun commit' }}</template></div></td>
+        <td class="t2" style="font-size:13px"><span class="mono">{{ w.t.code }}</span> · {{ w.t.title }}</td>
+        <td><span class="t2">{{ w.t.run_machine || w.t.wt_machine ? srvMachineName(w.t.run_machine || w.t.wt_machine) : '—' }}</span><div class="mono muted" style="font-size:11.5px">{{ w.t.wt_key }}</div></td>
+        <td><span class="badge" :class="{warn: ['en-cours','en-revue','bloquee'].includes(w.t.status), bad: w.t.status==='echec'}"><span class="dot"></span>{{ ST_LABEL[SRV_TASK[w.t.status]] }}</span>
+          <div v-if="w.t.merge_state" class="help" style="margin:3px 0 0"><span class="badge" :class="SRV_MERGE[w.t.merge_state][1]">{{ SRV_MERGE[w.t.merge_state][0] }}</span></div></td>
+        <td><div class="row nw" style="gap:6px"><button v-if="w.t.branch" class="btn sm" @click="explore(w.t)">Explorer</button><button class="btn sm ghost" @click="openTask(w.t)">Voir la tâche</button></div></td>
+      </tr></tbody>
+    </table></div>
+    <div v-if="!wts.length" class="empty">Aucun worktree en service : ils apparaissent quand une persona prend une tâche.</div>
+  </section>
+
+  <section v-else class="explorer">
+    <div class="toolbar" style="margin:16px 0 10px">
+      <label class="row nw" style="gap:8px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg>
+        <select class="input mono" style="width:auto;max-width:100%;font-size:14px" :value="ex.branch" @change="setBranch($event.target.value)" aria-label="Branche">
+          <option v-if="!R || !R.branches" :value="ex.branch">{{ ex.branch }}</option>
+          <option v-for="b in (R && R.branches) || []" :key="b.name" :value="b.name">{{ b.name }}{{ merged.has(b.name) ? ' (fusionnée)' : '' }}{{ b.date ? ' · ' + relTime(Date.parse(b.date)) : '' }}</option></select></label>
+      <span class="help" style="margin:0" v-if="ex.branch!==main && commits">{{ commits.length >= 50 ? '50+' : commits.length }} commit{{ commits.length > 1 ? 's' : '' }} d’avance sur {{ main }}</span>
+      <span class="grow"></span>
+      <label v-if="state" class="row nw" style="gap:8px"><button class="toggle" :class="{on: showDiff}" :aria-pressed="showDiff" aria-label="Différences avec la branche principale" @click="showDiff=!showDiff"></button><span class="t2">Différences avec {{ main }}</span></label>
+      <button class="btn sm ghost" @click="refresh" title="Relire le dépôt depuis le serveur">Relire</button>
+    </div>
+    <div class="exgrid">
+      <div class="card tree" role="tree" aria-label="Fichiers de la branche">
+        <template v-for="r in tree" :key="r.path">
+          <div v-if="r.loading" class="trow muted" :style="{paddingLeft: (10 + r.depth*14) + 'px'}">Lecture…</div>
+          <div v-else-if="r.missing" class="trow muted">Branche introuvable.</div>
+          <button v-else class="trow" :class="{on: !r.dir && r.path===ex.path, dir: r.dir}" :style="{paddingLeft: (10 + r.depth*14) + 'px'}" :role="r.dir ? 'group' : 'treeitem'" :aria-expanded="r.dir ? r.open : undefined" @click="r.dir ? toggleDir(r) : (ex.path = r.path)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="r.dir ? SVG.folder : SVG.file"></svg>
+            <span class="grow" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.name }}</span>
+            <span v-if="r.st" class="fst" :class="r.st">{{ r.st }}</span><span v-else-if="r.dir && r.changed" class="fst M">•</span>
+          </button>
+        </template>
+      </div>
+      <div class="card viewer">
+        <div class="vh between nw"><span class="mono" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ ex.path }}</span><span class="row nw" style="gap:6px"><span v-if="state" class="fst" :class="state">{{ {A: 'ajouté', M: 'modifié', D: 'supprimé', R: 'renommé'}[state] || state }}</span><span v-if="typeof content === 'string'" class="help" style="margin:0">{{ content.split('\\n').length }} lignes</span><button v-if="typeof content === 'string'" class="btn sm ghost" @click="copy(content)">Copier</button></span></div>
+        <div v-if="content === undefined" class="empty">Lecture du fichier…</div>
+        <div v-else-if="content === null" class="empty">Ce fichier n’existe pas sur la branche {{ ex.branch }}. Choisis-en un dans l’arborescence.</div>
+        <div class="code" v-else-if="fileDiff"><div v-for="(l,i) in fileDiff" :key="i" class="ln" :class="l.c"><span class="s">{{ l.s }}</span></div></div>
+        <div class="code" v-else><div v-for="(l,i) in content.split('\\n')" :key="i" class="ln"><span class="n">{{ i+1 }}</span><span class="s">{{ l }}</span></div></div>
+      </div>
+    </div>
+    <section class="card pad" style="margin-top:16px"><h2 class="h2">{{ ex.branch===main ? 'Derniers commits de ' + main : 'Commits de ' + ex.branch + ' absents de ' + main }}</h2>
+      <p v-if="commits === undefined" class="help">Lecture…</p>
+      <div v-for="c in commits || []" :key="c.sha" class="commit"><span class="mono sha">{{ c.sha.slice(0, 7) }}</span><span class="grow" style="min-width:0"><span class="cm">{{ c.subject }}</span><span class="help" style="margin:0;display:block">{{ c.author }} · {{ relTime(c.at) }} · {{ c.files.length }} fichier{{ c.files.length>1?'s':'' }}</span></span></div>
+      <p v-if="commits && !commits.length" class="help">Aucun commit à montrer.</p></section>
+  </section>
+  <project-form v-if="form" :pr="pr" @close="form=false"/>
+</div>`,
+});
+
 /* ---------- tâches ---------- */
 const COLS = [['a-faire', 'À faire'], ['en-cours', 'En cours'], ['revue', 'En revue'], ['fait', 'Terminé'], ['bloque', 'Bloqué ou annulé']];
 const colOf = st => (['echec', 'bloquee', 'annule', 'ignoree'].includes(st) ? 'bloque' : st);
@@ -3440,8 +3704,8 @@ app.component('tasks-view', {
     }
     function exploreBranch(w) {
       const b = br(w); if (!b) return;
-      store.ui.explore[b.proj] = { branch: b.merged ? 'main' : b.branch, path: b.files[0] || 'README.md' };
-      store.ui.projTab = 'explorer'; open.value = null; location.hash = 'projet';
+      store.ui.explore[b.proj] = { branch: b.merged ? store.projects.find(x => x.id === b.proj)?.branch || 'main' : b.branch, path: b.files[0] || 'README.md' };
+      setProject(b.proj); store.ui.projTab = 'explorer'; open.value = null; location.hash = 'projet';
     }
     const lots = computed(() => [...new Set(tasks.value.map(w => w.lot))]);
     const list = computed(() => tasks.value.filter(w => (!lotF.value || w.lot === lotF.value) && (!pF.value || w.t.persona === pF.value) && (!mine.value || w.uid === store.session)
@@ -3527,7 +3791,8 @@ app.component('tasks-view', {
       <div class="help" style="margin:0">{{ br(cur).commits }} commit{{ br(cur).commits > 1 ? 's' : '' }} · {{ br(cur).files.length }} fichier{{ br(cur).files.length > 1 ? 's' : '' }}<template v-if="br(cur).wt.path"> · worktree {{ br(cur).wt.path }}</template><template v-if="br(cur).wt.machine"> sur {{ br(cur).wt.machine }}</template>
         <template v-if="br(cur).ms"> · <span class="badge" :class="SRV_MERGE[br(cur).ms][1]">{{ SRV_MERGE[br(cur).ms][0] }}</span></template></div>
       <pre v-if="br(cur).note" class="srv-note">{{ br(cur).note }}</pre>
-      <button v-if="br(cur).commits" class="btn sm" style="margin-top:8px" @click="loadDiff(cur)" :aria-expanded="!!(diff && diff.id===cur.id)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg>{{ diff && diff.id===cur.id ? 'Masquer les changements' : 'Voir les changements' }}</button>
+      <div class="row" style="gap:8px;margin-top:8px"><button v-if="br(cur).commits" class="btn sm" @click="loadDiff(cur)" :aria-expanded="!!(diff && diff.id===cur.id)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg>{{ diff && diff.id===cur.id ? 'Masquer les changements' : 'Voir les changements' }}</button>
+        <button v-if="br(cur).commits" class="btn sm ghost" @click="exploreBranch(cur)">Explorer la branche</button></div>
       <div v-if="diff && diff.id===cur.id" class="srv-diff">
         <div class="help" style="margin:8px 0 6px">Depuis le départ de la branche, par rapport à {{ diff.base }} :</div>
         <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px"><span v-for="f in diff.files" :key="f.path" class="badge mono" :class="{good: f.status==='A', bad: f.status==='D'}">{{ f.status }} {{ f.path }}</span></div>
