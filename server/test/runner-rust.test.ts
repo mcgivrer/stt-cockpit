@@ -123,6 +123,24 @@ describe('runner Rust <-> serveur', { skip: !existsSync(bin) }, () => {
     const tree = (await api('/api/v1/projects/e2e/repo/tree?path=src', { token })).json;
     assert.ok(tree.entries.some((e: any) => `src/${e.name}` === t1.files[0]), JSON.stringify(tree));
   });
+
+  it('un nouveau code d’enrôlement passe devant le jeton de machine d’un enrôlement précédent', async () => {
+    // Configuration d'un runner enrôlé ailleurs (autre cockpit, base remise à zéro) : son jeton est inconnu ici.
+    const other = mkdtempSync(join_(tmpdir(), 'stt-runner-ancien-'));
+    const cfg = join_(other, 'runner.toml');
+    writeFileSync(cfg, `server_url = "http://127.0.0.1:9"\nuuid = "9b2f7c1e-4d5a-4f6b-8c7d-0e1f2a3b4c5d"\nmachine_token = "sttm_ancien"\n`);
+    const code = (await api('/api/v1/machines/enrollments', { token, body: { label: 're-enrolement' } })).json.token;
+    const again = spawn(bin, ['--config', cfg, '--server', base, '--join-token', code, '--name', 'portable', '--mock'], { stdio: 'inherit', cwd: other });
+    try {
+      const m = await until(async () => (await api('/api/v1/machines', { token })).json.machines?.find((x: any) => x.name === 'portable' && x.online));
+      assert.equal(m.uuid, '9b2f7c1e-4d5a-4f6b-8c7d-0e1f2a3b4c5d', 'la machine garde son identité');
+      assert.doesNotMatch(readFileSync(cfg, 'utf8'), /sttm_ancien/);
+    } finally {
+      const exited = new Promise((r) => again.once('exit', r));
+      again.kill('SIGTERM');
+      await exited;
+    }
+  });
 });
 
 const join_ = join;

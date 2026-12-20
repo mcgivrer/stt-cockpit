@@ -125,6 +125,9 @@ async fn main() -> Result<()> {
         cfg.server_url = s;
     }
     if let Some(c) = code {
+        // Un code d'enrôlement donné, c'est un nouvel enrôlement : le jeton de machine d'un enrôlement précédent
+        // (autre cockpit, base remise à zéro, machine révoquée) passerait devant lui et serait refusé.
+        cfg.machine_token = None;
         cfg.join_token = Some(c.token);
         if let Some(fp) = c.fingerprint {
             cfg.server_fingerprint = Some(fp.to_string());

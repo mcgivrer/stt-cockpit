@@ -594,7 +594,12 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
             return socket.close(4401, 'enrôlement');
           }
         } else if (!machines.authenticate(msg.uuid, token)) {
-          socket.send(JSON.stringify({ type: 'reject', reason: 'Jeton de machine invalide.' }));
+          socket.send(
+            JSON.stringify({
+              type: 'reject',
+              reason: 'Jeton de machine invalide : machine révoquée, ou enrôlée sur un autre cockpit. Ré-enrôle-la avec un nouveau code : stt-runner --join-token <code>.',
+            }),
+          );
           return socket.close(4401, 'authentification');
         }
         uuid = msg.uuid;
