@@ -8,6 +8,7 @@ Scripts lancés à la main, hors `npm test` : ils demandent un navigateur (Playw
 - `interface/w3_taches.py` (lot W, étape 3) : même serveur, runner simulé, et un vrai dépôt git (dépôt nu local) où le test pousse les branches des personas. Kanban d'un lot validé (ce que chaque tâche attend), tâche fusionnée d'office, fil d'exécution en lecture seule, diff d'une branche en revue, reprise demandée, revue validée par une membre puis fusion par la superviseure dans un second navigateur (conflit, tâche de résolution, fusion), échec relancé avec une autre persona, annulation, relance, filtres, rechargement. Captures sous `stt-w3/`.
 - `interface/w4_projets.py` (lot W, étape 4) : même serveur, runner simulé et vrai dépôt git. Création d'un projet par une superviseure (annuaire des comptes, cheffe de projet exigée, dépôt refusé par le serveur), vue d'ensemble lue dans le dépôt, explorateur de la branche principale puis de la branche d'une tâche (fichiers marqués, différences, commits d'avance), worktrees, gestion des membres, vue d'une simple membre, archivage, restauration, suppression par un admin vue en direct. Captures sous `stt-w4/`.
 - `interface/w5_comptes.py` (lot W, étape 5) : invitation par l'admin, relance, création du compte par le lien dans un autre navigateur, lien déjà servi, rôle changé reçu en direct, suspension qui déconnecte, lien de réinitialisation, Mon compte (nom, mot de passe, autres sessions fermées), invitation révoquée, lien ouvert par un admin connecté. Captures sous `stt-w5/`.
+- `interface/w6_machines.py` (lot W, étape 6) : même serveur et runners simulés, enrôlés avec le code que montre l'écran. Enrôlement par l'admin (code, commande `--server`, avertissement pour une page ouverte en local, arrivée du runner), moteurs d'après la sonde (un moteur indisponible barré, avec sa raison), rattachement et réservation, modification refusée puis acceptée, enrôlement ouvert aux utilisateurs (Accès), enrôlement par une utilisatrice depuis Mon compte (machine rattachée à elle, vue en direct par l'admin), fiche du runner, écran Machines fermé aux utilisateurs, révocation vue en direct des deux côtés, runner coupé : hors ligne avec sa dernière visite.
 
 ```sh
 pip install playwright websockets && playwright install chromium
@@ -16,6 +17,7 @@ python3 e2e/interface/w2_fils_equipe.py
 python3 e2e/interface/w3_taches.py
 python3 e2e/interface/w4_projets.py
 python3 e2e/interface/w5_comptes.py
+python3 e2e/interface/w6_machines.py
 ```
 
 L'application de bureau a ses propres vérifications dans `desktop/e2e/`.

@@ -411,12 +411,12 @@ function toast(text, kind = '') { const t = { id: Math.random(), text, kind }; t
    navigateur sauf les préférences d'affichage. Les écrans pas encore branchés montrent un panneau d'attente plutôt que
    les données de la démo. Hors serveur, rien ne change : c'est la démo du prototype. */
 const SRVX = window.STTServer || null;
-const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', link: null, tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
+const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', link: null, settings: { user_enroll: false }, tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
 /** État des fils (W2) : fils connus par id, id par clé du prototype, exécutions en cours, projets chargés, consommation, fichiers lus. */
 function srvThreadState() { return { threads: {}, keys: {}, runs: {}, loaded: {}, asked: {}, msgs: {}, usage: null, files: {}, repo: {}, dir: null }; }
 const SRV_UI = 'stt-cockpit-serveur-v1';
 /** Écrans branchés sur le serveur ; les autres attendent la suite du lot W. */
-const SRV_WIRED = ['accueil', 'equipe', 'taches', 'projets', 'projet', 'acces', 'compte'];
+const SRV_WIRED = ['accueil', 'equipe', 'taches', 'projets', 'projet', 'acces', 'compte', 'machines'];
 const SRV_TASK = { 'a-faire': 'a-faire', prete: 'a-faire', 'en-cours': 'en-cours', 'en-revue': 'revue', terminee: 'fait', bloquee: 'bloquee', echec: 'echec', annulee: 'annule' };
 /** État de la demande de fusion d'une tâche (S3), pour le kanban et sa fiche. */
 const SRV_MERGE = { ouverte: ['revue ouverte', 'warn'], 'revue-approuvee': ['relue, à valider', 'warn'], 'revue-validee': ['revue validée, fusion attendue', 'warn'],
@@ -475,6 +475,7 @@ function srvPersona(x) {
     effort: x.effort, min: x.effort_bounds?.[0] || prev.min, max: x.effort_bounds?.[1] || prev.max, access: SRV_ACCESS[x.access] || prev.access, paths: x.paths || [],
     reviewer: x.review_by || '', budget: { tok: x.budget?.tokens_per_day, usdDay: x.budget?.usd_equiv_per_day, usdTask: x.budget?.usd_equiv_per_task },
     icon: x.icone?.id || prev.icon || 'robot', color: x.icone?.couleur || prev.color || 'cyan', status: x.status === 'archived' ? 'archived' : 'active', version: x.version,
+    placement: x.placement?.machine ? { mode: 'machine', machine: x.placement.machine, labels: [] } : x.placement?.labels?.length ? { mode: 'labels', labels: x.placement.labels, machine: '' } : { mode: 'toutes', labels: [], machine: '' },
   });
 }
 function srvSujet(x) {
@@ -519,10 +520,11 @@ async function srvHydrate(quiet = false) {
   try {
     const me = (await SRVX.api('/auth/me')).user;
     srvUpsert(store.users, srvUser(me));
-    const [projects, personas, sujets, notes, machines, users] = await Promise.all([
+    const [projects, personas, sujets, notes, machines, users, settings] = await Promise.all([
       SRVX.api('/projects'), SRVX.api('/personas?archived=1'), SRVX.api('/sujets?assignee=all&state=tous'), SRVX.api('/notifications'), SRVX.api('/machines'),
-      me.role === 'admin' ? SRVX.api('/users') : Promise.resolve({ users: [] }),
+      me.role === 'admin' ? SRVX.api('/users') : Promise.resolve({ users: [] }), SRVX.api('/settings'),
     ]);
+    SRV.settings = settings.settings;
     users.users.forEach((u, i) => srvUpsert(store.users, srvUser(u, i)));
     store.personas.splice(0, store.personas.length, ...personas.personas.map(srvPersona));
     store.projects.splice(0, store.projects.length, ...projects.projects.map(srvProject));
@@ -618,6 +620,7 @@ function srvEvent(ev) {
       if (!SRV.lots[ev.task.lot_id]) srvBoardSoon(ev.task.project_id);
       break;
     case 'machine.updated': if (ev.machine) srvUpsert(SRV.machines, ev.machine, 'uuid'); break;
+    case 'machine.removed': { const i = SRV.machines.findIndex(m => m.uuid === ev.uuid); if (i >= 0) SRV.machines.splice(i, 1); break; }
     case 'persona.updated': srvUpsert(store.personas, srvPersona(ev.persona)); break;
     case 'notification.created': {
       if (store.notifs.some(n => n.id === ev.notification.id)) break;
@@ -1301,7 +1304,7 @@ function langOf(uid) { return store.users.find(u => u.id === uid)?.prefs?.lang |
 function sleep(ms, signal) { return new Promise((res, rej) => { const t = setTimeout(res, ms); signal?.addEventListener('abort', () => { clearTimeout(t); rej(new DOMException('stop', 'AbortError')); }); }); }
 function placementText(p) {
   if (p.placement.mode === 'labels') return 'labels : ' + (p.placement.labels.join(', ') || '—');
-  if (p.placement.mode === 'machine') { const m = store.machines.find(x => x.uuid === p.placement.machine); return m ? m.name : 'machine inconnue'; }
+  if (p.placement.mode === 'machine') { const m = (SRV.on ? SRV.machines : store.machines).find(x => x.uuid === p.placement.machine); return m ? m.name : 'machine inconnue'; }
   return 'toutes';
 }
 async function executePlan(plan) {
@@ -1565,7 +1568,7 @@ const app = createApp({
       <a href="#equipe" :class="{on: view0==='equipe'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.team"></svg>Équipe</a>
       <a href="#taches" :class="{on: view0==='taches'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.tasks"></svg>Tâches<span class="count">{{ openTasks }}</span></a>
       <a href="#consommation" :class="{on: view0==='consommation'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.usage"></svg>Consommation</a>
-      <a v-if="isAdmin" href="#machines" :class="{on: view0==='machines'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.machines"></svg>Machines<span class="count">{{ store.machines.length }}</span></a>
+      <a v-if="isAdmin" href="#machines" :class="{on: view0==='machines'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.machines"></svg>Machines<span class="count" :title="SRV.on ? 'En ligne / enrôlées' : null">{{ SRV.on ? SRV.machines.filter(m => m.online).length + ' / ' + SRV.machines.length : store.machines.length }}</span></a>
       <template v-if="isAdmin">
         <div class="nav-title">Configuration</div>
         <a href="#personas" :class="{on: view0==='personas' || view0==='persona'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.personas"></svg>Personas<span class="count">{{ active().length }}</span></a>
@@ -1580,7 +1583,7 @@ const app = createApp({
       <b>Serveur</b>
       <span class="mono">{{ SRV.info.name }} {{ SRV.info.version }}</span>
       <span class="srv-live" :class="SRV.live"><span class="dot"></span>{{ SRV.live==='en-ligne' ? 'en direct' : SRV.live==='reconnexion' ? 'reconnexion…' : SRV.live==='connexion' ? 'connexion…' : 'hors connexion' }}</span>
-      <span class="help" style="margin:0">Branchés : connexion, accueil, notifications, fils de l’équipe, tâches, projets, comptes. Les autres écrans suivent dans le lot W.</span>
+      <span class="help" style="margin:0">Branchés : connexion, accueil, notifications, fils de l’équipe, tâches, projets, comptes, machines. Les autres écrans suivent dans le lot W.</span>
     </div>
     <div v-else class="foot">
       <b>Prototype</b>
@@ -1655,6 +1658,7 @@ const app = createApp({
       <project-view v-else-if="view==='projet'" :key="curProj"/>
       <personas-view v-else-if="view==='personas'"/>
       <persona-editor v-else-if="view==='persona'" :key="store.ui.editId || 'new'"/>
+      <srv-machines-view v-else-if="view==='machines' && SRV.on"/>
       <machines-view v-else-if="view==='machines'"/>
       <access-view v-else-if="view==='acces'"/>
       <account-view v-else-if="view==='compte'" :key="me.id"/>
@@ -2067,27 +2071,32 @@ app.component('about-box', {
 app.component('runner-card', {
   props: { uuid: String }, emits: ['close'],
   setup(props, { emit }) {
-    const m = computed(() => store.machines.find(x => x.uuid === props.uuid));
+    // Mode serveur : la machine telle que le serveur la connaît (sonde du runner), et les tâches qui y tournent.
+    const srv = SRV.on;
+    const m = computed(() => (srv ? srvRunnerCard(SRV.machines.find(x => x.uuid === props.uuid)) : store.machines.find(x => x.uuid === props.uuid)));
     const isAdmin = computed(() => me_()?.role === 'admin');
     const owner = computed(() => m.value?.owner ? store.users.find(u => u.id === m.value.owner) : null);
-    const busy = computed(() => (m.value ? machineLoad(m.value) : 0));
-    const others = computed(() => Object.entries(runs).filter(([, r]) => r.machine === props.uuid).map(([pid]) => P(pid)?.prenom).filter(Boolean));
-    const mine = computed(() => myRunningTasks().filter(x => x.m.uuid === props.uuid));
+    const busy = computed(() => (!m.value ? 0 : srv ? m.value.running || 0 : machineLoad(m.value)));
+    const running = computed(() => (srv ? Object.values(SRV.tasks).filter(t => t.status === 'en-cours' && (t.run_machine || SRV.runs[t.run_id]?.machine_uuid) === props.uuid) : []));
+    const others = computed(() => (srv ? running.value.filter(t => t.created_by !== me_()?.id).map(t => P(t.assignee)?.prenom || t.assignee)
+      : Object.entries(runs).filter(([, r]) => r.machine === props.uuid).map(([pid]) => P(pid)?.prenom)).filter(Boolean));
+    const mine = computed(() => (srv ? running.value.filter(t => t.created_by === me_()?.id).map(t => ({ id: t.id, t: { titre: t.title, persona: t.assignee } }))
+      : myRunningTasks().filter(x => x.m.uuid === props.uuid)));
     function openTask(id) { emit('close'); openFromTray('tache', id); }
     function manage() { emit('close'); location.hash = 'machines'; }
-    return { m, isAdmin, owner, busy, others, mine, openTask, manage, ENGINES, copy, P };
+    return { m, srv, isAdmin, owner, busy, others, mine, openTask, manage, ENGINES, copy, P, relTime };
   },
   template: `<modal-box :title="m ? 'Runner ' + m.name : 'Runner'" @close="$emit('close')">
     <template v-if="m">
       <div class="row" style="gap:6px"><span class="badge" :class="m.online ? 'good' : 'off'"><span class="dot"></span>{{ m.online ? 'en ligne' : 'hors ligne' }}</span><span class="badge">{{ busy }} / {{ m.slots }} slots occupés</span><span v-if="m.reserved" class="badge">réservé à {{ owner ? owner.first || owner.name : 'son utilisateur' }}</span></div>
-      <p v-if="!m.online" class="help warn" style="margin:0">Le runner ne répond plus. Relance stt-runner sur la machine : les exécutions qui l’attendent repartiront.</p>
+      <p v-if="!m.online" class="help warn" style="margin:0">Le runner ne répond plus{{ m.last_seen ? ' (vu ' + relTime(m.last_seen) + ')' : '' }}. Relance stt-runner sur la machine : les exécutions qui l’attendent repartiront.</p>
       <div class="sj-kv">
-        <div><span class="label">Système</span>{{ m.os }} · <span class="mono">{{ m.target }}</span></div>
-        <div><span class="label">Runner</span><span class="mono">{{ m.version }}</span> · canal {{ m.channel }}</div>
+        <div><span class="label">Système</span>{{ m.os }}<template v-if="m.target"> · <span class="mono">{{ m.target }}</span></template></div>
+        <div><span class="label">Runner</span><span class="mono">{{ m.version || '—' }}</span><template v-if="m.channel"> · canal {{ m.channel }}</template></div>
         <div><span class="label">Rattachement</span>{{ owner ? owner.name : 'partagé' }}</div>
         <div><span class="label">UUID</span><button class="chip mono" style="min-height:26px;padding:0 8px;font-size:11.5px" :title="'Copier ' + m.uuid" @click="copy(m.uuid)">{{ m.uuid.slice(0,8) }}…{{ m.uuid.slice(-4) }}</button></div>
       </div>
-      <div><span class="label">Moteurs et labels</span><div class="row" style="gap:4px"><span v-for="e in m.engines" :key="e" class="prov" :class="e" :title="ENGINES[e]?.label"><i></i></span><span v-for="l in m.labels" :key="l" class="badge">{{ l }}</span></div></div>
+      <div><span class="label">Moteurs et labels</span><div class="row" style="gap:4px"><span v-for="e in m.engines" :key="e" class="prov" :class="e" :title="ENGINES[e]?.label"><i></i><template v-if="srv">{{ ENGINES[e]?.label || e }}</template></span><span v-for="l in m.labels" :key="l" class="badge">{{ l }}</span></div></div>
       <div><span class="label">Mes tâches sur ce runner</span>
         <div v-if="mine.length" class="rc-tasks"><button v-for="x in mine" :key="x.id" class="btn sm" @click="openTask(x.id)">{{ x.t.titre }}<span class="muted"> · {{ P(x.t.persona)?.prenom }}</span></button></div>
         <p v-else class="help" style="margin:0">Aucune de tes tâches ne tourne ici{{ others.length ? ' ; en cours : ' + others.join(', ') : '' }}.</p></div>
@@ -3066,6 +3075,153 @@ app.component('machines-view', {
 </div>`,
 });
 
+/* ---------- machines en mode serveur (lot W6) ---------- */
+/** Moteurs d'une machine d'après la dernière sonde du runner : moteur, version, état, modèles. */
+function srvEngines(m) {
+  return (m?.harnesses || []).map(h => ({ id: h.provider, label: ENGINES[h.provider]?.label || h.provider, ok: !!h.ok, version: h.version || '', error: h.error || '', models: h.models || [] }));
+}
+async function srvUserEnroll(v) {
+  const r = await srvTry(() => SRVX.api('/settings', { method: 'PATCH', body: { user_enroll: v } }), v ? 'Chacun peut enrôler ses machines, rattachées à lui.' : 'Seuls les admins enrôlent les machines.');
+  if (r) SRV.settings = r.settings;
+}
+const srvMachineOs = m => [m?.os, m?.arch].filter(Boolean).join(' · ') || '—';
+/** Machine du serveur à la forme qu'attend la fiche de runner : moteurs disponibles, rattachement. */
+const srvRunnerCard = m => m && ({ ...m, os: srvMachineOs(m), target: '', channel: '', owner: m.owner_id, engines: srvEngines(m).filter(x => x.ok).map(x => x.id) });
+
+/** Enrôler une machine : code et commande à lancer, puis la machine qui arrive (RG_28_06 : chacun la sienne, si un admin l'autorise). */
+app.component('srv-enroll', {
+  emits: ['close'],
+  setup(props, { emit }) {
+    const me = me_(), admin = me.role === 'admin';
+    const f = reactive({ name: '', owner: admin ? '' : me.id, mode: 'adresse' });
+    const e = ref(null), err = ref(''), busy = ref(false), joined = ref(null);
+    const before = new Set(SRV.machines.map(m => m.uuid));
+    if (admin && !SRV.dir) srvLoadDirectory();
+    const users = computed(() => store.users.filter(u => (SRV.dir || []).includes(u.id)));
+    async function create() {
+      busy.value = true; err.value = '';
+      try {
+        const body = { label: f.name.trim() || null };
+        if (admin) body.owner_id = f.owner || null;
+        e.value = await SRVX.api('/machines/enrollments', { body });
+        if (e.value.fingerprint) f.mode = 'reseau';
+      } catch (x) { err.value = x.message; } finally { busy.value = false; }
+    }
+    // La machine arrive : le runner s'est connecté avec le jeton, le serveur l'annonce (machine.updated).
+    watch(() => SRV.machines.map(m => m.uuid).join(), () => {
+      if (e.value && !joined.value) joined.value = SRV.machines.find(x => !before.has(x.uuid)) || null;
+    });
+    const name = computed(() => (f.name.trim() || 'machine').replace(/[^\p{L}\p{N}._-]+/gu, '-'));
+    // Adresse donnée au runner : celle du réseau local si le serveur y écoute, sinon celle de cette page.
+    const server = computed(() => e.value?.urls?.[0] || location.origin);
+    const localOnly = computed(() => !e.value?.urls?.length && /^(localhost|127\.|\[::1\])/.test(location.hostname));
+    const cmd = computed(() => (!e.value ? '' : f.mode === 'reseau'
+      ? `stt-runner --discover --join-token ${e.value.code} --name ${name.value}`
+      : `stt-runner --server ${server.value} --join-token ${e.value.code} --name ${name.value}`));
+    const until = computed(() => e.value && new Date(e.value.expires_at).toLocaleString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }));
+    function done() { emit('close'); if (joined.value) toast(`${joined.value.name} enrôlée.`, 'good'); }
+    return { me, admin, f, e, err, busy, joined, users, create, cmd, until, localOnly, server, done, copy, SVG, srvMachineOs };
+  },
+  template: `<modal-box :title="admin ? 'Enrôler une machine' : 'Enrôler une de mes machines'" @close="done">
+    <template v-if="!e">
+      <div><label class="label" for="en-name">Nom de la machine</label><input id="en-name" class="input" v-model="f.name" placeholder="atelier, portable-ana…" maxlength="64"><div class="help">Le runner prend ce nom dans le cockpit ; un admin peut le changer ensuite.</div></div>
+      <div v-if="admin"><label class="label" for="en-owner">Rattachement</label><select id="en-owner" class="input" v-model="f.owner"><option value="">Partagée (toute l’équipe)</option><option v-for="u in users" :key="u.id" :value="u.id">Rattachée à {{ u.name }}</option></select>
+        <div class="help">Une machine rattachée sert d’abord à son utilisateur ; elle peut lui être réservée ensuite.</div></div>
+      <p v-else class="help" style="margin:0">La machine sera rattachée à toi : elle servira d’abord tes demandes.</p>
+      <div v-if="err" class="err" role="alert">{{ err }}</div>
+    </template>
+    <template v-else-if="!joined">
+      <div v-if="e.fingerprint"><span class="label">Le runner rejoint le serveur</span><div class="seg" role="group" aria-label="Façon de joindre le serveur"><button :class="{on: f.mode==='reseau'}" :aria-pressed="f.mode==='reseau'" @click="f.mode='reseau'">Réseau local</button><button :class="{on: f.mode==='adresse'}" :aria-pressed="f.mode==='adresse'" @click="f.mode='adresse'">Par adresse</button></div>
+        <p class="help">{{ f.mode==='reseau' ? 'Le runner trouve le serveur sur le réseau local (mDNS) et n’accepte que son certificat.' : 'Le runner joint le serveur à cette adresse et n’accepte que son certificat.' }}</p></div>
+      <div><span class="label">Code d’enrôlement</span><div class="codebox">{{ e.code }}</div><p class="help">{{ e.fingerprint ? 'Il porte le jeton et l’empreinte du certificat du serveur (' + e.fingerprint.slice(0, 23) + '…). ' : '' }}À usage unique, valable jusqu’au {{ until }}. Transmets-le par un canal de confiance.</p></div>
+      <div><span class="label">Commande à lancer sur la machine</span><div class="codebox">{{ cmd }}</div>
+        <p v-if="localOnly && f.mode==='adresse'" class="help warn">Cette page est ouverte sur {{ server }}, que seule cette machine joint : sur une autre, remplace l’adresse par celle du serveur sur le réseau.</p>
+        <p v-else class="help">Le runner reçoit son UUID et un jeton de machine, puis apparaît ici.</p></div>
+      <p class="help" role="status" style="margin:0"><span class="dot-wait"></span>En attente de la connexion du runner…</p>
+    </template>
+    <div v-else class="card pad srv-fb" role="status"><b>{{ joined.name }} est enrôlée</b><p class="t2" style="margin:4px 0 0">{{ srvMachineOs(joined) }} · runner {{ joined.version }} · {{ joined.slots }} slot{{ joined.slots > 1 ? 's' : '' }}.</p></div>
+    <template #foot>
+      <button v-if="!e" class="btn primary" :disabled="busy" @click="create">Créer le code d’enrôlement</button>
+      <template v-else-if="!joined"><button class="btn" @click="copy(cmd)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" v-html="SVG.copy"></svg>Copier la commande</button><button class="btn ghost" @click="done">Fermer</button></template>
+      <button v-else class="btn primary" @click="done">Terminé</button>
+    </template>
+  </modal-box>`,
+});
+
+app.component('srv-machines-view', {
+  setup() {
+    const menu = ref(null), enroll = ref(false), dialog = ref(null), edit = ref(null), err = ref('');
+    if (!SRV.dir) srvLoadDirectory();
+    const list = computed(() => SRV.machines);
+    const online = computed(() => list.value.filter(m => m.online));
+    const slotsUsed = computed(() => online.value.reduce((a, m) => a + (m.running || 0), 0));
+    const slotsAll = computed(() => online.value.reduce((a, m) => a + (m.slots || 0), 0));
+    const engines = computed(() => [...new Set(online.value.flatMap(m => srvEngines(m).filter(x => x.ok).map(x => x.label)))]);
+    const users = computed(() => store.users.filter(u => (SRV.dir || []).includes(u.id)));
+    const owner = id => store.users.find(u => u.id === id);
+    async function patch(m, body, ok) {
+      const r = await srvTry(() => SRVX.api(`/machines/${m.uuid}`, { method: 'PATCH', body }), ok);
+      if (r) srvUpsert(SRV.machines, r.machine, 'uuid');
+      return r;
+    }
+    function setOwner(m, v) { patch(m, { owner_id: v || null }, v ? `${m.name} rattachée à ${owner(v)?.name}.` : `${m.name} est partagée.`); }
+    function reserve(m) { patch(m, { reserved: !m.reserved }, !m.reserved ? `${m.name} réservée à ${owner(m.owner_id)?.name}.` : `${m.name} n’est plus réservée.`); }
+    function openEdit(m) { menu.value = null; err.value = ''; edit.value = { m, name: m.name, slots: m.slots, labels: (m.labels || []).join(', ') }; }
+    async function saveEdit() {
+      const x = edit.value, labels = x.labels.split(',').map(s => s.trim()).filter(Boolean);
+      try {
+        const r = await SRVX.api(`/machines/${x.m.uuid}`, { method: 'PATCH', body: { name: x.name, slots: Number(x.slots), labels } });
+        srvUpsert(SRV.machines, r.machine, 'uuid'); edit.value = null; toast(`${r.machine.name} enregistrée.`, 'good');
+      } catch (e) { err.value = e.message; }
+    }
+    function revoke(m) {
+      menu.value = null;
+      const placed = store.personas.filter(p => p.placement?.mode === 'machine' && p.placement.machine === m.uuid);
+      dialog.value = { title: `Révoquer ${m.name}`, text: `La clé du runner est révoquée et la machine quitte le cockpit ; ses exécutions en cours repartent ailleurs. ${placed.length ? 'Placement à revoir pour : ' + placed.map(p => p.prenom).join(', ') + '.' : 'Aucune persona n’est placée sur cette machine.'}`, ok: 'Révoquer', danger: true,
+        run: async () => { if (await srvTry(() => SRVX.api(`/machines/${m.uuid}`, { method: 'DELETE' }), `${m.name} révoquée.`)) { const i = SRV.machines.findIndex(x => x.uuid === m.uuid); if (i >= 0) SRV.machines.splice(i, 1); } } };
+    }
+    function card(m) { menu.value = null; runnerCard.value = m.uuid; }
+    return { SRV, list, online, slotsUsed, slotsAll, engines, users, owner, menu, enroll, dialog, edit, err, setOwner, reserve, openEdit, saveEdit, revoke, card, srvEngines, srvMachineOs, relTime, copy, SVG };
+  },
+  template: `<div @click="menu=null">
+  <div class="between"><div><h1 class="h1">Machines</h1><p class="sub">Runners enrôlés, identifiés par un UUID. Partagés par défaut, rattachables à un utilisateur, et alors réservables à ses demandes.</p></div>
+    <button class="btn primary" @click="enroll=true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" v-html="SVG.plus"></svg>Enrôler une machine</button></div>
+  <div class="stats">
+    <div class="card stat"><small>En ligne</small><b>{{ online.length }} / {{ list.length }}</b></div>
+    <div class="card stat"><small>Slots occupés</small><b>{{ slotsUsed }} / {{ slotsAll }}</b><div class="bar" style="margin-top:8px"><i :style="{width: (slotsAll ? slotsUsed/slotsAll*100 : 0) + '%'}"></i></div></div>
+    <div class="card stat"><small>Moteurs disponibles</small><b>{{ engines.length }}</b><div class="help" style="margin:2px 0 0">{{ engines.join(', ') || 'aucune machine en ligne' }}</div></div>
+    <div class="card stat"><small>Rattachées</small><b>{{ list.filter(m=>m.owner_id).length }}</b><div class="help" style="margin:2px 0 0">{{ list.filter(m=>!m.owner_id).length }} partagées</div></div>
+  </div>
+  <div class="card scroll" :class="{'menu-open': menu}">
+    <table class="t stack">
+      <thead><tr><th>Machine</th><th>Système</th><th>Moteurs et labels</th><th>Runner</th><th>Rattachement</th><th>Réservée</th><th>Slots</th><th>État</th><th><span class="sr">Actions</span></th></tr></thead>
+      <tbody><tr v-for="m in list" :key="m.uuid">
+        <td class="lead"><div><b>{{ m.name }}</b></div><button class="chip mono" style="min-height:26px;padding:0 8px;font-size:11.5px;margin-top:3px" :title="'Copier ' + m.uuid" @click="copy(m.uuid)">{{ m.uuid.slice(0,8) }}…{{ m.uuid.slice(-4) }}</button></td>
+        <td class="t2" style="font-size:13px;white-space:nowrap">{{ srvMachineOs(m) }}</td>
+        <td><div class="row" style="gap:4px"><span v-for="h in srvEngines(m)" :key="h.id" class="prov" :class="h.id" :title="h.ok ? h.label + ' ' + h.version + (h.models.length ? ' · ' + h.models.join(', ') : '') : h.label + ' indisponible : ' + h.error"><i></i><span :style="h.ok ? null : {textDecoration: 'line-through', opacity: .6}">{{ h.label }}</span></span><span v-for="l in m.labels" :key="l" class="badge">{{ l }}</span></div></td>
+        <td><span class="mono">{{ m.version || '—' }}</span><div class="help" style="margin:2px 0 0;white-space:nowrap">{{ m.online ? (m.git ? 'git ' + m.git : 'sans git : pas de tâche de projet') : '' }}</div></td>
+        <td><select class="input" style="min-height:34px;font-size:14px;max-width:180px" :value="m.owner_id || ''" @change="setOwner(m, $event.target.value)" :aria-label="'Rattachement de ' + m.name"><option value="">Partagée</option><option v-for="u in users" :key="u.id" :value="u.id">{{ u.name }}</option></select></td>
+        <td><button class="toggle" :class="{on: m.reserved}" :disabled="!m.owner_id" :aria-pressed="m.reserved" :aria-label="'Réserver ' + m.name + ' à son utilisateur'" :title="m.owner_id ? 'Seul ' + (owner(m.owner_id)?.name || 'son utilisateur') + ' peut y faire tourner ses demandes' : 'Rattache d’abord la machine'" @click="reserve(m)"></button></td>
+        <td class="mono">{{ m.running || 0 }} / {{ m.slots }}</td>
+        <td><span class="badge" :class="m.online ? 'good' : 'off'"><span class="dot"></span>{{ m.online ? 'en ligne' : 'hors ligne' }}</span><div v-if="!m.online && m.last_seen" class="help" style="margin:3px 0 0">vue {{ relTime(m.last_seen) }}</div></td>
+        <td @click.stop><div class="menu-wrap"><button class="btn sm icon ghost" :aria-label="'Actions pour ' + m.name" @click="menu = menu===m.uuid ? null : m.uuid"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" v-html="SVG.dots"></svg></button>
+          <div v-if="menu===m.uuid" class="menu" role="menu"><button role="menuitem" @click="card(m)">Fiche du runner</button><button role="menuitem" @click="openEdit(m)">Modifier le nom, les slots, les labels</button><button role="menuitem" @click="copy(m.uuid); menu=null">Copier l’UUID</button><div class="sep"></div><button role="menuitem" style="color:var(--bad)" @click="revoke(m)">Révoquer</button></div></div></td>
+      </tr></tbody>
+    </table>
+    <div v-if="!list.length" class="empty">Aucune machine enrôlée : enrôles-en une pour que les personas puissent travailler.</div>
+  </div>
+  <srv-enroll v-if="enroll" @close="enroll=false"/>
+  <modal-box v-if="edit" :title="'Modifier ' + edit.m.name" @close="edit=null">
+    <div><label class="label" for="me-name">Nom</label><input id="me-name" class="input" v-model="edit.name" maxlength="64"></div>
+    <div><label class="label" for="me-slots">Slots</label><input id="me-slots" class="input" type="number" min="1" max="64" v-model="edit.slots" style="width:120px"><div class="help">Exécutions en parallèle sur cette machine.</div></div>
+    <div><label class="label" for="me-labels">Labels</label><input id="me-labels" class="input" v-model="edit.labels" placeholder="gpu, linux, atelier"><div class="help">Séparés par des virgules. Une persona peut être placée sur les machines qui portent certains labels.</div></div>
+    <div v-if="err" class="err" role="alert">{{ err }}</div>
+    <template #foot><button class="btn ghost" @click="edit=null">Annuler</button><button class="btn primary" @click="saveEdit">Enregistrer</button></template>
+  </modal-box>
+  <confirm-dialog v-if="dialog" :d="dialog" @close="dialog=null"/>
+</div>`,
+});
+
 /* ---------- utilisateurs et accès ---------- */
 app.component('access-view', {
   setup() {
@@ -3166,7 +3322,7 @@ app.component('access-view', {
     function addDomain() { const v = newDomain.value.trim().toLowerCase(); if (/^[a-z0-9.-]+\.[a-z]{2,}$/.test(v) && !store.auth.google.domains.includes(v)) store.auth.google.domains.push(v); else if (v) toast('Domaine invalide.', 'bad'); newDomain.value = ''; }
     function addOrg() { const v = newOrg.value.trim(); if (/^[A-Za-z0-9-]{1,39}$/.test(v) && !store.auth.github.orgs.includes(v)) store.auth.github.orgs.push(v); else if (v) toast('Organisation invalide.', 'bad'); newOrg.value = ''; }
     return { store, inv, invErr, modal, dialog, newDomain, newOrg, admins, owned, METH, setRole, suspend, invite, resend, accept, approve, reject, left, toggle, addDomain, addOrg, copy, SVG,
-      SRV, rows, menu, reactivate, resetLink, revokeSessions, revokeInvite };
+      SRV, rows, menu, reactivate, resetLink, revokeSessions, revokeInvite, srvUserEnroll };
   },
   template: `<div @click="menu=null">
   <div><h1 class="h1">Utilisateurs et accès</h1><p class="sub">{{ rows.filter(u=>!u.srvInv).length }} comptes · {{ admins.length }} admin{{ admins.length>1?'s':'' }} · {{ rows.filter(u=>u.status==='invite').length }} invitation(s)<template v-if="!SRV.on"> · {{ store.users.filter(u=>u.status==='demande').length }} demande(s) d’inscription</template></p></div>
@@ -3206,6 +3362,7 @@ app.component('access-view', {
       <div class="setting"><b style="font-weight:650">Connexion par mot de passe</b><div class="help" style="margin:2px 0 0">Seule méthode de ce serveur pour l’instant : 12 caractères au minimum, sessions de durée limitée.</div></div>
       <div class="setting"><b style="font-weight:650">Création des comptes</b><div class="help" style="margin:2px 0 0">Sur invitation d’un admin uniquement : un lien à usage unique, valable 72 heures, que tu transmets toi-même.</div></div>
       <div class="setting"><b style="font-weight:650">Mot de passe oublié</b><div class="help" style="margin:2px 0 0">Un admin génère un lien de réinitialisation depuis le menu du compte ; il ferme toutes les sessions du compte.</div></div>
+      <div class="setting"><div class="between nw"><div><b style="font-weight:650">Les utilisateurs enrôlent leurs machines</b><div class="help" style="margin:2px 0 0">{{ SRV.settings.user_enroll ? 'Depuis Mon compte ; elles leur sont rattachées. Renommer, rattacher et révoquer restent aux admins.' : 'Seuls les admins enrôlent les machines.' }}</div></div><button class="toggle" :class="{on: SRV.settings.user_enroll}" :aria-pressed="SRV.settings.user_enroll" aria-label="Les utilisateurs enrôlent leurs machines" @click="srvUserEnroll(!SRV.settings.user_enroll)"></button></div></div>
       <div class="setting"><b style="font-weight:650">SSO Google et GitHub, inscriptions libres</b><div class="help" style="margin:2px 0 0">Pas encore disponibles sur ce serveur.</div></div>
     </div>
     <div v-else class="card pad">
@@ -4367,7 +4524,9 @@ app.component('account-view', {
       } catch (e) { importErr.value = 'Thème illisible : ' + e.message + '. Attendu : name, font (' + Object.keys(FONTS).join(', ') + '), size 12–22, lh 1.2–2, bg, fg, accent en #rrggbb.'; }
     }
     const sample = '@Camille prépare un plan pour l’export CSV de la télémétrie.\n– colonnes : horodatage, capteur, valeur, unité ;\n– revue de sécurité par @Yann avant la mise en production.';
-    return { SRV, closeOthers, me, f, ferr, dirty, saveProfile, pw, pwErr, changePwd, newStrength, avTab, setAv, onPhoto, portraits, GRAD, D, weeks, metric, METRICS, wmax, kpi, weekMonths, heat, days, lvl, heatStats, dayTitle, dows, themes, curTheme, pickTheme, copyTheme, delTheme, editing, edited, ratio, exportTheme, importBox, importTxt, importErr, importTheme, sample, ptVars, FONTS, LANGS, fmtTok, fmtDur, SVG, WEEKS, loc };
+    const enrollOpen = ref(false);
+    const myMachines = computed(() => SRV.machines.filter(m => m.owner_id === me.value?.id));
+    return { enrollOpen, myMachines, srvMachineOs, runnerCard, SRV, closeOthers, me, f, ferr, dirty, saveProfile, pw, pwErr, changePwd, newStrength, avTab, setAv, onPhoto, portraits, GRAD, D, weeks, metric, METRICS, wmax, kpi, weekMonths, heat, days, lvl, heatStats, dayTitle, dows, themes, curTheme, pickTheme, copyTheme, delTheme, editing, edited, ratio, exportTheme, importBox, importTxt, importErr, importTheme, sample, ptVars, FONTS, LANGS, fmtTok, fmtDur, SVG, WEEKS, loc };
   },
   template: `<div class="acct">
   <div class="between"><div><h1 class="h1">Mon compte</h1><p class="sub">Ton profil, ton activité et tes préférences d’affichage.</p></div><span class="badge" :class="roleCls(me.role)">{{ ROLES[me.role] }}</span></div>
@@ -4404,6 +4563,19 @@ app.component('account-view', {
         <div><button type="button" class="btn" @click="changePwd">Changer le mot de passe</button></div>
       </div>
     </form>
+  </section>
+
+  <section v-if="SRV.on" class="card pad" aria-labelledby="ac-machines">
+    <div class="between"><div><h2 id="ac-machines" class="h2">Mes machines</h2><p class="help" style="margin:2px 0 0">Rattachées à ton compte : elles servent d’abord tes demandes.</p></div>
+      <button v-if="SRV.settings.user_enroll || me.role==='admin'" class="btn" @click="enrollOpen=true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" v-html="SVG.plus"></svg>Enrôler une de mes machines</button></div>
+    <div v-if="myMachines.length" class="acct-machines">
+      <button v-for="m in myMachines" :key="m.uuid" class="acct-machine" :aria-label="'Fiche du runner ' + m.name" @click="runnerCard=m.uuid">
+        <span class="badge" :class="m.online ? 'good' : 'off'"><span class="dot"></span>{{ m.online ? 'en ligne' : 'hors ligne' }}</span>
+        <b>{{ m.name }}</b><span class="muted">{{ srvMachineOs(m) }} · {{ m.running || 0 }} / {{ m.slots }} slots{{ m.reserved ? ' · réservée à toi' : '' }}</span>
+      </button>
+    </div>
+    <p v-else class="help" style="margin:10px 0 0">{{ SRV.settings.user_enroll || me.role==='admin' ? 'Aucune machine rattachée : enrôles-en une pour faire tourner tes demandes chez toi.' : 'Aucune machine rattachée. Les admins enrôlent les machines et peuvent t’en rattacher une.' }}</p>
+    <srv-enroll v-if="enrollOpen" @close="enrollOpen=false"/>
   </section>
 
   <section class="card pad">
@@ -4516,9 +4688,7 @@ function openFromTray(kind, id) {
   const u = me_();
   if (!u || typeof id !== 'string') return;
   if (kind === 'runner') {
-    // Mode serveur : la fiche d'un runner viendra avec l'écran Machines ; d'ici là, l'écran (panneau d'attente).
-    if (SRV.on) { if (location.hash.slice(1) !== 'machines') location.hash = 'machines'; return; }
-    if (store.machines.some(m => m.uuid === id)) runnerCard.value = id; else toast('Ce runner n’est plus dans le cockpit.', 'warn');
+    if ((SRV.on ? SRV.machines : store.machines).some(m => m.uuid === id)) runnerCard.value = id; else toast('Ce runner n’est plus dans le cockpit.', 'warn');
   } else if (kind === 'tache') {
     const proj = visibleProjects(u).find(p => allTasks(p.id).some(w => w.id === id));
     if (!proj) { toast('Cette tâche n’est plus visible.', 'warn'); return; }

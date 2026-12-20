@@ -31,7 +31,7 @@
 | [W3 · Tâches](#w3--tâches) | Kanban, fiches, revue et fusion | fait |
 | [W4 · Projets](#w4--projets) | Gestion des projets, explorateur du dépôt | fait |
 | [W5 · Comptes](#w5--comptes) | Invitations, rôles, suspension, Mon compte | fait |
-| [W6 · Machines](#w6--machines-en-cours) | Parc et enrôlement depuis l'interface | en cours |
+| [W6 · Machines](#w6--machines) | Parc et enrôlement depuis l'interface | fait |
 | [W7 · Personas](#w7--personas) | Liste et éditeur des personas | à faire |
 | [W8 · Consommation](#w8--consommation) | Tokens, coût, temps, budgets | à faire |
 | [S5 et W9 · Releases des runners](#s5-et-w9--releases-des-runners) | Publication et déploiement des versions du runner | à faire |
@@ -236,34 +236,39 @@ Un admin invite par un lien à usage unique, valable 72 heures, que la personne 
 - **Spec HTML** : [Utilisateurs et accès](spec/ecrans/index.html#acces) · [Mon compte](spec/ecrans/index.html#compte)
 - **Vérification** : `e2e/interface/w5_comptes.py` (37 contrôles, quatre navigateurs) · décisions [W5](lots-serveur.md#décisions-prises-en-w5)
 
+### W6 · Machines
+
+Le parc se monte depuis l'interface : un admin enrôle une machine en deux minutes, sans passer par l'API.
+
+**Scope :**
+- **Parc** : état et dernière visite, slots occupés, moteurs d'après la sonde du runner (un moteur indisponible est barré, avec sa raison), labels, version du runner et de git.
+- **Enrôlement** : nom et rattachement, puis le code et la commande à lancer (réseau local ou adresse du serveur) ; la fenêtre attend le runner et confirme son arrivée.
+- **Admin** :
+  - rattache une machine à un compte et la réserve à ce compte ;
+  - modifie son nom, ses slots et ses labels, validés par le serveur ;
+  - la révoque : elle quitte tous les écrans ouverts, en direct.
+- **Enrôlement par les utilisateurs** (RG_28_06) : fermé par défaut ; un admin l'ouvre, et chacun enrôle alors ses machines depuis Mon compte, rattachées à lui.
+- **Mes machines** dans Mon compte, et la fiche d'un runner, aussi depuis l'icône de l'application de bureau.
+
+![Machines : deux runners en ligne, moteurs d'après la sonde, rattachement et réservation](avancement/w6-machines.webp)
+
+![Enrôlement : code, commande à lancer, attente du runner](avancement/w6-enrolement.webp)
+
+![Mon compte d'une utilisatrice : ses machines, et l'enrôlement d'une des siennes](avancement/w6-mes-machines.webp)
+
+- **Spec Markdown** : [Machines et runners](spec/comptes-personas-machines.md#machines-et-runners) · [Rattachement à un utilisateur](spec/comptes-personas-machines.md#rattachement-à-un-utilisateur) · [Enrôlement](spec/comptes-personas-machines.md#enrôlement) · [Enrôlement et découverte d'un runner](spec/harness-multi-personas.md#enrôlement-et-découverte-dun-runner) · maquette [14](spec/maquettes-des-ecrans.md#14--machines)
+- **Spec HTML** : [Machines](spec/ecrans/index.html#machines) · [Barre d'état](spec/ecrans/index.html#barre-etat)
+- **Vérification** : `e2e/interface/w6_machines.py` (37 contrôles, deux navigateurs, deux runners simulés) · décisions [W6](lots-serveur.md#décisions-prises-en-w6)
+
 ## Étapes restantes
 
 Effort et valeur sont des estimations relatives, pour aider à choisir l'ordre.
 
 | Étape | Effort | Valeur | Pourquoi |
 |---|---|---|---|
-| W6 · Machines | moyen | élevée | Dernier passage obligé par l'API pour monter une équipe ; le serveur est déjà en partie prêt |
 | W7 · Personas | moyen à élevé | moyenne | L'éditeur est riche (versions, prénoms, modèles annoncés) ; les huit personas du pack suffisent pour démarrer |
 | W8 · Consommation | faible à moyen | moyenne | L'API de consommation existe ; reste l'écran, le périmètre par rôle et les budgets |
 | S5 et W9 · Releases | élevé | élevée sur un parc, faible sur un poste unique | Publication signée, mise à jour du runner en Rust, déploiement progressif, puis l'écran |
-
-### W6 · Machines (en cours)
-
-L'écran Machines passe sur le serveur.
-
-**Scope :**
-- le parc : en ligne ou non, slots, moteurs et labels, version du runner ;
-- l'enrôlement d'un runner depuis l'interface (code et commande à lancer, réseau local ou adresse du serveur) ;
-- renommer une machine, la rattacher à un compte, la réserver à ce compte ou la révoquer ;
-- la fiche d'un runner, aussi depuis la barre d'état ;
-- le réglage qui autorise chacun à enrôler ses propres machines, rattachées à lui (RG_28_06).
-
-![Maquette : écran Machines du prototype](spec/ecrans/img/machines.webp)
-
-![Schéma : enrôlement et découverte d'un runner](spec/schemas/enrolement-decouverte.webp)
-
-- **Spec Markdown** : [Machines et runners](spec/comptes-personas-machines.md#machines-et-runners) · [Rattachement à un utilisateur](spec/comptes-personas-machines.md#rattachement-à-un-utilisateur) · [Enrôlement](spec/comptes-personas-machines.md#enrôlement) · [Enrôlement et découverte d'un runner](spec/harness-multi-personas.md#enrôlement-et-découverte-dun-runner) · [Placement des personas](spec/harness-multi-personas.md#placement-des-personas) · maquette [14](spec/maquettes-des-ecrans.md#14--machines)
-- **Spec HTML** : [Machines](spec/ecrans/index.html#machines) · [Barre d'état](spec/ecrans/index.html#barre-etat)
 
 ### W7 · Personas
 
@@ -333,7 +338,7 @@ L'écran Consommation passe sur le serveur.
 npm test                                   # serveur : tests unitaires et de bout en bout
 cd server && npx tsc --noEmit && cd ..     # types
 cargo test                                 # runner
-python3 e2e/interface/w1_connexion_accueil.py   # puis w2_fils_equipe, w3_taches, w4_projets, w5_comptes
+python3 e2e/interface/w1_connexion_accueil.py   # puis w2_fils_equipe, w3_taches, w4_projets, w5_comptes, w6_machines
 ```
 
-Les vérifications de l'interface demandent Playwright et Chromium, ainsi que `pip install websockets` à partir de W2 ; le détail est dans [e2e/README.md](../e2e/README.md). Leurs captures vont dans le dossier temporaire du système (`stt-w1/` à `stt-w5/`) ; celles de ce document en viennent.
+Les vérifications de l'interface demandent Playwright et Chromium, ainsi que `pip install websockets` à partir de W2 ; le détail est dans [e2e/README.md](../e2e/README.md). Leurs captures vont dans le dossier temporaire du système (`stt-w1/` à `stt-w6/`) ; celles de ce document en viennent.

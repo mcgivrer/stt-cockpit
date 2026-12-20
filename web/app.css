@@ -659,6 +659,12 @@ kbd { font: 600 11px/1 var(--mono, ui-monospace, monospace); padding: 3px 6px; b
 .srv-list { margin: 0; padding-left: 20px; display: grid; gap: 2px; }
 .srv-fb { border-left: 3px solid var(--accent); background: var(--surface-2); border-radius: 8px; padding: 10px 12px; }
 .srv-fb.warn { border-left-color: var(--warn); }
+.acct-machines { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin-top: 12px; }
+.acct-machine { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; }
+.acct-machine:hover { border-color: var(--border-2); } .acct-machine .muted { font-size: 12.5px; }
+.dot-wait { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 8px; vertical-align: 1px; animation: pulse 1.2s ease-in-out infinite; }
+.help.warn { color: var(--warn); }
+@media (prefers-reduced-motion: reduce) { .dot-wait { animation: none; } }
 .srv-note { margin: 8px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); font: 12.5px/1.5 var(--mono, ui-monospace, monospace); white-space: pre-wrap; color: var(--text-2); max-height: 180px; overflow: auto; }
 .srv-diff .code { max-height: 360px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
 .ln.meta .s { color: var(--muted); font-weight: 600; }

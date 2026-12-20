@@ -215,8 +215,23 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
 
   // ---- machines ---------------------------------------------------------------------------------------------------------------
   fastify.get('/api/v1/machines', { preHandler: user }, async () => ({ machines: machines.list() }));
-  fastify.post<{ Body: { label?: string } }>('/api/v1/machines/enrollments', { preHandler: admin }, async (req, reply) => {
-    const e = machines.createEnrollment(req.user!.id, req.body?.label ?? null);
+  // Réglages du cockpit : RG_28_06, les utilisateurs enrôlent eux-mêmes leurs machines, rattachées à eux.
+  const setting = (key: string, fallback: string) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? fallback;
+  const settingsView = () => ({ user_enroll: setting('user_enroll', '0') === '1' });
+  fastify.get('/api/v1/settings', { preHandler: user }, async () => ({ settings: settingsView() }));
+  fastify.patch<{ Body: { user_enroll?: boolean } }>('/api/v1/settings', { preHandler: admin }, async (req) => {
+    if (req.body?.user_enroll !== undefined) {
+      if (typeof req.body.user_enroll !== 'boolean') throw new Problem(400, 'invalid', 'user_enroll : vrai ou faux.');
+      db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('user_enroll', req.body.user_enroll ? '1' : '0');
+    }
+    return { settings: settingsView() };
+  });
+  // Un admin enrôle une machine, partagée ou rattachée à un compte ; un utilisateur, si un admin l'autorise, la sienne seulement.
+  fastify.post<{ Body: { label?: string; owner_id?: string | null } }>('/api/v1/machines/enrollments', { preHandler: user }, async (req, reply) => {
+    const u = req.user!;
+    if (u.role !== 'admin' && !settingsView().user_enroll) throw new Problem(403, 'forbidden', 'Seul un admin enrôle une machine ; il peut autoriser chacun à enrôler les siennes.');
+    const owner = u.role === 'admin' ? (req.body?.owner_id ?? null) : u.id;
+    const e = machines.createEnrollment(u.id, req.body?.label ?? null, owner);
     // Lot D : le code porte l'empreinte du certificat ; le runner l'épingle. Sans écoute réseau local, le jeton seul.
     return reply.code(201).send({
       ...e,
@@ -237,7 +252,9 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     },
   );
   fastify.delete<{ Params: { uuid: string } }>('/api/v1/machines/:uuid', { preHandler: admin }, async (req, reply) => {
-    return machines.revoke(req.params.uuid) ? { ok: true } : reply.code(404).send({ error: 'not_found', message: 'Machine inconnue.' });
+    if (!machines.revoke(req.params.uuid)) return reply.code(404).send({ error: 'not_found', message: 'Machine inconnue.' });
+    hub.broadcast({ type: 'machine.removed', uuid: req.params.uuid });
+    return { ok: true };
   });
 
   // Erreurs métier (projets, sujets) : code HTTP et message tels quels.

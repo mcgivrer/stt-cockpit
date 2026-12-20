@@ -27,9 +27,11 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 |---|---|---|---|
 | GET | `/personas` | connecté | fiches actives (`?archived=1` : toutes) |
 | POST · PUT `/personas/:id` · POST `/personas/:id/archive` | `/personas` | admin | création, nouvelle version, archivage |
-| GET | `/machines` | connecté | parc, harnesses, état en ligne |
-| POST | `/machines/enrollments` | admin | jeton d'enrôlement `sttj_…` à usage unique, `expires_at` ; avec l'écoute réseau local : `code` (`stt1.<jeton>.<empreinte>`, à donner au runner), `fingerprint` (`sha256:…`), `urls` |
-| PATCH, DELETE | `/machines/:uuid` | admin | réglages, révocation |
+| GET | `/machines` | connecté | parc : `name`, `os`, `arch`, `version`, `labels`, `harnesses` (dernière sonde du runner : `provider`, `ok`, `version`, `models`, `error`), `git`, `owner_id`, `reserved`, `slots`, `running`, `online`, `last_seen` |
+| POST | `/machines/enrollments` | admin, ou tout compte si `user_enroll` (RG_28_06) | `{label?, owner_id?}` → jeton d'enrôlement `sttj_…` à usage unique, `code`, `expires_at`, `owner_id` ; avec l'écoute réseau local, `code` vaut `stt1.<jeton>.<empreinte>` et la réponse donne `fingerprint` (`sha256:…`) et `urls`. Un admin choisit le rattachement (`owner_id`, compte actif, ou rien : partagée) ; un utilisateur enrôle toujours une machine rattachée à lui. La machine reçoit ce rattachement à sa première connexion |
+| PATCH | `/machines/:uuid` | admin (RG_28_07) | `name` (64 caractères, lettres, chiffres, espace, `._-`), `slots` (entier de 1 à 64), `labels` (20 au plus, 32 caractères, sans espace), `owner_id` (compte actif ou `null`), `reserved`. Une machine partagée n'est réservée à personne : détacher lève la réservation |
+| DELETE | `/machines/:uuid` | admin | révocation : la clé du runner ne sert plus, sa connexion est fermée (4001), la machine quitte le cockpit (`machine.removed`) |
+| GET · PATCH | `/settings` | connecté · admin | réglages du cockpit : `user_enroll` (les utilisateurs enrôlent leurs machines, rattachées à eux ; non par défaut) |
 
 ## Projets (lot S1)
 
@@ -127,6 +129,6 @@ Un message de persona peut porter des cartes de décision (bloc ```` ```card ```
 
 ## Événements (`/ws/client?token=…`)
 
-`message.created`, `run.updated`, `run.event`, `machine.updated`, `persona.updated`, `project.updated`, `project.deleted`, `sujet.updated`, `plan.updated`, `task.updated`, `card.answered` (`message_id`, `card`, `answer`). Chaque événement ne part qu'aux comptes concernés (propriétaire du fil, membres du projet pour le fil de réunion et le projet, assigné, créateur et superviseur pour un sujet) ; les admins reçoivent tout.
+`message.created`, `run.updated`, `run.event`, `machine.updated`, `machine.removed` (`uuid`), `persona.updated`, `project.updated`, `project.deleted`, `sujet.updated`, `plan.updated`, `task.updated`, `card.answered` (`message_id`, `card`, `answer`). Chaque événement ne part qu'aux comptes concernés (propriétaire du fil, membres du projet pour le fil de réunion et le projet, assigné, créateur et superviseur pour un sujet) ; les admins reçoivent tout.
 
 `notification.created` (`notification`, `unread`) et `notification.read` (`ids` ou `"all"`, `unread`) ne partent qu'au compte destinataire, admins compris (RG_35_01).

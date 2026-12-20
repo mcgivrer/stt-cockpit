@@ -13,7 +13,7 @@ Décision du 2026-12-19 : étendre d'abord le serveur aux objets du prototype (p
 | D | Serveur embarqué dans l'application de bureau : Node en sidecar, écoute sur le réseau local, ouverture des ports demandée à l'OS, annonce mDNS (`stt-runner --discover`), TLS auto-signé épinglé (empreinte dans le jeton d'enrôlement), interface hors ligne (`web/vendor`) | RG_37_01 à 09 | fait (Linux vérifié ; Windows et macOS à vérifier) |
 | D2 | Mise à jour automatique de l'application : publications GitHub (`latest.json` par canal), paquets signés, installation quand on quitte l'application, copie de la base, signature Apple et Windows, instance unique | RG_37_10 à 14, RG_37_54 | fait (chaîne vérifiée sous Linux ; workflow à lancer une première fois avec les secrets) |
 | D3 | Icône de la barre d'état : état d'un coup d'œil (repos, tâches en cours, runner hors ligne), menu des runners de l'utilisateur et des runners sur ses tâches, ouverture de la tâche ou du runner, fermer = cacher, Quitter | RG_37_55 à 59 | fait (vérifié sous Linux avec un hôte StatusNotifier ; Windows et macOS par la CI) |
-| W | Branchement du prototype sur l'API, écran par écran : W1 connexion (premier compte admin, session reprise, déconnexion), accueil et sujets, notifications ; puis fils de l'équipe (W2), projets, tâches, personas, machines, consommation, comptes | RG_30_13, RG_25_01 (réunion), RG_21_01, RG_25_03, RG_25_08, RG_25_09, RG_33_07, RG_33_12, RG_37_57 | en cours : W1 à W5 faits |
+| W | Branchement du prototype sur l'API, écran par écran : W1 connexion (premier compte admin, session reprise, déconnexion), accueil et sujets, notifications ; puis fils de l'équipe (W2), projets, tâches, personas, machines, consommation, comptes | RG_30_13, RG_25_01 (réunion), RG_21_01, RG_25_03, RG_25_08, RG_25_09, RG_33_07, RG_33_12, RG_37_57 | en cours : W1 à W6 faits |
 
 Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTasks()`) sont branchés par S2 sur les tables `lots` et `tasks`.
 
@@ -51,6 +51,15 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 - **Fusion en attente** : sans machine qui a git, la fusion attend ; elle repart à la connexion d'un runner, y compris si la machine qui la faisait a disparu.
 - **Dépôts locaux** : `STT_ALLOW_FILE_REPOS=1` accepte `file:///…` pour les tests et le poste unique (serveur embarqué, lot D).
 - **Protocole v2** : un runner v1 est refusé avec la consigne de se mettre à jour.
+
+## Décisions prises en W6
+
+- **Écran Machines branché.** Le parc du serveur : système, moteurs d'après la dernière sonde du runner (un moteur indisponible est barré, avec sa raison), labels, version du runner et de git, rattachement, réservation, slots occupés, état, dernière visite d'une machine hors ligne. Le menu ouvre la fiche du runner, la modification (nom, slots, labels), copie l'UUID et révoque. Le canal et la mise à jour des runners viendront avec les releases (S5, W9) : l'écran ne les montre pas encore.
+- **Enrôlement depuis l'écran** (RG_31_06) : nom de la machine et rattachement, puis le code et la commande à lancer, avec `--discover` quand le serveur écoute sur le réseau local, `--server <adresse>` sinon ; si la page est ouverte en local (`localhost`), l'écran prévient qu'il faut donner l'adresse du serveur sur le réseau. La fenêtre attend le runner et confirme son arrivée. Le rattachement choisi est gardé avec le jeton (migration 9) et appliqué à la première connexion de la machine.
+- **Enrôlement par les utilisateurs** (RG_28_06) : fermé par défaut, ouvert par un admin dans Utilisateurs et accès › Authentification (réglage `user_enroll`, table `settings`). Un utilisateur enrôle alors depuis Mon compte, et la machine lui est toujours rattachée. Renommer, rattacher, réserver et révoquer restent aux admins (RG_28_07). Cela tranche la question ouverte de la spec.
+- **Rattachement et réservation** : une machine rattachée n'est pas réservée par défaut (l'autre question ouverte) ; la réservation se coche ensuite, et détacher une machine la lève (RG_31_05). Le serveur valide nom, slots (1 à 64), labels (20 au plus, sans espace) et compte rattaché (actif).
+- **Révocation** : la clé du runner ne sert plus, sa connexion est fermée et la machine quitte tous les écrans ouverts (`machine.removed`). Avant de révoquer, l'écran nomme les personas placées sur cette machine.
+- **Mon compte › Mes machines** : les machines rattachées au compte, leur état et leurs slots ; la fiche du runner s'ouvre de là comme du menu de l'icône de l'application de bureau, avec les tâches du compte qui y tournent.
 
 ## Décisions prises en W5
 

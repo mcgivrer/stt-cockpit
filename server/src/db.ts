@@ -299,6 +299,11 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX account_links_email ON account_links(email);
   `,
+  // 9 : réglages du cockpit (RG_28_06 : les utilisateurs enrôlent leurs machines) ; rattachement décidé à l'enrôlement.
+  `
+  CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  ALTER TABLE enrollments ADD COLUMN owner_id TEXT REFERENCES users(id) ON DELETE SET NULL;
+  `,
 ];
 
 export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {

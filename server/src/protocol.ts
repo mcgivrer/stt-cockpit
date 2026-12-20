@@ -149,6 +149,8 @@ export type ClientEvent =
   | { type: 'run.updated'; run: unknown }
   | { type: 'run.event'; run_id: string; seq: number; kind: string; data: unknown }
   | { type: 'machine.updated'; machine: unknown }
+  // Lot W : machine révoquée, retirée du cockpit.
+  | { type: 'machine.removed'; uuid: string }
   | { type: 'persona.updated'; persona: unknown }
   | { type: 'project.updated'; project: unknown }
   | { type: 'project.deleted'; project_id: string }

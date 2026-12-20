@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { newToken, sha256 } from './auth.ts';
 import { type Db, json, now, parse } from './db.ts';
 import type { Hub } from './hub.ts';
+import { Problem } from './projects.ts';
 import type { HarnessProbe } from './protocol.ts';
+
+const NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,63}$/u;
+const LABEL = /^[\p{L}\p{N}][\p{L}\p{N}._-]{0,31}$/u;
 
 export interface MachineRow {
   uuid: string;
@@ -32,17 +36,23 @@ export class Machines {
     this.enrollmentHours = enrollmentHours;
   }
 
-  createEnrollment(userId: string, label: string | null): { token: string; expires_at: number } {
+  /** Jeton d'enrôlement à usage unique ; `ownerId` : compte auquel la machine sera rattachée dès son arrivée (RG_28_06). */
+  createEnrollment(userId: string, label: string | null, ownerId: string | null = null): { token: string; expires_at: number; owner_id: string | null } {
+    if (ownerId && !this.activeUser(ownerId)) throw new Problem(400, 'invalid', 'Compte de rattachement inconnu ou inactif.');
     const token = newToken('sttj');
     const expires = now() + this.enrollmentHours * 3600_000;
-    this.db.prepare('INSERT INTO enrollments (token_hash, created_by, label, expires_at) VALUES (?,?,?,?)').run(sha256(token), userId, label, expires);
-    return { token, expires_at: expires };
+    this.db.prepare('INSERT INTO enrollments (token_hash, created_by, label, expires_at, owner_id) VALUES (?,?,?,?,?)').run(sha256(token), userId, label, expires, ownerId);
+    return { token, expires_at: expires, owner_id: ownerId };
+  }
+
+  private activeUser(id: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM users WHERE id = ? AND status = 'actif'").get(id);
   }
 
   // Un jeton d'enrôlement s'utilise une seule fois ; le runner reçoit ensuite son propre jeton de machine.
   enroll(enrollToken: string, hello: { uuid: string; name: string; os: string; arch: string; version: string; labels: string[]; slots: number; harnesses: HarnessProbe[] }): string | null {
     const row = this.db.prepare('SELECT * FROM enrollments WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?').get(sha256(enrollToken), now()) as
-      | { created_by: string }
+      | { created_by: string; owner_id: string | null }
       | undefined;
     if (!row) return null;
     const machineToken = newToken('sttm');
@@ -50,11 +60,11 @@ export class Machines {
     this.db.prepare('UPDATE enrollments SET used_at = ? WHERE token_hash = ?').run(now(), sha256(enrollToken));
     this.db
       .prepare(
-        `INSERT INTO machines (uuid, name, token_hash, os, arch, version, labels, harnesses, slots, last_seen, created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?)
-         ON CONFLICT(uuid) DO UPDATE SET token_hash = excluded.token_hash, name = excluded.name`,
+        `INSERT INTO machines (uuid, name, token_hash, os, arch, version, labels, harnesses, slots, last_seen, created_at, owner_id)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(uuid) DO UPDATE SET token_hash = excluded.token_hash, name = excluded.name, owner_id = COALESCE(excluded.owner_id, owner_id)`,
       )
-      .run(uuid, hello.name, sha256(machineToken), hello.os, hello.arch, hello.version, json(hello.labels), json(hello.harnesses), hello.slots, now(), now());
+      .run(uuid, hello.name, sha256(machineToken), hello.os, hello.arch, hello.version, json(hello.labels), json(hello.harnesses), hello.slots, now(), now(), row.owner_id ?? null);
     return machineToken;
   }
 
@@ -81,6 +91,16 @@ export class Machines {
   update(uuid: string, patch: { name?: string; owner_id?: string | null; reserved?: boolean; slots?: number; labels?: string[] }): MachineRow | null {
     const cur = this.get(uuid);
     if (!cur) return null;
+    if (patch.name !== undefined && !NAME.test(String(patch.name).trim())) throw new Problem(400, 'invalid', 'Nom de machine : 1 à 64 caractères, lettres, chiffres, espace, point, tiret.');
+    if (patch.name !== undefined) patch.name = String(patch.name).trim();
+    if (patch.slots !== undefined && (!Number.isInteger(patch.slots) || patch.slots < 1 || patch.slots > 64)) throw new Problem(400, 'invalid', 'Slots : un entier de 1 à 64.');
+    if (patch.labels !== undefined && (!Array.isArray(patch.labels) || patch.labels.length > 20 || !patch.labels.every((l) => typeof l === 'string' && LABEL.test(l)))) {
+      throw new Problem(400, 'invalid', 'Labels : 20 au plus, de 1 à 32 caractères (lettres, chiffres, point, tiret).');
+    }
+    if (patch.owner_id && !this.activeUser(patch.owner_id)) throw new Problem(400, 'invalid', 'Compte de rattachement inconnu ou inactif.');
+    // Une machine partagée n'est réservée à personne.
+    const owner = patch.owner_id === undefined ? cur.owner_id : patch.owner_id;
+    if (!owner) patch.reserved = false;
     this.db
       .prepare('UPDATE machines SET name = ?, owner_id = ?, reserved = ?, slots = ?, labels = ? WHERE uuid = ?')
       .run(

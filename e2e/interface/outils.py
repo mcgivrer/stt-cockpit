@@ -66,7 +66,7 @@ def until(fn, t=10):
 class FakeRunner:
     """Runner simulé : il répond comme le vrai protocole (hello, battements, run.event, run.ended) ; les réponses viennent du test."""
 
-    def __init__(self, base, token, uuid, providers, slots=8):
+    def __init__(self, base, token, uuid, providers, slots=8, name='runner-e2e', down=()):
         self.loop = asyncio.new_event_loop()
         threading.Thread(target=self.loop.run_forever, daemon=True).start()
         self.lock = threading.Condition()
@@ -75,15 +75,18 @@ class FakeRunner:
         self.seq = {}
         # Réponses automatiques : (prédicat sur run.start, fonction qui rend (texte, structured)) ; ces exécutions ne vont pas dans la boîte.
         self.auto = []
-        self.run(self._connect(base.replace('http', 'ws') + '/ws/runner', token, uuid, providers, slots))
+        self.run(self._connect(base.replace('http', 'ws') + '/ws/runner', token, uuid, providers, slots, name, down))
 
     def run(self, coro, t=10):
         return asyncio.run_coroutine_threadsafe(coro, self.loop).result(t)
 
-    async def _connect(self, url, token, uuid, providers, slots):
+    async def _connect(self, url, token, uuid, providers, slots, name, down):
         self.ws = await websockets.connect(url, additional_headers={'authorization': 'Bearer ' + token})
-        await self.ws.send(json.dumps({'type': 'hello', 'protocol': PROTOCOL, 'uuid': uuid, 'name': 'runner-e2e', 'version': '0.1.0', 'os': 'linux', 'arch': 'x86_64',
-                                       'labels': [], 'slots': slots, 'harnesses': [{'provider': p, 'ok': True, 'version': '1', 'models': [], 'error': None} for p in providers],
+        # `down` : moteurs que la sonde du runner trouve indisponibles.
+        probes = [{'provider': p, 'ok': True, 'version': '1', 'models': [], 'error': None} for p in providers]
+        probes += [{'provider': p, 'ok': False, 'version': None, 'models': [], 'error': 'commande introuvable'} for p in down]
+        await self.ws.send(json.dumps({'type': 'hello', 'protocol': PROTOCOL, 'uuid': uuid, 'name': name, 'version': '0.1.0', 'os': 'linux', 'arch': 'x86_64',
+                                       'labels': [], 'slots': slots, 'harnesses': probes,
                                        'git': '2.43.0'}))
         while True:
             m = json.loads(await self.ws.recv())
@@ -93,11 +96,21 @@ class FakeRunner:
         self.loop.create_task(self._beat(max(0.2, m['heartbeat_s'] / 2)))
 
     async def _beat(self, every):
-        while True:
-            await asyncio.sleep(every)
-            await self.ws.send(json.dumps({'type': 'heartbeat', 'running': sorted(self.running)}))
+        try:
+            while True:
+                await asyncio.sleep(every)
+                await self.ws.send(json.dumps({'type': 'heartbeat', 'running': sorted(self.running)}))
+        except websockets.ConnectionClosed:
+            pass
 
     async def _read(self):
+        try:
+            await self._read_loop()
+        except websockets.ConnectionClosed:
+            # Coupé par le serveur (machine révoquée) ou par le test : le runner simulé s'arrête.
+            pass
+
+    async def _read_loop(self):
         async for raw in self.ws:
             m = json.loads(raw)
             if m['type'] == 'run.start':

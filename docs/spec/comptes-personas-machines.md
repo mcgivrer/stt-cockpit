@@ -189,6 +189,6 @@ Les vingt-deux écrans du cockpit et de son application de bureau, avec leur cap
 
 - [ ] Faut-il un serveur d’e-mail (SMTP) pour les invitations et les réinitialisations, ou les liens générés par un admin suffisent-ils ?
 - [ ] Les fils privés doivent-ils rester consultables par les admins, avec trace dans l’audit, ou leur être fermés ?
-- [ ] Les utilisateurs peuvent-ils enrôler leurs propres machines dès l’installation, ou seulement après autorisation d’un admin, comme proposé ici ?
-- [ ] Une machine rattachée doit-elle être réservée à son propriétaire par défaut ?
+- [x] Les utilisateurs peuvent-ils enrôler leurs propres machines dès l’installation, ou seulement après autorisation d’un admin, comme proposé ici ? Après autorisation : fermé par défaut, un admin l’ouvre dans Utilisateurs et accès.
+- [x] Une machine rattachée doit-elle être réservée à son propriétaire par défaut ? Non : la réservation se coche ensuite, et détacher la machine la lève.
 - [ ] Le second facteur TOTP doit-il être obligatoire pour les admins dès le premier lot ?
