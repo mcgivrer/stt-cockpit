@@ -5,10 +5,40 @@ Chaque machine fait tourner un **runner** (Rust) qui exploite les harnesses qui 
 
 Harnesses pris en charge : **Claude Code**, **Codex**, **Antigravity (agy)**, **Mistral Vibe** ; Ollama est prévu (lot 6).
 
+```mermaid
+flowchart LR
+  subgraph clients["Clients"]
+    web["Interface web"]
+    app["Application Tauri"]
+  end
+  subgraph srv["Serveur · Node 22"]
+    api["REST /api/v1<br/>WS /ws/client"]
+    ws["WS /ws/runner"]
+    rep["Répartiteur"]
+    db[("SQLite")]
+    git[("Miroirs git")]
+  end
+  subgraph ma["Machine A"]
+    ra["runner Rust"]
+    ra --> cc["claude"]
+    ra --> cx["codex"]
+  end
+  subgraph mb["Machine B"]
+    rb["runner Rust"]
+    rb --> ag["agy"]
+    rb --> vb["vibe"]
+  end
+  web -- "REST + WS" --> api
+  app -- "REST + WS" --> api
+  api --- rep
+  rep --- ws
+  api --- db
+  rep --- git
+  ws -- "WebSocket ouvert par le runner" --- ra
+  ws -- "WebSocket ouvert par le runner" --- rb
 ```
- Web / Tauri ──REST + WS──►  serveur  ◄──WebSocket──  runner (machine A) ── claude, codex
- (clients)     /api/v1       Node 22      /ws/runner   runner (machine B) ── agy, vibe
-```
+
+Les runners se connectent au serveur : une machine n'ouvre aucun port. Chaque runner annonce les CLI qui marchent chez lui, ses modèles et ses slots ; le répartiteur place chaque exécution sur une machine éligible.
 
 ## Contenu du dépôt
 
@@ -21,6 +51,103 @@ Harnesses pris en charge : **Claude Code**, **Codex**, **Antigravity (agy)**, **
 | `web/` | Interface du cockpit, bibliothèques et polices embarquées dans `web/vendor` (`npm run vendor:web`). Servie par le serveur, elle travaille sur ses données (mode serveur) ; ouverte ailleurs, ou avec `?demo`, c'est la démo du prototype | lot W en cours : tous les écrans branchés sauf les releases des runners |
 | `crates/stt-net/` | Réseau local partagé par le runner et l'application : TLS épinglé, code d'enrôlement, mDNS, pare-feu | testé |
 | `docs/` | Architecture, protocole, décisions (ADR) ; avancement illustré dans `docs/avancement.md` | |
+
+## Fonctionnement
+
+### Deux façons de faire tourner le serveur
+
+```mermaid
+flowchart TB
+  subgraph heberge["Serveur hébergé"]
+    proxy["Proxy TLS · 443"] --> s1["Serveur Node<br/>127.0.0.1:7420"]
+  end
+  subgraph poste["Poste du DP · application de bureau"]
+    win["Fenêtre de l'application"] -- "HTTP 127.0.0.1:7420" --> s2["Serveur embarqué<br/>Node en sidecar"]
+    s2 -. "annonce mDNS<br/>_stt-cockpit._tcp" .-> lan(("Réseau local"))
+  end
+  r1["Runners distants"] -- "WSS" --> proxy
+  r2["Runners du réseau local"] -- "WSS 7443, certificat épinglé" --> s2
+  nav["Navigateurs"] -- "HTTPS" --> proxy
+```
+
+Le même serveur, la même API et la même interface dans les deux cas. Embarqué, il n'ouvre le port 7443 qu'aux réseaux privés, et s'arrête avec l'application.
+
+### D'une demande à une tâche terminée
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor DP as DP (toi)
+  participant S as Serveur
+  participant Ca as Camille, cheffe de projet
+  participant R as Runner
+  participant P as Persona (CLI)
+  participant Re as Rémi, relecteur
+  DP->>S: message dans le fil du projet
+  S->>Ca: demande et état du projet
+  Ca-->>S: plan de tâches (sortie structurée)
+  S-->>DP: plan à valider
+  DP->>S: validation
+  S->>R: run.start : brief, worktree, effort, budget
+  R->>P: commande du CLI, en mode headless
+  P-->>R: flux, rapport de fin de tâche
+  R-->>S: run.ended : usage, coût, bilan git
+  S->>Re: revue de la branche
+  Re-->>S: revue favorable
+  S-->>DP: tâche à valider, prête à fusionner
+  DP->>S: fusion dans la branche principale
+  S->>Ca: fin de tâche
+  Ca-->>DP: compte rendu : résultat, avancement, consommation
+```
+
+### Cycle de vie d'une tâche
+
+```mermaid
+stateDiagram-v2
+  state "à faire" as a_faire
+  state "prête" as prete
+  state "en cours" as en_cours
+  state "en revue" as en_revue
+  state "terminée" as terminee
+  state "bloquée" as bloquee
+  state "échec" as echec
+  state "annulée" as annulee
+  [*] --> a_faire: plan validé, dépendances en attente
+  [*] --> prete: plan validé, sans dépendance
+  a_faire --> prete: dépendances terminées
+  prete --> en_cours: répartiteur (persona libre, slot libre)
+  en_cours --> en_revue: rapport, code modifié
+  en_cours --> terminee: rapport, sans code
+  en_cours --> bloquee: question ouverte
+  en_cours --> echec: échec de l'exécution
+  en_cours --> annulee: annulation
+  en_revue --> terminee: revue favorable, validée et fusionnée
+  en_revue --> prete: corrections demandées
+  bloquee --> a_faire: relance
+  echec --> a_faire: relance, éventuellement réassignée
+  annulee --> a_faire: relance
+  terminee --> [*]
+```
+
+Une tâche qui modifie du code passe toujours par une revue avant d'être terminée (RG_25_08).
+
+### Enrôlement d'une machine
+
+```mermaid
+sequenceDiagram
+  actor A as Admin
+  participant S as Serveur
+  participant M as Machine
+  A->>S: créer un code d'enrôlement (écran Machines)
+  S-->>A: stt1.jeton.empreinte, à usage unique
+  A->>M: stt-runner --discover --join-token stt1.…
+  M->>M: cherche le serveur en mDNS
+  M->>S: WSS, certificat vérifié contre l'empreinte du code
+  M->>S: hello : jeton, UUID, CLI, modèles, slots
+  S-->>M: welcome : jeton de machine
+  M->>M: garde le jeton de machine, efface le jeton d'enrôlement
+  S-->>A: la machine apparaît, en ligne
+```
 
 ## Démarrer
 
