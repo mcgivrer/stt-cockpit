@@ -411,12 +411,12 @@ function toast(text, kind = '') { const t = { id: Math.random(), text, kind }; t
    navigateur sauf les préférences d'affichage. Les écrans pas encore branchés montrent un panneau d'attente plutôt que
    les données de la démo. Hors serveur, rien ne change : c'est la démo du prototype. */
 const SRVX = window.STTServer || null;
-const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', link: null, settings: { user_enroll: false }, catalog: null, tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
+const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', link: null, settings: { user_enroll: false }, catalog: null, usageTick: 0, tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
 /** État des fils (W2) : fils connus par id, id par clé du prototype, exécutions en cours, projets chargés, consommation, fichiers lus. */
 function srvThreadState() { return { threads: {}, keys: {}, runs: {}, loaded: {}, asked: {}, msgs: {}, usage: null, files: {}, repo: {}, dir: null }; }
 const SRV_UI = 'stt-cockpit-serveur-v1';
 /** Écrans branchés sur le serveur ; les autres attendent la suite du lot W. */
-const SRV_WIRED = ['accueil', 'equipe', 'taches', 'projets', 'projet', 'acces', 'compte', 'machines', 'personas', 'persona'];
+const SRV_WIRED = ['accueil', 'equipe', 'taches', 'projets', 'projet', 'acces', 'compte', 'machines', 'personas', 'persona', 'consommation'];
 const SRV_TASK = { 'a-faire': 'a-faire', prete: 'a-faire', 'en-cours': 'en-cours', 'en-revue': 'revue', terminee: 'fait', bloquee: 'bloquee', echec: 'echec', annulee: 'annule' };
 /** État de la demande de fusion d'une tâche (S3), pour le kanban et sa fiche. */
 const SRV_MERGE = { ouverte: ['revue ouverte', 'warn'], 'revue-approuvee': ['relue, à valider', 'warn'], 'revue-validee': ['revue validée, fusion attendue', 'warn'],
@@ -649,6 +649,7 @@ function srvEvent(ev) {
     case 'run.updated':
       srvRun(ev.run);
       if (!['queued', 'running'].includes(ev.run.status) && ev.run.user_id === me?.id) srvUsageSoon();
+      if (!['queued', 'running'].includes(ev.run.status)) SRV.usageTick++;
       break;
     case 'run.event': srvRunEvent(ev); break;
     case 'card.answered': srvAnswered(ev.message_id, ev.card, ev.answer); break;
@@ -873,6 +874,19 @@ async function srvLoadUsage() {
   try { SRV.usage = await SRVX.api(`/usage/me?since=${d.getTime()}`); } catch (e) { /* la carte garde ses chiffres */ }
 }
 let srvUsageTimer = 0;
+/**
+ * Temps humain actif (RG_26_05, lot W8) : toutes les 15 s, si l'onglet est visible et qu'il y a eu une saisie ou un clic
+ * dans la minute, un battement au serveur, imputé au projet courant. Le serveur borne chaque battement à 15 s.
+ */
+function srvHeartbeat() {
+  let lastInput = 0;
+  const seen = () => { lastInput = Date.now(); };
+  for (const ev of ['keydown', 'pointerdown']) window.addEventListener(ev, seen, { capture: true, passive: true });
+  setInterval(() => {
+    if (!SRV.on || !SRVX.token || !me_() || document.visibilityState !== 'visible' || Date.now() - lastInput > 60_000) return;
+    SRVX.api('/usage/heartbeat', { body: { project_id: curProjId() } }).catch(() => {});
+  }, 15_000);
+}
 function srvUsageSoon() { if (!srvUsageTimer) srvUsageTimer = setTimeout(() => { srvUsageTimer = 0; srvLoadUsage(); }, 800); }
 /** Fichier d'une branche pour la visionneuse ; `undefined` tant qu'il se charge, `null` s'il n'existe pas. */
 function srvFile(proj, branch, path) {
@@ -1621,7 +1635,7 @@ const app = createApp({
       <b>Serveur</b>
       <span class="mono">{{ SRV.info.name }} {{ SRV.info.version }}</span>
       <span class="srv-live" :class="SRV.live"><span class="dot"></span>{{ SRV.live==='en-ligne' ? 'en direct' : SRV.live==='reconnexion' ? 'reconnexion…' : SRV.live==='connexion' ? 'connexion…' : 'hors connexion' }}</span>
-      <span class="help" style="margin:0">Branchés : connexion, accueil, notifications, fils de l’équipe, tâches, projets, comptes, machines, personas. Les autres écrans suivent dans le lot W.</span>
+      <span class="help" style="margin:0">Branchés : connexion, accueil, notifications, fils de l’équipe, tâches, projets, consommation, comptes, machines, personas. Les releases suivent dans le lot W.</span>
     </div>
     <div v-else class="foot">
       <b>Prototype</b>
@@ -1701,6 +1715,7 @@ const app = createApp({
       <access-view v-else-if="view==='acces'"/>
       <account-view v-else-if="view==='compte'" :key="me.id"/>
       <tasks-view v-else-if="view==='taches'" :key="curProj"/>
+      <srv-usage-view v-else-if="view==='consommation' && SRV.on" :key="curProj"/>
       <usage-view v-else-if="view==='consommation'" :key="curProj"/>
       <releases-view v-else-if="view==='releases'"/>
       <div v-else class="card pad forbidden"><h1 class="h1">Accès réservé aux admins</h1><p class="sub">Ton rôle Utilisateur permet de parler à toutes les personas, pas de configurer le cockpit. Le serveur répond 403 sur ces routes, même par URL directe.</p><p><a class="btn" href="#accueil">Revenir à l’accueil</a></p></div>
@@ -4282,6 +4297,140 @@ app.component('tasks-view', {
 
 /* ---------- consommation ---------- */
 const PRICE = { claude: 9, codex: 6, agy: 5, vibe: 2, ollama: 0 };   // $ par million de tokens, tarifs de démonstration
+/* ---------- consommation en mode serveur (lot W8) ---------- */
+app.component('srv-usage-view', {
+  setup() {
+    const PERIODS = { j: ['Aujourd’hui', 1], s: ['7 jours', 7], m: ['30 jours', 30] };
+    const PROVS = ['claude', 'codex', 'agy', 'vibe', 'ollama'];
+    const period = ref('s'), scope = ref(store.ui.usageScope === 'all' ? 'all' : 'projet');
+    const me = computed(() => me_()), isAdmin = computed(() => me.value?.role === 'admin');
+    const proj = computed(() => curProject());
+    const data = ref(null), err = ref('');
+    // Trente jours locaux d'un coup : la période se choisit ensuite sans requête.
+    async function load() {
+      try {
+        const s = scope.value === 'all' ? 'all' : encodeURIComponent(curProjId() || '');
+        data.value = await SRVX.api(`/usage/board?scope=${s}&days=30&tz=${new Date().getTimezoneOffset()}`); err.value = '';
+      } catch (e) { err.value = e.message; }
+    }
+    load();
+    watch(scope, v => { store.ui.usageScope = v; data.value = null; load(); });
+    let soon = null;
+    watch(() => SRV.usageTick, () => { clearTimeout(soon); soon = setTimeout(load, 1200); });
+    const every = setInterval(load, 60_000);
+    onBeforeUnmount(() => { clearInterval(every); clearTimeout(soon); });
+
+    const days = computed(() => { const out = [], now = new Date(); for (let i = 29; i >= 0; i--) { const d = new Date(now); d.setDate(now.getDate() - i); d.setHours(0, 0, 0, 0); out.push({ k: dayKey(d), d }); } return out; });
+    const keys = computed(() => new Set(days.value.slice(-PERIODS[period.value][1]).map(d => d.k)));
+    const rows = computed(() => (data.value?.rows || []).filter(r => keys.value.has(r.k)));
+    const human = computed(() => (data.value?.human || []).filter(h => keys.value.has(h.k)));
+    const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
+    const totals = computed(() => {
+      const r = rows.value, runs = sum(r, x => x.runs), input = sum(r, x => x.input), mine = r.filter(x => x.user === me.value?.id);
+      return { t: sum(r, x => x.t), c: sum(r, x => x.c), ms: sum(r, x => x.ms), runs, unpriced: runs - sum(r, x => x.priced), cache: input ? sum(r, x => x.cached) / input : 0,
+        h: sum(human.value, x => x.ms), mine: sum(mine, x => x.t), myH: sum(human.value.filter(x => x.user === me.value?.id), x => x.ms) };
+    });
+    const perDay = computed(() => { const m = {}; for (const r of data.value?.rows || []) { const d = m[r.k] || (m[r.k] = {}); d[r.provider] = (d[r.provider] || 0) + r.t; } return m; });
+    const dayTotal = k => Object.values(perDay.value[k] || {}).reduce((a, b) => a + b, 0);
+    const dmax = computed(() => Math.max(1, ...days.value.map(d => dayTotal(d.k))));
+    const provsUsed = computed(() => PROVS.filter(p => p !== 'ollama' || (data.value?.rows || []).some(r => r.provider === p)));
+    const personas = computed(() => {
+      // Les équipes des projets du périmètre, même sans exécution, et toute persona qui a travaillé.
+      const ids = new Set((data.value?.projects || [curProjId()]).flatMap(id => teamOf(id).map(p => p.id)));
+      for (const r of rows.value) ids.add(r.persona);
+      const B = data.value?.budgets || {};
+      return [...ids].map(id => {
+        const p = P(id) || { id, prenom: id, role: '', engine: '', icon: 'robot', color: 'cyan' }, r = rows.value.filter(x => x.persona === id), b = B[id];
+        return { p, t: sum(r, x => x.t), c: sum(r, x => x.c), ms: sum(r, x => x.ms), runs: sum(r, x => x.runs), priced: sum(r, x => x.priced), b, pct: b && (b.tokens_per_day || b.usd_equiv_per_day) ? Math.round(b.ratio * 100) : null };
+      }).sort((a, b) => b.t - a.t || a.p.prenom.localeCompare(b.p.prenom));
+    });
+    const pmax = computed(() => Math.max(1, ...personas.value.map(x => x.t)));
+    const group = (key, name) => {
+      const m = new Map();
+      for (const r of rows.value) { const k = r[key] ?? ''; const x = m.get(k) || { k, name: name(r[key]), t: 0, c: 0, ms: 0, runs: 0 }; x.t += r.t; x.c += r.c; x.ms += r.ms; x.runs += r.runs; m.set(k, x); }
+      return [...m.values()].sort((a, b) => b.t - a.t);
+    };
+    const byMachine = computed(() => group('machine', id => SRV.machines.find(m => m.uuid === id)?.name || (id ? 'machine révoquée' : 'sans machine')));
+    const byProject = computed(() => group('project', id => store.projects.find(p => p.id === id)?.name || 'hors projet'));
+    // RG_28_04 : le détail par utilisateur est réservé aux admins ; les autres voient leur part et le total de l'équipe.
+    const byUser = computed(() => {
+      const ids = new Set([...rows.value.map(r => r.user), ...human.value.map(h => h.user)].filter(Boolean));
+      return [...ids].map(id => ({ u: store.users.find(u => u.id === id) || { id, name: id }, t: sum(rows.value.filter(r => r.user === id), x => x.t), h: sum(human.value.filter(x => x.user === id), x => x.ms) })).sort((a, b) => b.t - a.t || b.h - a.h);
+    });
+    const loc = computed(() => LOCALE[me.value?.prefs?.lang] || 'fr-FR');
+    const money = c => c.toFixed(c < 100 ? 2 : 0).replace('.', ',') + ' $';
+    function csv() {
+      const head = ['persona', 'role', 'moteur', 'tokens', 'cout_usd', 'temps_machine_s', 'executions', 'budget_jour_pct'];
+      copy([head].concat(personas.value.map(x => [x.p.id, x.p.role, x.p.engine, x.t, x.c.toFixed(4), Math.round(x.ms / 1000), x.runs, x.pct ?? ''])).map(r => r.join(';')).join('\n'));
+    }
+    return { PERIODS, period, scope, proj, data, err, days, totals, perDay, dayTotal, dmax, provsUsed, personas, pmax, byMachine, byProject, byUser, isAdmin, me, loc, money, csv, fmtTok, fmtDur, ENGINES, store };
+  },
+  template: `<div>
+  <div class="between"><div><h1 class="h1">Consommation</h1><p class="sub">Tokens, équivalent coût et temps machine des exécutions ; temps humain actif mesuré par le cockpit.{{ scope==='all' ? ' Tous les projets que tu vois' + (data ? ' (' + data.projects.length + ')' : '') + '.' : proj ? ' Projet ' + proj.name + '.' : '' }}</p></div>
+    <div class="row">
+      <div class="seg" role="group" aria-label="Périmètre"><button :class="{on: scope==='projet'}" :aria-pressed="scope==='projet'" @click="scope='projet'">{{ proj ? proj.name : 'Ce projet' }}</button><button :class="{on: scope==='all'}" :aria-pressed="scope==='all'" @click="scope='all'">Tous les projets</button></div>
+      <div class="seg" role="group" aria-label="Période"><button v-for="(v,k) in PERIODS" :key="k" :class="{on: period===k}" :aria-pressed="period===k" @click="period=k">{{ v[0] }}</button></div>
+      <button class="btn" :disabled="!data" @click="csv">Copier en CSV</button></div></div>
+  <div v-if="err" class="card pad srv-fb bad" role="alert" style="margin-bottom:16px">{{ err }}</div>
+  <div class="stats">
+    <div class="card stat"><small>Tokens · {{ PERIODS[period][0].toLowerCase() }}</small><b>{{ fmtTok(totals.t) }}</b><div class="help" style="margin:2px 0 0">dont les miens {{ fmtTok(totals.mine) }} · cache {{ Math.round(totals.cache * 100) }} %</div></div>
+    <div class="card stat"><small>Équivalent coût</small><b>{{ money(totals.c) }}</b><div class="help" style="margin:2px 0 0">{{ totals.unpriced ? totals.unpriced + ' exécution' + (totals.unpriced > 1 ? 's' : '') + ' sans prix : à renseigner dans config/pricing.yaml' : 'rapporté par le CLI, ou calculé d’après config/pricing.yaml' }}</div></div>
+    <div class="card stat"><small>Temps machine</small><b>{{ fmtDur(totals.ms) }}</b><div class="help" style="margin:2px 0 0">{{ totals.runs }} exécution{{ totals.runs > 1 ? 's' : '' }}</div></div>
+    <div class="card stat"><small>Temps humain actif</small><b>{{ fmtDur(totals.h) }}</b><div class="help" style="margin:2px 0 0">estimation · le mien {{ fmtDur(totals.myH) }}</div></div>
+  </div>
+  <section class="card pad">
+    <div class="between"><h2 class="h2">Tokens par jour et par moteur</h2><div class="row" style="gap:12px;font-size:12.5px"><span v-for="e in provsUsed" :key="e" class="prov" :class="e"><i></i>{{ ENGINES[e].label }}</span></div></div>
+    <div class="dbars" role="img" :aria-label="'Tokens par jour sur 30 jours, la période ' + PERIODS[period][0] + ' en surbrillance'">
+      <div v-for="(d,i) in days" :key="d.k" class="dcol" :class="{dim: i < days.length - PERIODS[period][1]}" :title="d.d.toLocaleDateString(loc, {weekday:'short', day:'numeric', month:'short'}) + ' : ' + fmtTok(dayTotal(d.k)) + ' tokens'">
+        <i v-for="e in provsUsed" :key="e" :class="'pv-' + e" :style="{height: ((perDay[d.k]?.[e] || 0)/dmax*100) + '%'}"></i>
+      </div>
+    </div>
+    <div class="dlab"><span>{{ days[0].d.toLocaleDateString(loc, {day:'numeric', month:'short'}) }}</span><span>{{ days[15].d.toLocaleDateString(loc, {day:'numeric', month:'short'}) }}</span><span>aujourd’hui</span></div>
+    <p v-if="data && !data.rows.length" class="help" style="margin:8px 0 0">Aucune exécution terminée sur ces 30 jours.</p>
+  </section>
+  <div class="cols2">
+    <section class="card pad">
+      <h2 class="h2">Par persona et budgets du jour</h2>
+      <p class="help" style="margin:2px 0 0">Le budget du jour compte toutes les exécutions de la persona, tous projets confondus ; alerte à 80 %, exécutions coupées à 100 %.</p>
+      <div class="plist">
+        <div v-for="x in personas" :key="x.p.id" class="prow">
+          <p-icon :p="x.p" :size="30"/>
+          <div class="grow" style="min-width:0">
+            <div class="between nw"><span><b>{{ x.p.prenom }}</b> <span v-if="x.p.engine" class="prov" :class="x.p.engine"><i></i></span></span><span class="mono t2">{{ fmtTok(x.t) }} · {{ x.runs && !x.priced ? 'sans prix' : money(x.c) + (x.priced < x.runs ? ' (partiel)' : '') }}</span></div>
+            <div class="bar" style="margin:5px 0"><i :style="{width: (x.t/pmax*100) + '%'}"></i></div>
+            <div class="between nw help" style="margin:0"><span>{{ fmtDur(x.ms) }} machine · {{ x.runs }} exécution{{ x.runs > 1 ? 's' : '' }}</span>
+              <span v-if="x.pct === null">{{ x.b ? 'sans plafond' : '—' }}</span>
+              <span v-else :style="{color: x.pct >= 100 ? 'var(--bad)' : x.pct >= 80 ? 'var(--warn)' : null}" :title="fmtTok(x.b.tokens) + ' tokens et ' + money(x.b.usd) + ' aujourd’hui'">budget du jour {{ x.pct }} %{{ x.pct >= 100 ? ' · coupé' : x.pct >= 80 ? ' · alerte' : '' }}</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <div style="display:grid;gap:16px;align-content:start">
+      <section class="card pad">
+        <h2 class="h2">Par utilisateur</h2>
+        <table v-if="isAdmin" class="t" style="margin-top:8px"><thead><tr><th>Utilisateur</th><th>Tokens</th><th>Humain actif</th></tr></thead>
+          <tbody><tr v-for="x in byUser" :key="x.u.id"><td><div class="row nw" style="gap:8px"><user-av :u="x.u" sm/>{{ x.u.name }}</div></td><td class="mono">{{ fmtTok(x.t) }}</td><td class="mono">{{ fmtDur(x.h) }}</td></tr>
+            <tr v-if="!byUser.length"><td colspan="3" class="help">Rien sur la période.</td></tr></tbody></table>
+        <div v-else>
+          <div class="row nw" style="gap:8px;margin-top:10px"><user-av :u="me" sm/><b>{{ me.name }}</b><span class="grow"></span><span class="mono">{{ fmtTok(totals.mine) }} · {{ fmtDur(totals.myH) }}</span></div>
+          <p class="help">Le détail des autres utilisateurs est réservé aux admins ; les totaux de l’équipe sont en haut.</p>
+        </div>
+      </section>
+      <section v-if="scope==='all'" class="card pad">
+        <h2 class="h2">Par projet</h2>
+        <div v-for="x in byProject" :key="x.k" class="between nw" style="padding:8px 0;border-bottom:1px solid var(--border)"><b>{{ x.name }}</b><span class="mono t2">{{ fmtTok(x.t) }} · {{ money(x.c) }}</span></div>
+        <p v-if="!byProject.length" class="help" style="margin:8px 0 0">Rien sur la période.</p>
+      </section>
+      <section class="card pad">
+        <h2 class="h2">Par machine</h2>
+        <div v-for="x in byMachine" :key="x.k" class="between nw" style="padding:8px 0;border-bottom:1px solid var(--border)"><span><b>{{ x.name }}</b> <span v-if="x.k" class="muted mono" style="font-size:11.5px">{{ x.k.slice(0,8) }}</span></span><span class="mono t2">{{ fmtTok(x.t) }} · {{ fmtDur(x.ms) }}</span></div>
+        <p v-if="!byMachine.length" class="help" style="margin:8px 0 0">Rien sur la période.</p>
+      </section>
+    </div>
+  </div>
+</div>`,
+});
+
 app.component('usage-view', {
   setup() {
     const period = ref('s');
@@ -4872,6 +5021,7 @@ Object.assign(app.config.globalProperties, { ROLES, roleCls, teamOf, curProjId, 
     SRVX.onEvent = srvEvent;
     SRVX.onLive = v => { SRV.live = v; };
     SRVX.onExpired = () => srvSignedOut('Session expirée : reconnecte-toi.');
+    srvHeartbeat();
     if (SRVX.token) {
       try { await srvHydrate(); SRVX.connect(); }
       catch (e) { srvSignedOut(e.status === 401 ? 'Session expirée : reconnecte-toi.' : ''); SRV.error = e.message; }

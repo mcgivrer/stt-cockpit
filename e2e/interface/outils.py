@@ -147,14 +147,15 @@ class FakeRunner:
         n = self.seq[run_id] = self.seq.get(run_id, 0) + 1
         self.run(self.ws.send(json.dumps({'type': 'run.event', 'run_id': run_id, 'seq': n, 'kind': 'text', 'data': text})))
 
-    def _ended(self, run_id, text, status='done', structured=None, git=None):
+    def _ended(self, run_id, text, status='done', structured=None, git=None, usage=None, cost=None, ms=4200):
         self.running.discard(run_id)
         return {'type': 'run.ended', 'run_id': run_id, 'status': status, 'session_id': 's-' + run_id, 'text': text,
-                'usage': {'input': 1200, 'cached_input': 0, 'cache_write': 0, 'output': 300, 'reasoning': 0}, 'wall_ms': 4200, 'cost_usd': None,
+                'usage': {'input': 1200, 'cached_input': 0, 'cache_write': 0, 'output': 300, 'reasoning': 0, **(usage or {})}, 'wall_ms': ms, 'cost_usd': cost,
                 'error': 'échec simulé' if status == 'error' else None, 'structured': structured, 'git': git}
 
-    def end(self, run_id, text, structured=None, status='done', git=None):
-        self.run(self.ws.send(json.dumps(self._ended(run_id, text, status, structured, git))))
+    def end(self, run_id, text, structured=None, status='done', git=None, usage=None, cost=None, ms=4200):
+        """Fin d'une exécution ; `usage`, `cost` (coût rapporté par le CLI, None : non rapporté) et `ms` : sa consommation."""
+        self.run(self.ws.send(json.dumps(self._ended(run_id, text, status, structured, git, usage, cost, ms))))
 
     def report(self, run_id, code, git=None, review=None, status='done'):
         """Fin d'une tâche de plan : rapport conforme en sortie structurée, et bilan git de l'exécution."""

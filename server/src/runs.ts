@@ -25,6 +25,8 @@ export interface RunRow {
   text: string | null;
   usage: Usage | null;
   cost_usd: number | null;
+  /** reported : donné par le CLI (RG_26_02) ; computed : calculé d'après pricing.yaml (RG_26_03) ; null : inconnu. */
+  cost_source: 'reported' | 'computed' | null;
   wall_ms: number | null;
   error: string | null;
   task_id: string | null;
@@ -97,6 +99,9 @@ export class Runs {
   hooks: RunHooks = {};
   /** Notifications (lot S4) : budget du jour des personas après chaque exécution. */
   notes: Notifications | null = null;
+
+  /** RG_26_03 : équivalent coût calculé quand le CLI ne le rapporte pas (posé par l'application, d'après pricing.yaml). */
+  priceOf: ((provider: string, model: string | null, usage: Usage | null) => number | null) | null = null;
 
   constructor(db: Db, hub: Hub, machines: Machines, personas: Personas) {
     this.db = db;
@@ -419,12 +424,15 @@ export class Runs {
       this.drainQueue();
       return;
     }
+    // RG_26_02 : coût rapporté par le CLI s'il le donne ; sinon calculé d'après les tarifs (RG_26_03), ou inconnu.
+    const computed = msg.cost_usd == null && this.priceOf ? this.priceOf(run.provider, run.model, msg.usage) : null;
     const updated = this.setRun(run.id, {
       status: msg.status,
       session_id: msg.session_id,
       text: msg.text,
       usage: msg.usage,
-      cost_usd: msg.cost_usd,
+      cost_usd: msg.cost_usd ?? computed,
+      cost_source: msg.cost_usd != null ? 'reported' : computed != null ? 'computed' : null,
       wall_ms: msg.wall_ms,
       error: msg.error,
       structured: msg.structured ?? null,

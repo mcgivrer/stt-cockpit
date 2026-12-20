@@ -315,6 +315,18 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX persona_history_id ON persona_history(persona_id, replaced_at);
   `,
+  // 11 : consommation (lot W8) : source de l'équivalent coût (RG_26_02, RG_26_03) ; temps humain actif par compte, projet
+  // ('' : hors projet) et heure (RG_26_05), ramené au jour local de chacun à la lecture.
+  `
+  ALTER TABLE runs ADD COLUMN cost_source TEXT;
+  CREATE TABLE human_time (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL,
+    hour INTEGER NOT NULL,
+    ms INTEGER NOT NULL,
+    PRIMARY KEY (user_id, project_id, hour)
+  );
+  `,
 ];
 
 export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {

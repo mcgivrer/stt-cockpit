@@ -8,6 +8,7 @@ import websocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { Auth, type Role, bearer, passwordProblem, requireRole, sha256 } from './auth.ts';
 import { Comptes } from './comptes.ts';
+import { UsageBoard } from './usage.ts';
 import { Cards } from './cards.ts';
 import { type Config, loadConfig } from './config.ts';
 import { type Db, now, openDb } from './db.ts';
@@ -77,6 +78,8 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   cards.handlers = { merge: (u, arg) => work.cardMerge(u, arg) };
   // Lot W : comptes, invitations, liens de réinitialisation, profil (RG_28_09, RG_28_16, RG_29_04, RG_29_05, RG_29_14).
   const comptes = new Comptes(db, hub, auth);
+  const usageBoard = new UsageBoard(db, projects, personas, config.packDir);
+  runs.priceOf = (provider, model, usage) => usageBoard.costOf(provider, model, usage);
 
   const fastify = Fastify({ logger: process.env.STT_LOG === '1' ? { level: 'info' } : false, bodyLimit: 1_000_000 });
   fastify.decorateRequest('user', null);
@@ -503,6 +506,15 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   fastify.get<{ Querystring: { since?: string; tz?: string } }>('/api/v1/usage/me/days', { preHandler: user }, async (req) => ({
     days: comptes.days(req.user!.id, Math.max(now() - 190 * 86400_000, Number(req.query.since) || now() - 190 * 86400_000), Number(req.query.tz) || 0),
   }));
+  // Lot W8 : tableau de bord de la consommation (RG_26_07 à RG_26_12, RG_28_04) et battement du temps humain actif (RG_26_05).
+  fastify.get<{ Querystring: { scope?: string; days?: string; tz?: string } }>('/api/v1/usage/board', { preHandler: user }, async (req) =>
+    usageBoard.board(req.user!, String(req.query.scope ?? 'all'), Math.min(90, Math.max(1, Number(req.query.days) || 30)), Number(req.query.tz) || 0),
+  );
+  fastify.post<{ Body: { project_id?: string | null } }>('/api/v1/usage/heartbeat', { preHandler: user }, async (req, reply) => {
+    const pid = req.body?.project_id;
+    if (pid != null && typeof pid !== 'string') return reply.code(400).send({ error: 'invalid', message: 'project_id : identifiant de projet ou null.' });
+    return { counted_ms: usageBoard.beat(req.user!, pid ?? null) };
+  });
   fastify.get<{ Querystring: { days?: string } }>('/api/v1/usage', { preHandler: supervisor }, async (req) => {
     const days = Math.min(365, Math.max(1, Number(req.query.days ?? 7)));
     return runs.usage(now() - days * 86400_000);

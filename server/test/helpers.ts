@@ -83,7 +83,7 @@ export class FakeRunner {
   end(
     runId: string,
     text: string,
-    opts: { status?: string; session?: string; usage?: Partial<Record<string, number>>; structured?: unknown; git?: unknown } = {},
+    opts: { status?: string; session?: string; usage?: Partial<Record<string, number>>; structured?: unknown; git?: unknown; cost?: number | null; ms?: number } = {},
   ) {
     this.running.delete(runId);
     this.ws.send(
@@ -94,8 +94,8 @@ export class FakeRunner {
         session_id: opts.session ?? `s-${runId}`,
         text,
         usage: { input: 100, cached_input: 0, cache_write: 0, output: 50, reasoning: 0, ...opts.usage },
-        wall_ms: 1000,
-        cost_usd: 0.01,
+        wall_ms: opts.ms ?? 1000,
+        cost_usd: opts.cost === undefined ? 0.01 : opts.cost,
         error: opts.status === 'error' ? 'échec simulé' : null,
         structured: opts.structured ?? null,
         git: opts.git ?? null,

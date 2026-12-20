@@ -33,7 +33,7 @@
 | [W5 · Comptes](#w5--comptes) | Invitations, rôles, suspension, Mon compte | fait |
 | [W6 · Machines](#w6--machines) | Parc et enrôlement depuis l'interface | fait |
 | [W7 · Personas](#w7--personas) | Liste et éditeur des personas | fait |
-| [W8 · Consommation](#w8--consommation) | Tokens, coût, temps, budgets | à faire |
+| [W8 · Consommation](#w8--consommation) | Tokens, coût, temps, budgets | fait |
 | [S5 et W9 · Releases des runners](#s5-et-w9--releases-des-runners) | Publication et déploiement des versions du runner | à faire |
 
 ## Étapes réalisées
@@ -282,29 +282,34 @@ L'équipe se compose depuis l'interface : un admin ajoute, modifie, duplique ou 
 - **Spec HTML** : [Personas](spec/ecrans/index.html#personas) · [Éditeur](spec/ecrans/index.html#editeur)
 - **Vérification** : `e2e/interface/w7_personas.py` (38 contrôles, un runner simulé qui annonce ses modèles) · décisions [W7](lots-serveur.md#décisions-prises-en-w7)
 
+### W8 · Consommation
+
+L'écran Consommation montre ce que coûte l'équipe, sur le projet courant ou sur tous les projets visibles.
+
+**Scope :**
+- **Totaux** : tokens et part du cache, équivalent coût (rapporté par le CLI, ou calculé d'après `config/pricing.yaml` ; les exécutions sans prix sont comptées), temps machine, temps humain actif.
+- **Détail** : tokens par jour et par moteur sur 30 jours ; par persona avec le budget du jour (alerte à 80 %, coupé à 100 %) ; par utilisateur, par projet et par machine.
+- **Ce que chacun voit** (RG_28_04) : les totaux de l'équipe et sa propre part ; le détail par utilisateur est réservé aux admins.
+- **Temps humain mesuré** (RG_26_05) : battement toutes les 15 s quand on travaille dans le cockpit, présenté comme une estimation.
+- **Mise à jour en direct** à la fin de chaque exécution.
+
+![Consommation d'un projet vue par un admin : coût rapporté et exécution sans prix, budgets du jour, détail par utilisateur](avancement/w8-projet.webp)
+
+![Tous les projets : par projet, temps humain actif](avancement/w8-tous-les-projets.webp)
+
+![Vue d'une utilisatrice : totaux de son projet et sa part, sans le détail des autres](avancement/w8-utilisatrice.webp)
+
+- **Spec Markdown** : [Suivi de la consommation](spec/harness-multi-personas.md#suivi-de-la-consommation) · [Équivalent coût](spec/harness-multi-personas.md#équivalent-coût) · [Temps humain](spec/harness-multi-personas.md#temps-humain) · [Indicateurs du cockpit](spec/harness-multi-personas.md#indicateurs-du-cockpit) · [Rôles et droits](spec/comptes-personas-machines.md#rôles-et-droits) · maquette [11](spec/maquettes-des-ecrans.md#11--consommation)
+- **Spec HTML** : [Consommation](spec/ecrans/index.html#consommation)
+- **Vérification** : `e2e/interface/w8_consommation.py` (28 contrôles, deux navigateurs, deux projets) · décisions [W8](lots-serveur.md#décisions-prises-en-w8)
+
 ## Étapes restantes
 
 Effort et valeur sont des estimations relatives, pour aider à choisir l'ordre.
 
 | Étape | Effort | Valeur | Pourquoi |
 |---|---|---|---|
-| W8 · Consommation | faible à moyen | moyenne | L'API de consommation existe ; reste l'écran, le périmètre par rôle et les budgets |
 | S5 et W9 · Releases | élevé | élevée sur un parc, faible sur un poste unique | Publication signée, mise à jour du runner en Rust, déploiement progressif, puis l'écran |
-
-### W8 · Consommation
-
-L'écran Consommation passe sur le serveur.
-
-**Scope :**
-- tokens, équivalent coût et temps machine, par persona, moteur, machine et compte ;
-- budgets du jour des personas ;
-- ce que chacun voit selon son rôle : la sienne, ses projets, ou tout (RG_28_04) ;
-- décider si le serveur mesure le temps humain, ou si l'écran s'en passe.
-
-![Maquette : écran Consommation du prototype](spec/ecrans/img/consommation.webp)
-
-- **Spec Markdown** : [Suivi de la consommation](spec/harness-multi-personas.md#suivi-de-la-consommation) · [Équivalent coût](spec/harness-multi-personas.md#équivalent-coût) · [Temps humain](spec/harness-multi-personas.md#temps-humain) · [Indicateurs du cockpit](spec/harness-multi-personas.md#indicateurs-du-cockpit) · [Rôles et droits](spec/comptes-personas-machines.md#rôles-et-droits) · maquette [11](spec/maquettes-des-ecrans.md#11--consommation)
-- **Spec HTML** : [Consommation](spec/ecrans/index.html#consommation)
 
 ### S5 et W9 · Releases des runners
 
@@ -334,6 +339,7 @@ L'écran Consommation passe sur le serveur.
   - délai après des échecs de connexion (RG_29_03) ;
   - journal d'audit (RG_28_10) ;
   - second facteur pour les admins (RG_29_15), prévu pour un lot ultérieur.
+- **Indicateurs restants** : temps humain `review`, `decision_wait` et `manual`, levier par lot (RG_26_10) et taux de reprise (RG_26_11). Les tarifs de `config/pricing.yaml` sont à renseigner pour que l'équivalent coût de Codex et d'Antigravity soit calculé.
 
 ## Vérifier soi-même
 
@@ -341,7 +347,7 @@ L'écran Consommation passe sur le serveur.
 npm test                                   # serveur : tests unitaires et de bout en bout
 cd server && npx tsc --noEmit && cd ..     # types
 cargo test                                 # runner
-python3 e2e/interface/w1_connexion_accueil.py   # puis w2_fils_equipe … w7_personas
+python3 e2e/interface/w1_connexion_accueil.py   # puis w2_fils_equipe … w8_consommation
 ```
 
-Les vérifications de l'interface demandent Playwright et Chromium, ainsi que `pip install websockets` à partir de W2 ; le détail est dans [e2e/README.md](../e2e/README.md). Leurs captures vont dans le dossier temporaire du système (`stt-w1/` à `stt-w7/`) ; celles de ce document en viennent.
+Les vérifications de l'interface demandent Playwright et Chromium, ainsi que `pip install websockets` à partir de W2 ; le détail est dans [e2e/README.md](../e2e/README.md). Leurs captures vont dans le dossier temporaire du système (`stt-w1/` à `stt-w8/`) ; celles de ce document en viennent.

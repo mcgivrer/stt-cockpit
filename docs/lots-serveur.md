@@ -13,7 +13,7 @@ Décision du 2026-12-19 : étendre d'abord le serveur aux objets du prototype (p
 | D | Serveur embarqué dans l'application de bureau : Node en sidecar, écoute sur le réseau local, ouverture des ports demandée à l'OS, annonce mDNS (`stt-runner --discover`), TLS auto-signé épinglé (empreinte dans le jeton d'enrôlement), interface hors ligne (`web/vendor`) | RG_37_01 à 09 | fait (Linux vérifié ; Windows et macOS à vérifier) |
 | D2 | Mise à jour automatique de l'application : publications GitHub (`latest.json` par canal), paquets signés, installation quand on quitte l'application, copie de la base, signature Apple et Windows, instance unique | RG_37_10 à 14, RG_37_54 | fait (chaîne vérifiée sous Linux ; workflow à lancer une première fois avec les secrets) |
 | D3 | Icône de la barre d'état : état d'un coup d'œil (repos, tâches en cours, runner hors ligne), menu des runners de l'utilisateur et des runners sur ses tâches, ouverture de la tâche ou du runner, fermer = cacher, Quitter | RG_37_55 à 59 | fait (vérifié sous Linux avec un hôte StatusNotifier ; Windows et macOS par la CI) |
-| W | Branchement du prototype sur l'API, écran par écran : W1 connexion (premier compte admin, session reprise, déconnexion), accueil et sujets, notifications ; puis fils de l'équipe (W2), projets, tâches, personas, machines, consommation, comptes | RG_30_13, RG_25_01 (réunion), RG_21_01, RG_25_03, RG_25_08, RG_25_09, RG_33_07, RG_33_12, RG_37_57 | en cours : W1 à W7 faits |
+| W | Branchement du prototype sur l'API, écran par écran : W1 connexion (premier compte admin, session reprise, déconnexion), accueil et sujets, notifications ; puis fils de l'équipe (W2), projets, tâches, personas, machines, consommation, comptes | RG_30_13, RG_25_01 (réunion), RG_21_01, RG_25_03, RG_25_08, RG_25_09, RG_33_07, RG_33_12, RG_37_57 | en cours : W1 à W8 faits |
 
 Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTasks()`) sont branchés par S2 sur les tables `lots` et `tasks`.
 
@@ -51,6 +51,14 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 - **Fusion en attente** : sans machine qui a git, la fusion attend ; elle repart à la connexion d'un runner, y compris si la machine qui la faisait a disparu.
 - **Dépôts locaux** : `STT_ALLOW_FILE_REPOS=1` accepte `file:///…` pour les tests et le poste unique (serveur embarqué, lot D).
 - **Protocole v2** : un runner v1 est refusé avec la consigne de se mettre à jour.
+
+## Décisions prises en W8
+
+- **Écran Consommation branché**, sur le projet courant ou sur tous les projets visibles (choix du DP) : tokens, équivalent coût, part du cache, temps machine et temps humain actif ; tokens par jour et par moteur sur 30 jours ; par persona avec le budget du jour ; par utilisateur, par projet, par machine. La période (aujourd'hui, 7 ou 30 jours) se choisit sans requête : le serveur renvoie 30 jours locaux d'un coup. L'écran se met à jour à la fin de chaque exécution, et toutes les minutes.
+- **Ce que chacun voit** (RG_28_04) : les totaux de l'équipe sur les projets qu'il voit (membre, superviseur, ou tous pour un admin) et sa propre part ; le détail par utilisateur est réservé aux admins. « Tous les projets » d'un admin comprend aussi les fils hors projet.
+- **Équivalent coût** (RG_26_02, RG_26_03) : celui que rapporte le CLI (`cost_source: reported`), sinon calculé d'après `config/pricing.yaml` à la fin de l'exécution (`computed` : entrée hors cache, cache lu, cache écrit et sortie à leur prix, à défaut celui de l'entrée), sinon inconnu. Les tarifs du pack sont presque tous vides : l'écran compte les exécutions sans prix et renvoie vers ce fichier, plutôt que d'afficher 0 $.
+- **Budgets du jour** (RG_26_12) : ceux de la fiche, toutes exécutions de la persona confondues, sur le jour du serveur, comme les alertes à 80 % et 100 % du lot S4. L'écran ne coupe rien lui-même.
+- **Temps humain actif mesuré** (RG_26_05, choix du DP) : un battement toutes les 15 s si l'onglet est visible et qu'il y a eu une saisie ou un clic dans la minute, imputé au projet courant ; le serveur ajoute le temps écoulé depuis le battement précédent du compte, 15 s au plus, et ignore un battement en double (deux onglets). Gardé par compte, projet et heure (migration 11), ramené au jour local de chacun, et présenté comme une estimation. Les types `review`, `decision_wait` et `manual`, le levier (RG_26_10) et le taux de reprise (RG_26_11) restent à faire.
 
 ## Décisions prises en W7
 

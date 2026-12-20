@@ -10,6 +10,7 @@ Scripts lancés à la main, hors `npm test` : ils demandent un navigateur (Playw
 - `interface/w5_comptes.py` (lot W, étape 5) : invitation par l'admin, relance, création du compte par le lien dans un autre navigateur, lien déjà servi, rôle changé reçu en direct, suspension qui déconnecte, lien de réinitialisation, Mon compte (nom, mot de passe, autres sessions fermées), invitation révoquée, lien ouvert par un admin connecté. Captures sous `stt-w5/`.
 - `interface/w6_machines.py` (lot W, étape 6) : même serveur et runners simulés, enrôlés avec le code que montre l'écran. Enrôlement par l'admin (code, commande `--server`, avertissement pour une page ouverte en local, arrivée du runner), moteurs d'après la sonde (un moteur indisponible barré, avec sa raison), rattachement et réservation, modification refusée puis acceptée, enrôlement ouvert aux utilisateurs (Accès), enrôlement par une utilisatrice depuis Mon compte (machine rattachée à elle, vue en direct par l'admin), fiche du runner, écran Machines fermé aux utilisateurs, révocation vue en direct des deux côtés, runner coupé : hors ligne avec sa dernière visite.
 - `interface/w7_personas.py` (lot W, étape 7) : même serveur, un runner simulé qui annonce ses modèles Claude. Les 8 fiches du serveur, nouvelle persona depuis un modèle de rôle (prénoms proposés libres, hors prénoms des utilisateurs ; prénom pris refusé), modèles annoncés par la machine éligible et modèle non annoncé signalé, prompt assemblé par le serveur au nom de la persona avec ses consignes, version gardée pour un effort et suivante pour des consignes, historique, duplication, la seule cheffe de projet qui ne s'archive pas, archivage qui attend la fin d'une exécution, réactivation, export (copie et téléchargement), import analysé puis appliqué, « Tout remplacer » qui archive les personas hors du pack.
+- `interface/w8_consommation.py` (lot W, étape 8) : même serveur, un runner simulé ; exécutions sur deux projets avec coût rapporté ou sans prix. Tokens, coût, cache et temps machine du projet, budgets du jour (alerte à 80 %, tous projets confondus), détail par utilisateur pour l'admin, tous les projets, mise à jour en direct à la fin d'une exécution, période, temps humain actif après un battement, et la vue d'une utilisatrice (totaux de son projet et sa part, sans le détail des autres).
 
 ```sh
 pip install playwright websockets && playwright install chromium
@@ -20,6 +21,7 @@ python3 e2e/interface/w4_projets.py
 python3 e2e/interface/w5_comptes.py
 python3 e2e/interface/w6_machines.py
 python3 e2e/interface/w7_personas.py
+python3 e2e/interface/w8_consommation.py
 ```
 
 L'application de bureau a ses propres vérifications dans `desktop/e2e/`.
