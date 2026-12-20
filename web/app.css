@@ -647,3 +647,11 @@ kbd { font: 600 11px/1 var(--mono, ui-monospace, monospace); padding: 3px 6px; b
 /* Fiche d'un runner (ouverte depuis la barre d'état de l'application de bureau) */
 .rc-tasks { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .rc-tasks .btn { max-width: 100%; justify-content: flex-start; text-align: left; white-space: normal; }
+/* Mode serveur (lot W) */
+.srv-live { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+.srv-live .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.srv-live.en-ligne { color: var(--good); }
+.srv-live.en-ligne .dot { background: var(--good); }
+.srv-live.reconnexion .dot, .srv-live.connexion .dot { background: var(--warn); }
+.srv-wait { display: flex; flex-direction: column; gap: 14px; max-width: 760px; }
+.srv-wait .srv-cad { border-color: var(--accent); }

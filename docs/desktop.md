@@ -136,7 +136,7 @@ L'info-bulle le dit en toutes lettres (« STT Cockpit — 2 tâches en cours · 
 
 **D'où viennent les données** (RG_37_59) : de la page du cockpit, la seule à connaître l'utilisateur connecté. Elle appelle `tray_update` à chaque changement (jamais deux fois la même chose), et écoute `stt://ouvrir` pour les entrées choisies. L'application n'accepte `tray_update` que de la fenêtre principale, quand elle montre le serveur choisi dans l'application (`open_server`), et ne garde ni jeton ni session. Quand la fenêtre change de page (déconnexion, autre adresse), la barre repasse à « non connecté » jusqu'au prochain envoi. Les identifiants sont filtrés, les textes nettoyés et raccourcis, 200 entrées au plus par section.
 
-Dans le prototype (`web/app.js`), `traySnapshot` lit les machines rattachées à l'utilisateur et ses tâches en cours (`runnerOfTask` : l'exécution en direct de la persona, sinon la machine notée sur la tâche). Au lot W, ces deux fonctions liront l'API ; le reste du pont ne change pas.
+Dans le prototype (`web/app.js`), `traySnapshot` lit les machines rattachées à l'utilisateur et ses tâches en cours (`runnerOfTask` : l'exécution en direct de la persona, sinon la machine notée sur la tâche). En mode serveur (lot W, l'interface servie par le serveur du cockpit), `traySnapshot` donne les runners rattachés au compte, venus de l'API ; ses tâches en cours viendront avec le branchement du kanban. Le reste du pont ne change pas.
 
 **Selon le système** :
 

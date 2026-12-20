@@ -15,4 +15,4 @@ dbus-run-session -- python3 desktop/e2e/barre_e2e.py "$PWD/desktop/src-tauri/tar
 dbus-run-session -- python3 desktop/e2e/barre_e2e.py "$PWD/desktop/src-tauri/target/debug/stt-cockpit" --sans-hote
 ```
 
-Le second parcours lance le serveur du dépôt (Node 22.18 ou plus) dans la fenêtre, se connecte au prototype en admin, puis vérifie l'icône, le menu, l'ouverture d'une tâche et d'un runner, la fenêtre cachée à la fermeture, le refus d'une autre origine, et « Quitter ». Avec `--sans-hote`, il vérifie que fermer la fenêtre quitte l'application quand aucun hôte n'affiche l'icône.
+Le second parcours lance le serveur du dépôt (Node 22.18 ou plus) dans la fenêtre, ouvre la démo du prototype (`?demo`, pour ses runners et ses tâches fictifs) et s'y connecte en admin, puis vérifie l'icône, le menu, l'ouverture d'une tâche et d'un runner, la fenêtre cachée à la fermeture, le refus d'une autre origine, et « Quitter ». Avec `--sans-hote`, il vérifie que fermer la fenêtre quitte l'application quand aucun hôte n'affiche l'icône.

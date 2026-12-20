@@ -104,6 +104,9 @@ try:
        .then(i => t.invoke('open_server', {{ url: i.url }})).then(i => done(i.url), e => done('ERREUR ' + e));""")
     check(r == 'http://127.0.0.1:7420', 'serveur du dépôt démarré et ouvert dans la fenêtre principale')
     until(lambda: call('GET', S + '/url').startswith('http://127.0.0.1:7420'), 30, 'navigation vers le cockpit')
+    # Servie par le serveur, l'interface passe en mode serveur (lot W) ; `?demo` garde les données de la démo, dont ce
+    # parcours a besoin (runner hors ligne, tâches en cours), sur la même origine.
+    call('POST', S + '/url', {'url': 'http://127.0.0.1:7420/?demo=1#accueil'})
     until(lambda: js("const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('Entrer en admin')); if(b){b.click(); done(true)} else done(false)"), 30, 'connexion de démonstration')
     time.sleep(1.5)
 
@@ -159,7 +162,7 @@ try:
     tip = until(lambda: (lambda t: t if 'non connecté' in t else None)(item.prop('ToolTip')[3]), 10, 'remise à zéro')
     check('Intrus' not in json.dumps(item.menu(), ensure_ascii=False), 'barre remise à « non connecté » quand la fenêtre change de page, rien de l’intrus')
     other.terminate()
-    call('POST', S + '/url', {'url': 'http://127.0.0.1:7420/#accueil'})
+    call('POST', S + '/url', {'url': 'http://127.0.0.1:7420/?demo=1#accueil'})
     tip = until(lambda: (lambda t: t if 'tâche' in t else None)(item.prop('ToolTip')[3]), 15, 'retour au cockpit')
     check(tip.startswith('STT Cockpit — 2 tâches'), 'retour au cockpit : la page alimente de nouveau la barre')
 

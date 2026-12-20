@@ -361,7 +361,7 @@ function migrate() {
 migrate();
 if (store.usage.day !== today()) store.usage = { day: today(), tokens: 0, machineMs: 0, humanMs: 0, byUser: {} };
 let saveT = 0;
-watch(store, () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} }, 300); }, { deep: true });
+watch(store, () => { clearTimeout(saveT); saveT = setTimeout(() => { if (SRV.on) return srvSaveUi(); try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} }, 300); }, { deep: true });
 window.claude?.hot?.snapshot?.(() => ({ s: JSON.stringify(store) }));
 
 const runs = reactive({});          // pid -> { start, thread, ctrl, queued }
@@ -401,6 +401,209 @@ async function installApp() {
 }
 function applyUpdate() { window.STT_PWA?.applyUpdate?.(); }   // sous-écran courant, pour le code RG_XX
 function toast(text, kind = '') { const t = { id: Math.random(), text, kind }; toasts.push(t); setTimeout(() => toasts.splice(toasts.indexOf(t), 1), 4200); }
+
+/* ---------- mode serveur (lot W) ----------
+   Servie par un serveur du cockpit (server.js le détecte), l'interface travaille sur ses données : comptes, projets,
+   personas, sujets et notifications viennent de l'API et des événements en direct, et rien n'est gardé dans le
+   navigateur sauf les préférences d'affichage. Les écrans pas encore branchés montrent un panneau d'attente plutôt que
+   les données de la démo. Hors serveur, rien ne change : c'est la démo du prototype. */
+const SRVX = window.STTServer || null;
+const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', tasks: {}, lots: {}, plans: {}, machines: [] });
+const SRV_UI = 'stt-cockpit-serveur-v1';
+/** Écrans branchés sur le serveur ; les autres attendent la suite du lot W. */
+const SRV_WIRED = ['accueil'];
+const SRV_TASK = { 'a-faire': 'a-faire', prete: 'a-faire', 'en-cours': 'en-cours', 'en-revue': 'revue', terminee: 'fait', bloquee: 'echec', echec: 'echec', annulee: 'annule' };
+const SRV_PLAN = { proposee: 'propose', validee: 'en-cours', refusee: 'refuse', remplacee: 'remplacee' };
+const SRV_ACCESS = { 'read-only': 'lecture', 'docs-only': 'docs', write: 'ecriture' };
+const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
+
+function srvSaved() { try { return JSON.parse(localStorage.getItem(SRV_UI) || '{}') || {}; } catch (e) { return {}; } }
+/** Préférences d'affichage et état de l'interface : seules données gardées dans le navigateur en mode serveur. */
+function srvSaveUi() {
+  try {
+    const saved = srvSaved(), me = me_();
+    const prefs = Object.assign({}, saved.prefs || {}, me ? { [me.id]: me.prefs } : {});
+    localStorage.setItem(SRV_UI, JSON.stringify({ ui: store.ui, prefs }));
+  } catch (e) { /* stockage indisponible */ }
+}
+/** Données vides du mode serveur : rien de la démo, sauf les personas du pack pour l'écran de connexion. */
+function srvSeed() {
+  const s = seed();
+  Object.assign(s, { users: [], projects: [], sujets: [], notifs: [], tasks: [], plans: {}, threads: {}, machines: [], activity: {}, drafts: {}, git: {}, session: null });
+  const ui = srvSaved().ui;
+  if (ui) Object.assign(s.ui, ui);
+  Object.assign(s.ui, { directSeed: 1, sujetSeed: 1, runnerSeed: 1, richSeed: 1, project: s.ui.project || {}, explore: s.ui.explore || {}, viewer: s.ui.viewer || {}, home: s.ui.home || {}, thread: s.ui.thread || {}, recentCmds: s.ui.recentCmds || {} });
+  return s;
+}
+function srvReset() {
+  const s = srvSeed();
+  Object.keys(store).forEach(k => delete store[k]);
+  Object.assign(store, s);
+  Object.assign(SRV, { tasks: {}, lots: {}, plans: {}, machines: [] });
+}
+
+// ---- correspondances serveur -> prototype ----
+function srvUser(x, i = 0) {
+  const prev = store.users.find(u => u.id === x.id);
+  const [first, ...rest] = String(x.name || x.email || '?').split(' ');
+  return Object.assign(prev || {}, {
+    id: x.id, name: x.name, first, last: rest.join(' '), email: x.email || prev?.email || '', username: String(x.email || x.name).split('@')[0].toLowerCase(),
+    role: x.role, status: !x.status || x.status === 'actif' ? 'actif' : 'suspendu', methods: ['mdp'], seen: prev?.seen || '—',
+    grad: prev?.grad || GRAD[i % GRAD.length], prefs: prev?.prefs || srvSaved().prefs?.[x.id] || defPrefs(), avatar: prev?.avatar || { kind: 'initiales' },
+  });
+}
+function srvProject(x) {
+  return { id: x.id, name: x.name, desc: '', owner: x.supervisor_id, members: x.members || [], personas: x.personas || [], status: x.status, repo: x.repo_url, branch: x.main_branch, created: x.created_at };
+}
+function srvPersona(x) {
+  const prev = store.personas.find(p => p.id === x.id) || D.personas.find(p => p.id === x.id) || {};
+  const roleKey = String(x.prompt || '').replace(/^prompts\//, '').replace(/\.md$/, '') || slug(x.role || '');
+  return Object.assign({}, prev, {
+    id: x.id, prenom: x.name, role: cap(x.role || prev.role || ''), roleKey, aliases: x.aliases || [], engine: x.provider, model: x.model || prev.model || '',
+    effort: x.effort, min: x.effort_bounds?.[0] || prev.min, max: x.effort_bounds?.[1] || prev.max, access: SRV_ACCESS[x.access] || prev.access, paths: x.paths || [],
+    reviewer: x.review_by || '', budget: { tok: x.budget?.tokens_per_day, usdDay: x.budget?.usd_equiv_per_day, usdTask: x.budget?.usd_equiv_per_task },
+    icon: x.icone?.id || prev.icon || 'robot', color: x.icone?.couleur || prev.color || 'cyan', status: x.status === 'archived' ? 'archived' : 'active', version: x.version,
+  });
+}
+function srvSujet(x) {
+  const prev = store.sujets.find(s => s.id === x.id);
+  return Object.assign(prev || { history: [] }, {
+    id: x.id, project: x.project_id, titre: x.title, desc: x.description || '', prio: x.priority, assignee: x.assignee_id, by: x.created_by, created: x.created_at,
+    closed: x.closed_at || undefined, abandoned: x.abandoned_at || undefined, thread: x.cadrage_thread_id, lots: [],
+    srv: { state: x.state, waiting: !!x.waiting, last: x.last_activity || x.updated_at || x.created_at },
+  });
+}
+function srvNotif(n) {
+  const uid = n.user_id, l = n.link || {};
+  return { id: n.id, at: n.created_at, level: n.level, title: n.title, text: n.text, hash: l.screen || 'accueil', tab: l.tab, project: n.project_id, sujet: l.sujet_id, task: l.task_id,
+    srvThread: l.thread_id, read: n.read_at ? { [uid]: true } : {}, audience: uid, srv: true };
+}
+function srvUpsert(list, item, key = 'id') { const i = list.findIndex(x => x[key] === item[key]); if (i < 0) list.push(item); else list[i] = item; return item; }
+
+// ---- données dérivées des sujets (accueil) ----
+function srvTasksOf(s) {
+  const lots = new Set(Object.values(SRV.lots).filter(l => l.sujet_id === s.id).map(l => l.id));
+  return Object.values(SRV.tasks).filter(t => lots.has(t.lot_id)).map(t => ({ id: t.id, titre: t.title, persona: t.assignee, status: SRV_TASK[t.status] || 'a-faire', code: t.code }));
+}
+function srvSujetInfo(s) {
+  const ts = srvTasksOf(s).filter(t => t.status !== 'annule');
+  const pending = Object.values(SRV.plans).find(p => p.sujet_id === s.id && p.status === 'proposee') || null;
+  return { state: s.srv.state, total: ts.length, done: ts.filter(t => t.status === 'fait').length, open: ts.filter(t => ['a-faire', 'en-cours', 'revue'].includes(t.status)).length,
+    pending, waiting: s.srv.state === 'cadrage' && s.srv.waiting && !pending, lastAt: s.srv.last };
+}
+
+// ---- connexion, chargement, événements ----
+async function srvLoadProject(id) {
+  const [d, plans, board] = await Promise.all([SRVX.api(`/projects/${id}`), SRVX.api(`/projects/${id}/plans`), SRVX.api(`/projects/${id}/tasks`)]);
+  d.people.forEach((p, i) => { if (!store.users.some(u => u.id === p.id && u.email)) srvUpsert(store.users, srvUser(p, store.users.length + i)); });
+  srvUpsert(store.projects, srvProject(d.project));
+  for (const p of plans.plans) SRV.plans[p.id] = p;
+  for (const l of board.lots) SRV.lots[l.id] = l;
+  for (const t of board.tasks) SRV.tasks[t.id] = t;
+}
+/** Charge tout ce que les écrans branchés montrent. `quiet` : rechargement après une reconnexion. */
+async function srvHydrate(quiet = false) {
+  if (!quiet) SRV.loading = true;
+  try {
+    const me = (await SRVX.api('/auth/me')).user;
+    srvUpsert(store.users, srvUser(me));
+    const [projects, personas, sujets, notes, machines, users] = await Promise.all([
+      SRVX.api('/projects'), SRVX.api('/personas?archived=1'), SRVX.api('/sujets?assignee=all&state=tous'), SRVX.api('/notifications'), SRVX.api('/machines'),
+      me.role === 'admin' ? SRVX.api('/users') : Promise.resolve({ users: [] }),
+    ]);
+    users.users.forEach((u, i) => srvUpsert(store.users, srvUser(u, i)));
+    store.personas.splice(0, store.personas.length, ...personas.personas.map(srvPersona));
+    store.projects.splice(0, store.projects.length, ...projects.projects.map(srvProject));
+    Object.assign(SRV, { tasks: {}, lots: {}, plans: {} });
+    await Promise.all(projects.projects.map(p => srvLoadProject(p.id)));
+    store.sujets.splice(0, store.sujets.length, ...sujets.sujets.map(srvSujet));
+    store.notifs.splice(0, store.notifs.length, ...notes.notifications.map(srvNotif));
+    SRV.machines = machines.machines;
+    store.session = me.id;
+    SRV.error = '';
+  } catch (e) {
+    if (e.status === 401) return srvSignedOut('Session expirée : reconnecte-toi.');
+    SRV.error = e.message;
+    if (!quiet) throw e;
+  } finally {
+    SRV.loading = false;
+  }
+}
+async function srvLogin(email, password) {
+  const r = await SRVX.api('/auth/login', { body: { email, password }, anonymous: true });
+  SRVX.setToken(r.token);
+  await srvHydrate();
+  SRVX.connect();
+  toast(`Bienvenue, ${r.user.name.split(' ')[0]}.`);
+  if (!SRV_WIRED.includes(location.hash.slice(1))) location.hash = 'accueil';
+}
+async function srvSetup(f) {
+  await SRVX.api('/setup', { body: { email: f.email, name: f.name, password: f.pwd }, anonymous: true });
+  SRV.info.setup_required = false;
+  await srvLogin(f.email, f.pwd);
+}
+/** Fin de session locale : jeton oublié, données vidées, retour à l'écran de connexion. */
+function srvSignedOut(message) {
+  const had = !!SRVX.token || !!store.session;
+  SRVX.disconnect();
+  SRVX.setToken(null);
+  srvReset();
+  srvWasLive = false;
+  if (message && had) { SRV.error = message; toast(message, 'warn'); }
+}
+async function srvLogout() {
+  try { await SRVX.api('/auth/logout', { body: {} }); } catch (e) { /* jeton déjà invalide */ }
+  srvSignedOut('');
+}
+let srvWasLive = false;
+function srvEvent(ev) {
+  const me = me_();
+  switch (ev.type) {
+    case 'hello':
+      // Après une coupure, des événements ont pu se perdre : on recharge.
+      if (srvWasLive) srvHydrate(true);
+      srvWasLive = true;
+      break;
+    case 'sujet.updated': srvUpsert(store.sujets, srvSujet(ev.sujet)); break;
+    case 'project.updated':
+      if (store.projects.some(p => p.id === ev.project.id) || ev.project.members?.includes(me?.id) || ev.project.supervisor_id === me?.id || me?.role === 'admin') srvLoadProject(ev.project.id).catch(() => {});
+      break;
+    case 'project.deleted': { const i = store.projects.findIndex(p => p.id === ev.project_id); if (i >= 0) store.projects.splice(i, 1); break; }
+    case 'plan.updated': SRV.plans[ev.plan.id] = ev.plan; break;
+    case 'task.updated': SRV.tasks[ev.task.id] = ev.task; break;
+    case 'machine.updated': if (ev.machine) srvUpsert(SRV.machines, ev.machine, 'uuid'); break;
+    case 'persona.updated': srvUpsert(store.personas, srvPersona(ev.persona)); break;
+    case 'notification.created': {
+      if (store.notifs.some(n => n.id === ev.notification.id)) break;
+      const n = srvNotif(ev.notification);
+      store.notifs.unshift(n);
+      if (store.notifs.length > 200) store.notifs.length = 200;
+      // RG_35_04 : une alerte éphémère, sauf si le compte l'a coupée.
+      if (me?.prefs?.notifToast !== false) toast(n.title, n.level === 'bad' ? 'bad' : n.level === 'warn' ? 'warn' : n.level === 'good' ? 'good' : '');
+      break;
+    }
+    case 'notification.read':
+      for (const n of store.notifs) if (ev.ids === 'all' || ev.ids.includes(n.id)) n.read = { [me?.id]: true };
+      break;
+  }
+}
+/** Réponse du serveur à une action : message d'erreur montré tel quel. */
+async function srvTry(fn, ok) {
+  try { const r = await fn(); if (ok) toast(ok, 'good'); return r; }
+  catch (e) { toast(e.message, 'bad'); return null; }
+}
+async function srvPatchSujet(s, body, ok) {
+  const r = await srvTry(() => SRVX.api(`/sujets/${s.id}`, { method: 'PATCH', body }), ok);
+  if (r) srvUpsert(store.sujets, srvSujet(r.sujet));
+  return r;
+}
+async function srvHistory(s) {
+  try {
+    const r = await SRVX.api(`/sujets/${s.id}`);
+    srvUpsert(store.sujets, srvSujet(r.sujet));
+    s.history = r.history.map(h => ({ at: h.at, what: h.what.charAt(0).toLowerCase() + h.what.slice(1), by: h.by_id ? uName(h.by_id) : 'Cockpit' }));
+  } catch (e) { /* l'historique reste celui déjà affiché */ }
+}
 const clock = ref(Date.now());
 setInterval(() => (clock.value = Date.now()), 1000);
 
@@ -477,17 +680,20 @@ const pName = id => store.projects.find(x => x.id === id)?.name || id;
 function sujetKey(s) { return `${s.project}/${s.assignee}:${lead(s.project)?.id || 'camille'}#${s.id}`; }
 function sujetPlans(s) { return Object.values(store.plans).filter(pl => pl.sujet === s.id); }
 function sujetTasks(s) {
+  if (s.srv) return srvTasksOf(s);
   const lots = s.lots || [];
   return store.tasks.filter(t => t.project === s.project && lots.includes(t.lot))
     .concat(sujetPlans(s).filter(pl => !['propose', 'refuse'].includes(pl.status)).flatMap(pl => pl.tasks));
 }
 function sujetState(s) {
+  if (s.srv) return s.srv.state;
   if (s.closed) return 'clos';
   if (s.abandoned) return 'abandonne';
   if ((s.lots || []).length || sujetPlans(s).some(pl => ['en-cours', 'termine'].includes(pl.status))) return 'realisation';
   return s.thread && store.threads[s.thread]?.msgs.length ? 'cadrage' : 'a-cadrer';
 }
 function sujetInfo(s) {
+  if (s.srv) return srvSujetInfo(s);
   const ts = sujetTasks(s).filter(t => !['annule', 'ignoree'].includes(t.status));
   const pending = sujetPlans(s).find(pl => pl.status === 'propose') || null;
   const th = s.thread && store.threads[s.thread], last = th?.msgs[th.msgs.length - 1];
@@ -506,6 +712,10 @@ function assignables(pr, u = me_()) {
 }
 function logS(s, what, by = me_()?.name || 'Cockpit') { (s.history || (s.history = [])).push({ at: Date.now(), what, by }); }
 function createSujet(f, u = me_()) {
+  if (SRV.on) {
+    const body = { project_id: f.project, title: f.titre.trim().slice(0, 120), description: (f.desc || '').trim().slice(0, 1200), priority: f.prio, assignee_id: f.assignee || u.id };
+    return SRVX.api('/sujets', { body }).then(r => srvUpsert(store.sujets, srvSujet(r.sujet)));
+  }
   const pr = store.projects.find(p => p.id === f.project);
   const assignee = assignables(pr, u).some(x => x.id === f.assignee) ? f.assignee : u.id;
   const s = { id: 's-' + hex(3), project: f.project, titre: f.titre.trim().slice(0, 120), desc: (f.desc || '').trim().slice(0, 1200), prio: PRIO[f.prio] ? f.prio : 'normale', assignee, by: u.id, created: Date.now(), thread: null, lots: [], history: [] };
@@ -515,6 +725,7 @@ function createSujet(f, u = me_()) {
   return store.sujets[0];
 }
 function reassignSujet(s, to, u = me_()) {
+  if (SRV.on) return srvPatchSujet(s, { assignee_id: to }, `Sujet confié à ${uName(to)}.`);
   if (!canManage(store.projects.find(p => p.id === s.project), u) || to === s.assignee) return;
   const from = s.assignee; s.assignee = to; s.thread = null;
   logS(s, `réassigné de ${uName(from)} à ${uName(to)}`, u.name);
@@ -522,6 +733,17 @@ function reassignSujet(s, to, u = me_()) {
 }
 function openSujet(s) {
   const u = me_(); if (!u || s.assignee !== u.id) return false;
+  if (SRV.on) {
+    // RG_36_06 : le serveur ouvre (ou retrouve) le fil de cadrage, et la cheffe de projet reçoit le sujet.
+    setProject(s.project);
+    srvTry(() => SRVX.api(`/sujets/${s.id}/cadrage`, { body: {} })).then(r => {
+      if (!r) return;
+      s.thread = r.thread.id;
+      store.ui.srvCadrage = { sujet: s.id, titre: s.titre, thread: r.thread.id, started: !!r.started };
+      if (location.hash.slice(1) !== 'equipe') location.hash = 'equipe';
+    });
+    return true;
+  }
   const lp = lead(s.project);
   if (!lp) { toast('Aucune cheffe de projet active dans ce projet : un admin doit en activer une.', 'bad'); return false; }
   const st = sujetState(s);
@@ -583,6 +805,7 @@ function notify(n) {
 }
 function forMe(n, u = me_()) {
   if (!u) return false;
+  if (n.srv) return n.audience === u.id;
   const a = n.audience || 'all';
   return a === 'all' || a === u.id || (a === 'admins' && u.role === 'admin') || (a.startsWith('project:') && visibleProjects(u).some(p => p.id === a.slice(8)));
 }
@@ -778,7 +1001,9 @@ const app = createApp({
     const me = computed(() => store.users.find(u => u.id === store.session));
     const isAdmin = computed(() => me.value?.role === 'admin');
     const ADMIN = ['personas', 'persona', 'machines', 'acces', 'releases'];
-    const view = computed(() => (ADMIN.includes(route.value) && !isAdmin.value ? 'interdit' : ['accueil', 'projets', 'projet', 'equipe', 'taches', 'consommation', 'personas', 'persona', 'machines', 'releases', 'acces', 'compte'].includes(route.value) ? route.value : 'accueil'));
+    const view0 = computed(() => (ADMIN.includes(route.value) && !isAdmin.value ? 'interdit' : ['accueil', 'projets', 'projet', 'equipe', 'taches', 'consommation', 'personas', 'persona', 'machines', 'releases', 'acces', 'compte'].includes(route.value) ? route.value : 'accueil'));
+    // Mode serveur : un écran pas encore branché attend la suite du lot W.
+    const view = computed(() => (SRV.on && view0.value !== 'interdit' && !SRV_WIRED.includes(view0.value) ? 'attente' : view0.value));
     const mq = matchMedia('(prefers-color-scheme: light)'); const sysLight = ref(mq.matches); mq.addEventListener?.('change', e => (sysLight.value = e.matches));
     const hostTheme = ref(document.documentElement.dataset.theme || '');
     new MutationObserver(() => (hostTheme.value = document.documentElement.dataset.theme || '')).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
@@ -789,7 +1014,7 @@ const app = createApp({
     watch(() => me.value?.prefs?.lang, l => { document.documentElement.lang = l || 'fr'; }, { immediate: true });
     const crumbs = { accueil: ['', 'Accueil'], projets: ['', 'Projets'], projet: ['Projets › ', 'Projet'], equipe: ['', 'Équipe'], personas: ['Configuration › ', 'Personas'], persona: ['Configuration › Personas › ', 'Éditeur'], machines: ['', 'Machines'], acces: ['Configuration › ', 'Utilisateurs et accès'], compte: ['', 'Mon compte'], taches: ['', 'Tâches'], consommation: ['', 'Consommation'], releases: ['Configuration › ', 'Releases des runners'], interdit: ['', 'Accès refusé'] };
     const meter = computed(() => store.usage);
-    function logout() { store.session = null; userMenu.value = false; notifOpen.value = false; }
+    function logout() { userMenu.value = false; notifOpen.value = false; if (SRV.on) { srvLogout(); return; } store.session = null; }
     const notifOpen = ref(false), nTab = ref('toutes');
     // Thème d'affichage depuis la barre du haut : même préférence que dans Mon compte (RG_18).
     const UI_MODES = [{ id: 'clair', label: 'Clair', icon: 'sun' }, { id: 'sombre', label: 'Sombre', icon: 'moon' }, { id: 'systeme', label: 'Système', icon: 'monitor' }];
@@ -812,8 +1037,15 @@ const app = createApp({
     const myNotifs = computed(() => (store.notifs || []).filter(n => forMe(n, me.value)));
     const unreadN = computed(() => myNotifs.value.filter(n => !n.read?.[me.value?.id]).length);
     const shownNotifs = computed(() => myNotifs.value.filter(n => nTab.value === 'toutes' || !n.read?.[me.value.id]).slice(0, 40));
-    function readAll() { myNotifs.value.forEach(n => { n.read = n.read || {}; n.read[me.value.id] = true; }); }
+    function readAll() {
+      myNotifs.value.forEach(n => { n.read = n.read || {}; n.read[me.value.id] = true; });
+      if (SRV.on) srvTry(() => SRVX.api('/notifications/read-all', { body: {} }));
+    }
     function openNotif(n) {
+      // RG_35_03 : lue, puis ouverture de son projet, de son écran et de ce qu'elle désigne.
+      if (SRV.on && !n.read?.[me.value.id]) SRVX.api(`/notifications/${n.id}/read`, { body: {} }).catch(() => {});
+      if (n.sujet) store.ui.openSujet = n.sujet;
+      if (n.task) store.ui.openTask = n.task;
       n.read = n.read || {}; n.read[me.value.id] = true; notifOpen.value = false;
       if (n.project && visibleProjects(me.value).some(p => p.id === n.project)) setProject(n.project);
       if (n.thread) store.ui.thread[me.value.id] = n.thread;
@@ -875,9 +1107,9 @@ const app = createApp({
       // Compte
       if (pwa.manifest && !pwa.standalone) add('Compte', 'install', 'Installer l’application', 'install', installApp, { kw: 'pwa bureau' });
       add('Compte', 'about', 'À propos', 'info', () => { aboutOpen.value = true; }, { kw: 'version aide' });
-      for (const x of store.users.filter(y => y.status === 'actif' && y.id !== u.id)) add('Compte', 'as-' + x.id, `Se connecter en tant que ${x.name}`, 'personas', () => switchTo(x), { hint: 'démo', kw: 'changer de compte ' + ROLES[x.role] });
+      if (!SRV.on) for (const x of store.users.filter(y => y.status === 'actif' && y.id !== u.id)) add('Compte', 'as-' + x.id, `Se connecter en tant que ${x.name}`, 'personas', () => switchTo(x), { hint: 'démo', kw: 'changer de compte ' + ROLES[x.role] });
       add('Compte', 'logout', 'Se déconnecter', 'logout', logout, { kw: 'quitter sortir' });
-      add('Démo', 'reset', 'Réinitialiser la démo', 'reset', resetDemo, { kw: 'remise à zéro données' });
+      if (!SRV.on) add('Démo', 'reset', 'Réinitialiser la démo', 'reset', resetDemo, { kw: 'remise à zéro données' });
       return c;
     });
     // Recherche approximative : chaque mot doit apparaître (sans accents) ; un début de mot ou le libellé pèsent plus ;
@@ -956,7 +1188,9 @@ const app = createApp({
       dialog.value = { title: 'Réinitialiser la démo', text: 'Toutes les données de ce prototype dans ce navigateur reviennent à la configuration par défaut : personas, fils, machines et comptes.', ok: 'Réinitialiser', danger: true,
         run: () => { Object.keys(runs).forEach(k => runs[k].ctrl?.abort()); const s = seed(); Object.keys(store).forEach(k => delete store[k]); Object.assign(store, s); migrate(); toast('Démo réinitialisée.', 'good'); } };
     }
-    const openTasks = computed(() => allTasks().filter(w => ['a-faire', 'en-cours', 'revue'].includes(w.t.status)).length);
+    const openTasks = computed(() => (SRV.on
+      ? Object.values(SRV.tasks).filter(t => t.project_id === curProjId() && ['a-faire', 'prete', 'en-cours', 'en-revue'].includes(t.status)).length
+      : allTasks().filter(w => ['a-faire', 'en-cours', 'revue'].includes(w.t.status)).length));
     const lot = computed(() => {
       const ts = allTasks().map(w => w); const open = ts.find(w => ['en-cours', 'revue', 'a-faire'].includes(w.t.status)); const name = open?.lot || ts[0]?.lot;
       const of = ts.filter(w => w.lot === name && w.t.status !== 'annule');
@@ -978,7 +1212,7 @@ const app = createApp({
       if (v === 'compte') return rg(screenUi.compteSec);
       return SCREEN_RG[v] ? rg(SCREEN_RG[v]) : '';
     });
-    return { palette, paletteKey, paletteGroups, shown, openPalette, closePalette, runCmd, paletteKeyDown, UI_MODES, modeOpen, uiMode, modeTitle, toggleModes, setUiMode, modeKey, uiTheme, pwa, installApp, applyUpdate, installHelp, aboutOpen, runnerCard, screenCode, mySujets, notifOpen, nTab, unreadN, shownNotifs, readAll, openNotif, projLabel, relTime, projs, curProj, projName, needsProj, setProject, openTasks, lot, lateMachines, store, route, go, drawer, userMenu, dialog, me, isAdmin, view, crumbs, meter, logout, switchTo, resetDemo, toasts, ai, SVG, LOGO, fmtTok, fmtDur, active };
+    return { palette, paletteKey, paletteGroups, shown, openPalette, closePalette, runCmd, paletteKeyDown, UI_MODES, modeOpen, uiMode, modeTitle, toggleModes, setUiMode, modeKey, uiTheme, pwa, installApp, applyUpdate, installHelp, aboutOpen, runnerCard, screenCode, mySujets, notifOpen, nTab, unreadN, shownNotifs, readAll, openNotif, projLabel, relTime, projs, curProj, projName, needsProj, setProject, openTasks, lot, lateMachines, store, route, go, drawer, userMenu, dialog, me, isAdmin, view, view0, crumbs, meter, logout, switchTo, resetDemo, toasts, ai, SVG, LOGO, fmtTok, fmtDur, active, SRV };
   },
   template: `
 <login-screen v-if="!me"/>
@@ -987,23 +1221,29 @@ const app = createApp({
     <div class="brand"><span v-html="LOGO"></span><div><b>STT Cockpit</b><small>Projet STT</small></div></div>
     <nav class="nav">
       <div class="nav-title">Pilotage</div>
-      <a href="#accueil" :class="{on: view==='accueil'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.home"></svg>Accueil<span class="count" v-if="mySujets">{{ mySujets }}</span></a>
-      <a href="#projets" :class="{on: view==='projets' || view==='projet'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.folder"></svg>Projets<span class="count">{{ projs.length }}</span></a>
-      <a href="#equipe" :class="{on: view==='equipe'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.team"></svg>Équipe</a>
-      <a href="#taches" :class="{on: view==='taches'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.tasks"></svg>Tâches<span class="count">{{ openTasks }}</span></a>
-      <a href="#consommation" :class="{on: view==='consommation'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.usage"></svg>Consommation</a>
-      <a v-if="isAdmin" href="#machines" :class="{on: view==='machines'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.machines"></svg>Machines<span class="count">{{ store.machines.length }}</span></a>
+      <a href="#accueil" :class="{on: view0==='accueil'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.home"></svg>Accueil<span class="count" v-if="mySujets">{{ mySujets }}</span></a>
+      <a href="#projets" :class="{on: view0==='projets' || view0==='projet'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.folder"></svg>Projets<span class="count">{{ projs.length }}</span></a>
+      <a href="#equipe" :class="{on: view0==='equipe'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.team"></svg>Équipe</a>
+      <a href="#taches" :class="{on: view0==='taches'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.tasks"></svg>Tâches<span class="count">{{ openTasks }}</span></a>
+      <a href="#consommation" :class="{on: view0==='consommation'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.usage"></svg>Consommation</a>
+      <a v-if="isAdmin" href="#machines" :class="{on: view0==='machines'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.machines"></svg>Machines<span class="count">{{ store.machines.length }}</span></a>
       <template v-if="isAdmin">
         <div class="nav-title">Configuration</div>
-        <a href="#personas" :class="{on: view==='personas' || view==='persona'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.personas"></svg>Personas<span class="count">{{ active().length }}</span></a>
-        <a href="#releases" :class="{on: view==='releases'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.release"></svg>Releases des runners<span class="count" v-if="lateMachines" style="color:var(--warn)">{{ lateMachines }}</span></a>
-        <a href="#acces" :class="{on: view==='acces'}" style="order:0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.lock"></svg>Utilisateurs et accès<span class="count" v-if="store.users.some(u=>u.status==='demande')" style="color:var(--warn)">{{ store.users.filter(u=>u.status==='demande').length }}</span></a>
+        <a href="#personas" :class="{on: view0==='personas' || view0==='persona'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.personas"></svg>Personas<span class="count">{{ active().length }}</span></a>
+        <a href="#releases" :class="{on: view0==='releases'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.release"></svg>Releases des runners<span class="count" v-if="lateMachines" style="color:var(--warn)">{{ lateMachines }}</span></a>
+        <a href="#acces" :class="{on: view0==='acces'}" style="order:0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.lock"></svg>Utilisateurs et accès<span class="count" v-if="store.users.some(u=>u.status==='demande')" style="color:var(--warn)">{{ store.users.filter(u=>u.status==='demande').length }}</span></a>
       </template>
       <div class="nav-title">Compte</div>
-      <a href="#compte" :class="{on: view==='compte'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.personas"></svg>Mon compte</a>
+      <a href="#compte" :class="{on: view0==='compte'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.personas"></svg>Mon compte</a>
     </nav>
     <a class="lotbox" href="#taches" v-if="lot"><b>Lot {{ lot.name }}</b><span>{{ lot.done }} tâche{{ lot.done>1?'s':'' }} sur {{ lot.total }} terminée{{ lot.done>1?'s':'' }}</span><span class="bar"><i :style="{width: (lot.done/lot.total*100) + '%'}"></i></span></a>
-    <div class="foot">
+    <div v-if="SRV.on" class="foot">
+      <b>Serveur</b>
+      <span class="mono">{{ SRV.info.name }} {{ SRV.info.version }}</span>
+      <span class="srv-live" :class="SRV.live"><span class="dot"></span>{{ SRV.live==='en-ligne' ? 'en direct' : SRV.live==='reconnexion' ? 'reconnexion…' : SRV.live==='connexion' ? 'connexion…' : 'hors connexion' }}</span>
+      <span class="help" style="margin:0">Branchés : connexion, accueil, notifications. Les autres écrans suivent dans le lot W.</span>
+    </div>
+    <div v-else class="foot">
       <b>Prototype</b>
       <span>Données de démonstration gardées dans ce navigateur.</span>
       <span class="label" style="margin:2px 0 0">Réponses des personas</span>
@@ -1022,8 +1262,8 @@ const app = createApp({
       <button class="btn icon ghost burger" aria-label="Menu" @click="drawer=!drawer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" v-html="SVG.menu"></svg></button>
       <label class="proj-pick" v-if="projs.length"><span class="sr">Projet courant</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.folder"></svg>
         <select :value="curProj" @change="setProject($event.target.value)" aria-label="Projet courant"><option v-for="p in projs" :key="p.id" :value="p.id">{{ p.name }}</option></select></label>
-      <div class="crumb">{{ crumbs[view][0] }}<b>{{ view==='projet' ? projName : crumbs[view][1] }}</b></div>
-      <div class="meter" title="Totaux de l’équipe aujourd’hui"><span>Aujourd’hui</span><span><b>{{ fmtTok(meter.tokens) }}</b> tokens</span><span><b>{{ fmtDur(meter.machineMs) }}</b> machine</span><span><b>{{ fmtDur(meter.humanMs) }}</b> humain</span></div>
+      <div class="crumb">{{ crumbs[view0][0] }}<b>{{ view0==='projet' ? projName : crumbs[view0][1] }}</b></div>
+      <div v-if="!SRV.on" class="meter" title="Totaux de l’équipe aujourd’hui"><span>Aujourd’hui</span><span><b>{{ fmtTok(meter.tokens) }}</b> tokens</span><span><b>{{ fmtDur(meter.machineMs) }}</b> machine</span><span><b>{{ fmtDur(meter.humanMs) }}</b> humain</span></div>
       <div class="row nw claude-tools" style="margin-left:auto;gap:6px"><claude-people></claude-people><claude-comment></claude-comment><claude-share></claude-share></div>
       <button class="btn ghost cmdk-btn" @click.stop="openPalette" :title="'Toutes les commandes (' + paletteKey + ')'" :aria-label="'Toutes les commandes, raccourci ' + paletteKey" aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" v-html="SVG.search"></svg><span class="cmdk-label">Commandes</span><kbd>{{ paletteKey }}</kbd></button>
       <div class="menu-wrap">
@@ -1058,9 +1298,9 @@ const app = createApp({
           <button role="menuitem" @click="userMenu=false; go('compte')"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.personas"></svg>Mon compte</button>
           <button v-if="pwa.manifest && !pwa.standalone" role="menuitem" @click="userMenu=false; installApp()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.install"></svg>Installer l’application</button>
           <button role="menuitem" @click="userMenu=false; aboutOpen=true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.info"></svg>À propos</button>
-          <div class="sep"></div>
-          <div class="mh">Changer de compte (démo)</div>
-          <button v-for="u in store.users.filter(x => x.status==='actif' && x.id!==me.id)" :key="u.id" role="menuitem" @click="switchTo(u)"><user-av :u="u" sm/>{{ u.name }}<span class="badge" :class="roleCls(u.role)" style="margin-left:auto">{{ ROLES[u.role] }}</span></button>
+          <template v-if="!SRV.on"><div class="sep"></div>
+          <div class="mh">Changer de compte (démo)</div></template>
+          <button v-for="u in (SRV.on ? [] : store.users.filter(x => x.status==='actif' && x.id!==me.id))" :key="u.id" role="menuitem" @click="switchTo(u)"><user-av :u="u" sm/>{{ u.name }}<span class="badge" :class="roleCls(u.role)" style="margin-left:auto">{{ ROLES[u.role] }}</span></button>
           <div class="sep"></div>
           <button role="menuitem" @click="logout"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.logout"></svg>Se déconnecter</button>
         </div>
@@ -1068,6 +1308,7 @@ const app = createApp({
     </header>
     <div class="content" :class="{fill: view==='equipe'}" @click="userMenu=false; notifOpen=false; modeOpen=false">
       <div v-if="needsProj" class="card pad forbidden"><h1 class="h1">Aucun projet pour toi</h1><p class="sub">Toute l’activité de l’équipe se passe dans un projet. Un superviseur ou un admin doit t’ajouter comme membre d’un projet actif.</p><p><a class="btn" href="#projets">Voir les projets</a></p></div>
+      <srv-pending v-else-if="view==='attente'" :route="view0"/>
       <home-view v-else-if="view==='accueil'" :key="'home-' + me.id"/>
       <team-view v-else-if="view==='equipe'" :key="curProj"/>
       <projects-view v-else-if="view==='projets'"/>
@@ -1167,10 +1408,32 @@ app.component('login-screen', {
     const strength = computed(() => pwdStrength(reg.pwd, [reg.email.split('@')[0], ...reg.name.split(' ')]));
     const crew = computed(() => active());
     function enter(u) { store.session = u.id; u.seen = 'à l’instant'; toast(`Bienvenue, ${u.name.split(' ')[0]}.`); location.hash = 'accueil'; }
+    // Mode serveur : vrai compte, et premier compte admin si le serveur n'en a aucun (lot W).
+    const busy = ref(false), host = location.host;
+    const setup = reactive({ name: '', email: '', pwd: '', pwd2: '' }), setupErr = ref('');
+    const setupStrength = computed(() => pwdStrength(setup.pwd, [setup.email.split('@')[0], ...setup.name.split(' ')]));
+    if (SRV.on && SRV.info?.setup_required) mode.value = 'setup';
+    async function submitSetup() {
+      setupErr.value = '';
+      const e = setup.email.trim().toLowerCase(), n = setup.name.trim().replace(/\s+/g, ' ');
+      if (n.length < 2 || n.length > 60) return (setupErr.value = 'Nom : 2 à 60 caractères.');
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) || e.length > 254) return (setupErr.value = 'Adresse e-mail invalide.');
+      if (setup.pwd.length < 12 || setupStrength.value.grade < 2) return (setupErr.value = 'Mot de passe : 12 caractères au moins, niveau « Moyen » ou mieux.');
+      if (setup.pwd2 !== setup.pwd) return (setupErr.value = 'Les deux mots de passe diffèrent.');
+      busy.value = true;
+      try { await srvSetup({ name: n, email: e, pwd: setup.pwd }); } catch (x) { setupErr.value = x.message; } finally { busy.value = false; }
+    }
     async function submit() {
       err.value = '';
       const e = email.value.trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) || e.length > 254) return (err.value = 'Adresse e-mail invalide.');
+      if (SRV.on) {
+        busy.value = true;
+        try { await srvLogin(e, pwd.value); pwd.value = ''; }
+        catch (x) { err.value = x.status === 401 ? 'Identifiant ou mot de passe incorrect.' : x.message; }
+        finally { busy.value = false; }
+        return;
+      }
       const u = store.users.find(x => x.email === e);
       const okPwd = u && (u.pwHash ? (await hashPwd(e, pwd.value)) === u.pwHash : pwd.value === 'demo');
       if (!u || !okPwd) return (err.value = 'Identifiant ou mot de passe incorrect.');
@@ -1215,7 +1478,7 @@ app.component('login-screen', {
       catch (e) { /* sans WebGL : le fond dégradé reste */ }
     });
     onBeforeUnmount(() => { gone = true; planet?.dispose(); });
-    return { pwa, installApp, sky, store, email, pwd, err, submit, sso, enter, crew, LOGO, SVG, mode, reg, regErr, register, done, ssoRegister, strength, GRADES };
+    return { pwa, installApp, sky, store, email, pwd, err, submit, sso, enter, crew, LOGO, SVG, mode, reg, regErr, register, done, ssoRegister, strength, GRADES, SRV, busy, host, setup, setupErr, setupStrength, submitSetup };
   },
   template: `<div class="login">
   <section class="hero">
@@ -1231,18 +1494,31 @@ app.component('login-screen', {
       <div><label class="label" for="lg-email">Adresse e-mail</label><input id="lg-email" class="input" :class="{bad: err}" type="email" autocomplete="username" v-model="email" placeholder="prenom.nom@exemple.fr"></div>
       <div><label class="label" for="lg-pwd">Mot de passe</label><input id="lg-pwd" class="input" :class="{bad: err}" type="password" autocomplete="current-password" v-model="pwd"></div>
       <div v-if="err" class="err" role="alert" style="margin:0">{{ err }}</div>
-      <button class="btn primary" type="submit">Se connecter</button>
-      <template v-if="store.auth.google.on || store.auth.github.on">
+      <div v-else-if="SRV.on && SRV.error" class="help warn" role="status" style="margin:0">{{ SRV.error }}</div>
+      <button class="btn primary" type="submit" :disabled="busy">{{ busy ? 'Connexion…' : 'Se connecter' }}</button>
+      <div v-if="SRV.on" class="demo"><span>Serveur <span class="mono">{{ host }}</span> · version {{ SRV.info.version }}. Pas de compte ? Demande-le à un admin du cockpit.</span></div>
+      <template v-if="!SRV.on && (store.auth.google.on || store.auth.github.on)">
         <div class="or">ou</div>
         <button v-if="store.auth.google.on" type="button" class="btn sso" @click="sso('google')"><span class="lt">G</span>Continuer avec Google</button>
         <button v-if="store.auth.github.on" type="button" class="btn sso" @click="sso('github')"><span class="lt" style="background:#2b3557;color:#e7ecff"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" v-html="SVG.branch"></svg></span>Continuer avec GitHub</button>
       </template>
-      <div class="demo">
+      <div v-if="!SRV.on" class="demo">
         <span>Prototype : comptes fictifs, mot de passe <span class="kbd">demo</span>. Aucune donnée ne quitte ce navigateur.</span>
         <div class="row"><button type="button" class="btn sm" @click="enter(store.users.find(u => u.role==='admin' && u.status==='actif'))">Entrer en admin</button><button type="button" class="btn sm" @click="enter(store.users.find(u => u.role==='superviseur' && u.status==='actif'))">Entrer en superviseur</button><button type="button" class="btn sm" @click="enter(store.users.find(u => u.role==='user' && u.status==='actif'))">Entrer en utilisateur</button></div>
       </div>
-      <div class="between" style="border-top:1px solid var(--border);padding-top:14px"><span class="muted">Pas encore de compte ?</span><button type="button" class="btn" @click="mode='register'">S’enregistrer</button></div>
+      <div v-if="!SRV.on" class="between" style="border-top:1px solid var(--border);padding-top:14px"><span class="muted">Pas encore de compte ?</span><button type="button" class="btn" @click="mode='register'">S’enregistrer</button></div>
       <button v-if="pwa.manifest && !pwa.standalone" type="button" class="btn ghost sm install-link" @click="installApp"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.install"></svg>Installer l’application</button>
+    </form>
+    <form v-else-if="mode==='setup'" class="form" @submit.prevent="submitSetup" novalidate>
+      <h2>Premier démarrage</h2>
+      <p class="help" style="margin:-6px 0 0">Ce serveur n’a encore aucun compte. Crée le premier : il aura le rôle Admin, et pourra créer les autres.</p>
+      <div><label class="label" for="su-name">Nom complet</label><input id="su-name" class="input" v-model="setup.name" autocomplete="name"></div>
+      <div><label class="label" for="su-email">Adresse e-mail</label><input id="su-email" class="input" type="email" v-model="setup.email" autocomplete="username" placeholder="prenom.nom@exemple.fr"></div>
+      <div><label class="label" for="su-pwd">Mot de passe</label><input id="su-pwd" class="input" type="password" v-model="setup.pwd" autocomplete="new-password"><pwd-meter :s="setupStrength"/></div>
+      <div><label class="label" for="su-pwd2">Confirmation</label><input id="su-pwd2" class="input" type="password" v-model="setup.pwd2" autocomplete="new-password"></div>
+      <div v-if="setupErr" class="err" role="alert" style="margin:0">{{ setupErr }}</div>
+      <button class="btn primary" type="submit" :disabled="busy">{{ busy ? 'Création…' : 'Créer le compte admin' }}</button>
+      <div class="demo"><span>Serveur <span class="mono">{{ host }}</span> · version {{ SRV.info.version }}.</span></div>
     </form>
     <form v-else-if="mode==='register'" class="form" @submit.prevent="register" novalidate>
       <h2>S’enregistrer</h2>
@@ -1385,12 +1661,12 @@ app.component('install-help', {
 app.component('about-box', {
   emits: ['close'],
   setup() {
-    const mode = pwa.standalone ? 'application installée' : pwa.manifest ? 'navigateur, installable' : 'artefact Claude';
-    return { LOGO, APP_VERSION, mode, pwa };
+    const mode = SRV.on ? `serveur ${location.host} · ${SRV.info.name} ${SRV.info.version}` : pwa.standalone ? 'application installée' : pwa.manifest ? 'navigateur, installable' : 'artefact Claude';
+    return { LOGO, APP_VERSION, mode, pwa, SRV };
   },
   template: `<modal-box title="À propos" @close="$emit('close')">
     <div class="row" style="gap:12px"><span class="about-logo" v-html="LOGO"></span><div><b style="font-size:16px">STT Cockpit</b><div class="muted" style="font-size:12.5px">Prototype du cockpit de pilotage des personas · version {{ APP_VERSION }}</div></div></div>
-    <p class="t2" style="margin:0">Une équipe de personas IA par projet : fils de discussion, plans et tâches, worktrees, consommation, runners et machines. Les données de démonstration restent sur cet appareil.</p>
+    <p class="t2" style="margin:0">Une équipe de personas IA par projet : fils de discussion, plans et tâches, worktrees, consommation, runners et machines. {{ SRV.on ? 'Les données viennent du serveur ; seules tes préférences d’affichage restent sur cet appareil.' : 'Les données de démonstration restent sur cet appareil.' }}</p>
     <div class="sj-kv"><div><span class="label">Mode</span>{{ mode }}</div><div><span class="label">Réseau</span>{{ pwa.online ? 'en ligne' : 'hors ligne' }}</div></div>
     <p class="help" style="margin:0">© 2026 Frédéric Delorme - McG Games Interactive</p>
     <template #foot><button class="btn primary" @click="$emit('close')">Fermer</button></template>
@@ -1430,6 +1706,26 @@ app.component('runner-card', {
     <p v-else class="t2" style="margin:0">Ce runner n’est plus dans le cockpit.</p>
     <template #foot><button v-if="isAdmin && m" class="btn" @click="manage">Gérer dans Machines</button><button class="btn primary" @click="$emit('close')">Fermer</button></template>
   </modal-box>`,
+});
+
+/* ---------- mode serveur : écran pas encore branché ---------- */
+app.component('srv-pending', {
+  props: { route: String },
+  setup(props) {
+    const NAMES = { projets: 'Projets', projet: 'Projet', equipe: 'Équipe', taches: 'Tâches', consommation: 'Consommation', personas: 'Personas', persona: 'Éditeur de persona', machines: 'Machines', releases: 'Releases des runners', acces: 'Utilisateurs et accès', compte: 'Mon compte' };
+    const name = computed(() => NAMES[props.route] || 'Cet écran');
+    const cad = computed(() => (props.route === 'equipe' ? store.ui.srvCadrage : null));
+    return { name, cad, LEAD: computed(() => lead()?.prenom || 'La cheffe de projet') };
+  },
+  template: `<div class="srv-wait">
+  <h1 class="h1">{{ name }}</h1>
+  <div v-if="cad" class="card pad srv-cad" role="status"><b>Cadrage ouvert : {{ cad.titre }}</b>
+    <p class="t2" style="margin:6px 0 0">{{ cad.started ? LEAD + ' a reçu le sujet et prépare ses questions sur le serveur.' : 'Ton fil de cadrage existe déjà sur le serveur.' }} Il s’affichera ici à la prochaine étape du lot W, qui branche les fils de l’équipe. La notification « Plan à valider » arrive dès qu’un plan est proposé.</p></div>
+  <div class="card pad">
+    <p class="t2" style="margin:0">Cet écran n’est pas encore branché sur le serveur. Le lot W branche l’interface écran par écran : la connexion, l’accueil et les notifications d’abord, puis les fils de l’équipe, les projets, les tâches et le reste. D’ici là, la démo du prototype, ouverte hors serveur, le montre avec des données fictives.</p>
+    <p style="margin:14px 0 0"><a class="btn" href="#accueil">Revenir à l’accueil</a></p>
+  </div>
+</div>`,
 });
 
 app.component('home-view', {
@@ -1481,7 +1777,9 @@ app.component('home-view', {
     }
     const detail = ref(null), creating = ref(null), reassignTo = ref('');
     function open(r) { if (mine(r) && !['clos', 'abandonne'].includes(r.i.state)) openSujet(r.s); else show(r.s); }
-    function show(x) { detail.value = x; reassignTo.value = x.assignee; }
+    function show(x) { detail.value = x; reassignTo.value = x.assignee; if (x.srv) srvHistory(x); }
+    // Notification d'un sujet (RG_35_03) : son détail s'ouvre.
+    watch(() => store.ui.openSujet, id => { const x = id && store.sujets.find(y => y.id === id); if (x) { store.ui.openSujet = null; show(x); } }, { immediate: true });
     const dInfo = computed(() => detail.value && sujetInfo(detail.value));
     const dTasks = computed(() => detail.value ? sujetTasks(detail.value).slice(0, 8) : []);
     const dPr = computed(() => detail.value && store.projects.find(p => p.id === detail.value.project));
@@ -1492,9 +1790,19 @@ app.component('home-view', {
     const dialog = ref(null);
     function goThread() { const x = detail.value; detail.value = null; openSujet(x); }
     function goKanban() { setProject(detail.value.project); detail.value = null; location.hash = 'taches'; }
-    function reassign() { reassignSujet(detail.value, reassignTo.value, u); toast(`Sujet confié à ${uName(reassignTo.value)}.`, 'good'); }
+    function reassign() {
+      if (SRV.on) return srvPatchSujet(detail.value, { assignee_id: reassignTo.value }, `Sujet confié à ${uName(reassignTo.value)}.`).then(r => r && srvHistory(detail.value));
+      reassignSujet(detail.value, reassignTo.value, u); toast(`Sujet confié à ${uName(reassignTo.value)}.`, 'good');
+    }
     function close_() {
       const x = detail.value, i = dInfo.value;
+      if (SRV.on) {
+        // RG_36_10 : le serveur compte les tâches ouvertes et demande confirmation.
+        const go = confirm => SRVX.api(`/sujets/${x.id}`, { method: 'PATCH', body: { action: 'close', ...(confirm ? { confirm: true } : {}) } })
+          .then(r => { srvUpsert(store.sujets, srvSujet(r.sujet)); toast('Sujet clos.', 'good'); detail.value = null; })
+          .catch(e => { if (e.code === 'confirm') dialog.value = { title: 'Clore le sujet', text: `${e.message} Elles restent dans le kanban, mais le sujet quitte l’accueil.`, ok: 'Clore quand même', run: () => go(true) }; else toast(e.message, 'bad'); });
+        return go(false);
+      }
       const run = () => { x.closed = Date.now(); logS(x, 'clos', u.name); toast('Sujet clos.', 'good'); detail.value = null; };
       if (i.open) dialog.value = { title: 'Clore le sujet', text: `${i.open} tâche${i.open > 1 ? 's' : ''} du sujet ne sont pas terminées. Elles restent dans le kanban, mais le sujet quitte l’accueil.`, ok: 'Clore quand même', run };
       else run();
@@ -1502,9 +1810,16 @@ app.component('home-view', {
     function abandon() {
       const x = detail.value;
       dialog.value = { title: 'Abandonner le sujet', text: 'Le sujet passe en « Abandonné » et quitte l’accueil. Son fil de cadrage et ses tâches éventuelles restent consultables.', ok: 'Abandonner', danger: true,
-        run: () => { x.abandoned = Date.now(); logS(x, 'abandonné', u.name); detail.value = null; toast('Sujet abandonné.'); } };
+        run: () => {
+          if (SRV.on) return srvPatchSujet(x, { action: 'abandon' }, 'Sujet abandonné.').then(r => { if (r) detail.value = null; });
+          x.abandoned = Date.now(); logS(x, 'abandonné', u.name); detail.value = null; toast('Sujet abandonné.');
+        } };
     }
-    function reopen() { const x = detail.value; delete x.closed; delete x.abandoned; logS(x, 'rouvert', u.name); toast('Sujet rouvert.', 'good'); }
+    function reopen() {
+      const x = detail.value;
+      if (SRV.on) return srvPatchSujet(x, { action: 'reopen' }, 'Sujet rouvert.').then(r => r && srvHistory(x));
+      delete x.closed; delete x.abandoned; logS(x, 'rouvert', u.name); toast('Sujet rouvert.', 'good');
+    }
     // création
     const nf = reactive({ project: '', titre: '', desc: '', prio: 'normale', assignee: u.id }), nErr = reactive({});
     function openNew() {
@@ -1522,10 +1837,12 @@ app.component('home-view', {
       if (!nPr.value) nErr.project = 'Choisis un projet.';
       if (nf.titre.trim().length < 4) nErr.titre = 'Donne un titre d’au moins 4 caractères.';
       if (Object.keys(nErr).length) return;
-      const x = createSujet(nf, u); creating.value = false;
-      if (x.assignee !== u.id) toast(`Sujet confié à ${uName(x.assignee)} : il ou elle est notifié.`, 'good');
-      else if (start) openSujet(x);
-      else toast('Sujet créé.', 'good');
+      Promise.resolve(createSujet(nf, u)).then(x => {
+        creating.value = false;
+        if (x.assignee !== u.id) toast(`Sujet confié à ${uName(x.assignee)} : il ou elle est notifié.`, 'good');
+        else if (start) openSujet(x);
+        else toast('Sujet créé.', 'good');
+      }).catch(e => { nErr.titre = e.message; });
     }
     const pct = r => r.i.total ? Math.round(r.i.done / r.i.total * 100) : 0;
     const user = id => store.users.find(x => x.id === id);
@@ -3354,6 +3671,8 @@ function myRunningTasks() {
 function traySnapshot() {
   const u = me_();
   if (!u) return { user: null, runners: [], tasks: [] };
+  // Mode serveur : les machines rattachées au compte ; les tâches viendront avec le branchement du kanban (lot W).
+  if (SRV.on) return { user: u.name, runners: SRV.machines.filter(m => m.owner_id === u.id).map(m => ({ id: m.uuid, name: m.name, online: !!m.online, busy: m.running || 0, slots: m.slots || 1 })), tasks: [] };
   return {
     user: u.name,
     runners: store.machines.filter(m => m.owner === u.id).map(m => ({ id: m.uuid, name: m.name, online: !!m.online, busy: machineLoad(m), slots: m.slots })),
@@ -3391,6 +3710,20 @@ function openFromTray(kind, id) {
 addEventListener('claude:export', e => e.detail?.setRows?.('table', store.personas.map(p => ({ Persona: p.prenom, Rôle: p.role, Moteur: ENGINES[p.engine].label + ' ' + p.model, Effort: `${p.effort} (${p.min} – ${p.max})`, Icône: D.icons[p.icon]?.label + ' · ' + D.colors[p.color]?.[0], État: p.status }))));
 app.config.compilerOptions.isCustomElement = tag => tag.startsWith('claude-');
 Object.assign(app.config.globalProperties, { ROLES, roleCls, teamOf, curProjId, canManage });
-document.getElementById('boot')?.remove();
-app.mount('#app');
+// Mode serveur (lot W) : détecté avant le montage ; une session gardée est reprise.
+(SRVX ? SRVX.ready : Promise.resolve(false)).then(async on => {
+  if (on) {
+    Object.assign(SRV, { on: true, info: SRVX.info });
+    srvReset();
+    SRVX.onEvent = srvEvent;
+    SRVX.onLive = v => { SRV.live = v; };
+    SRVX.onExpired = () => srvSignedOut('Session expirée : reconnecte-toi.');
+    if (SRVX.token) {
+      try { await srvHydrate(); SRVX.connect(); }
+      catch (e) { srvSignedOut(e.status === 401 ? 'Session expirée : reconnecte-toi.' : ''); SRV.error = e.message; }
+    }
+  }
+  document.getElementById('boot')?.remove();
+  app.mount('#app');
+});
 }

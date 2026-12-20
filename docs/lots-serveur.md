@@ -13,7 +13,7 @@ Décision du 2026-12-19 : étendre d'abord le serveur aux objets du prototype (p
 | D | Serveur embarqué dans l'application de bureau : Node en sidecar, écoute sur le réseau local, ouverture des ports demandée à l'OS, annonce mDNS (`stt-runner --discover`), TLS auto-signé épinglé (empreinte dans le jeton d'enrôlement), interface hors ligne (`web/vendor`) | RG_37_01 à 09 | fait (Linux vérifié ; Windows et macOS à vérifier) |
 | D2 | Mise à jour automatique de l'application : publications GitHub (`latest.json` par canal), paquets signés, installation quand on quitte l'application, copie de la base, signature Apple et Windows, instance unique | RG_37_10 à 14, RG_37_54 | fait (chaîne vérifiée sous Linux ; workflow à lancer une première fois avec les secrets) |
 | D3 | Icône de la barre d'état : état d'un coup d'œil (repos, tâches en cours, runner hors ligne), menu des runners de l'utilisateur et des runners sur ses tâches, ouverture de la tâche ou du runner, fermer = cacher, Quitter | RG_37_55 à 59 | fait (vérifié sous Linux avec un hôte StatusNotifier ; Windows et macOS par la CI) |
-| W | Branchement du prototype sur l'API, écran par écran (connexion, accueil et sujets, projets, fils, personas, machines, consommation, puis le reste au fil des lots) | — | à faire |
+| W | Branchement du prototype sur l'API, écran par écran : W1 connexion (premier compte admin, session reprise, déconnexion), accueil et sujets, notifications ; puis fils de l'équipe (W2), projets, tâches, personas, machines, consommation, comptes | — | en cours : W1 fait |
 
 Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTasks()`) sont branchés par S2 sur les tables `lots` et `tasks`.
 
@@ -51,6 +51,15 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 - **Fusion en attente** : sans machine qui a git, la fusion attend ; elle repart à la connexion d'un runner, y compris si la machine qui la faisait a disparu.
 - **Dépôts locaux** : `STT_ALLOW_FILE_REPOS=1` accepte `file:///…` pour les tests et le poste unique (serveur embarqué, lot D).
 - **Protocole v2** : un runner v1 est refusé avec la consigne de se mettre à jour.
+
+## Décisions prises en W1
+
+- **Deux modes, un seul fichier d'interface.** Servie par un serveur du cockpit (`/api/v1/info` répond), l'interface passe en mode serveur : vrais comptes, données de l'API, événements en direct. Ouverte ailleurs (fichier, artefact) ou avec `?demo` dans l'adresse, c'est la démo du prototype, inchangée. `web/server.js` porte le transport (jeton, requêtes, WebSocket et reconnexion), `web/app.js` le branchement.
+- **Rien du serveur n'est gardé dans le navigateur**, sauf le jeton de session et les préférences d'affichage (`stt-cockpit-serveur-v1`) ; la démo garde ses propres données sous sa clé. Après une coupure des événements en direct, l'interface recharge tout, car des événements ont pu se perdre.
+- **Écrans pas encore branchés** : en mode serveur, ils montrent un panneau d'attente au lieu des données fictives de la démo. Ouvrir un cadrage depuis l'accueil ouvre bien le fil sur le serveur (la cheffe de projet reçoit le sujet), mais le fil ne s'affichera qu'à l'étape W2.
+- **Comptes** : connexion par e-mail et mot de passe. Le serveur n'a encore ni SSO ni inscription libre : ni boutons SSO ni « S'enregistrer » en mode serveur. Serveur vierge : la page crée le premier compte, admin.
+- **Correspondances** : les objets du serveur sont traduits dans les formes du prototype (sujets, projets, personas, notifications), pour que les écrans existants les affichent sans être réécrits. L'état d'un sujet, ce qui attend la personne et l'historique viennent du serveur.
+- **Barre d'état de l'application de bureau** : en mode serveur, elle montre les runners rattachés au compte ; ses tâches en cours viendront avec le branchement du kanban. Les vérifications de `desktop/e2e` ouvrent la démo (`?demo`) pour garder leurs données.
 
 ## Décisions prises en S4
 
