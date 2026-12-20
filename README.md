@@ -20,7 +20,7 @@ Harnesses pris en charge : **Claude Code**, **Codex**, **Antigravity (agy)**, **
 | `pack/` | Personas, prompts, schémas, config des fournisseurs | repris de la spécification |
 | `web/` | Interface du cockpit, bibliothèques et polices embarquées dans `web/vendor` (`npm run vendor:web`). Servie par le serveur, elle travaille sur ses données (mode serveur) ; ouverte ailleurs, ou avec `?demo`, c'est la démo du prototype | lot W en cours : connexion, accueil, notifications, fils de l’équipe, tâches, projets et comptes branchés |
 | `crates/stt-net/` | Réseau local partagé par le runner et l'application : TLS épinglé, code d'enrôlement, mDNS, pare-feu | testé |
-| `docs/` | Architecture, protocole, décisions (ADR) | |
+| `docs/` | Architecture, protocole, décisions (ADR) ; avancement illustré dans `docs/avancement.md` | |
 
 ## Démarrer
 
@@ -78,4 +78,4 @@ Variables du serveur pour le réseau local (posées par l'application, utilisabl
 - Dépôts : https ou ssh. `STT_ALLOW_FILE_REPOS=1` accepte aussi `file:///…`, seulement quand serveur et runners partagent le disque (tests, poste unique).
 - Les agents tournent avec les droits du runner : un harness en écriture agit sur le disque de la machine. Restreindre l'accès (`read-only`, `docs-only`, `write`) par persona.
 
-Voir `docs/architecture.md`, `docs/api.md`, `docs/desktop.md`, `docs/lots-serveur.md` (avancement de l'extension du serveur) et `docs/adr/`.
+Voir `docs/avancement.md` (étapes réalisées et restantes, avec captures et liens vers la spec), `docs/architecture.md`, `docs/api.md`, `docs/desktop.md`, `docs/lots-serveur.md` (décisions de chaque lot) et `docs/adr/`.

@@ -1,0 +1,339 @@
+# Avancement du cockpit STT
+
+État au 20 décembre 2026. Ce document résume les étapes réalisées et celles qui restent : pour chacune, ce qu'elle apporte, son périmètre, une illustration, et des liens vers les sections de la spécification qui la décrivent.
+
+- **Décisions prises en cours de route** : dans [lots-serveur.md](lots-serveur.md). Elles l'emportent sur la spec jusqu'à sa prochaine régénération.
+- **Routes du serveur** : dans [api.md](api.md).
+
+**Lire la spécification :**
+
+- **En Markdown** : [spécification principale](spec/harness-multi-personas.md) (vision, personas, runners, plans, projets, règles `RG_xx`), [comptes, personas et machines](spec/comptes-personas-machines.md), [maquettes des écrans](spec/maquettes-des-ecrans.md).
+- **En HTML** : [spec des écrans](spec/ecrans/index.html), avec les repères numérotés, les commandes, les règles et les contrôles de chaque écran. Elle s'ouvre dans un navigateur depuis le dépôt cloné ; GitHub n'en affiche que le source. Les liens « écran HTML » ci-dessous mènent à ses sections.
+
+**D'où viennent les captures :**
+
+- **Étapes réalisées** : captures des vérifications de bout en bout, sur un vrai serveur avec des données de test.
+- **Étapes restantes** : maquettes du prototype, tirées de la spec.
+
+## En bref
+
+| Étape | Ce qu'elle apporte | État |
+|---|---|---|
+| [Socle](#socle--serveur-runner-client-pack-de-personas) | Serveur, runner Rust, application Tauri, pack de huit personas | fait |
+| [Contrats des harnesses](#contrats-des-harnesses) | Les adaptateurs confrontés aux vrais CLI | fait (Codex et Antigravity à valider en direct) |
+| [S1 · Projets et sujets](#s1--projets-et-sujets) | Projets, membres, sujets, cadrage, réunion | fait |
+| [S2 et S2b · Plans et tâches](#s2-et-s2b--plans-lots-et-tâches) | Plans validés, lots, kanban, sortie structurée | fait |
+| [S3 · Git](#s3--branches-worktrees-revue-et-fusion) | Une branche et un worktree par tâche, revue, fusion | fait |
+| [S4 · Notifications et cartes](#s4--notifications-et-cartes) | Notifications par compte, cartes de décision | fait |
+| [D, D2, D3 · Application de bureau](#d-d2-d3--application-de-bureau) | Serveur embarqué, mise à jour automatique, barre d'état | fait (Linux vérifié) |
+| [W1 · Connexion et accueil](#w1--connexion-accueil-et-notifications) | L'interface travaille sur le serveur | fait |
+| [W2 · Fils de l'équipe](#w2--fils-de-léquipe) | Cadrage de bout en bout, réunion, cartes | fait |
+| [W3 · Tâches](#w3--tâches) | Kanban, fiches, revue et fusion | fait |
+| [W4 · Projets](#w4--projets) | Gestion des projets, explorateur du dépôt | fait |
+| [W5 · Comptes](#w5--comptes) | Invitations, rôles, suspension, Mon compte | fait |
+| [W6 · Machines](#w6--machines-en-cours) | Parc et enrôlement depuis l'interface | en cours |
+| [W7 · Personas](#w7--personas) | Liste et éditeur des personas | à faire |
+| [W8 · Consommation](#w8--consommation) | Tokens, coût, temps, budgets | à faire |
+| [S5 et W9 · Releases des runners](#s5-et-w9--releases-des-runners) | Publication et déploiement des versions du runner | à faire |
+
+## Étapes réalisées
+
+### Socle : serveur, runner, client, pack de personas
+
+Un serveur Node (TypeScript, Fastify, SQLite) pilote une équipe de personas IA. Des runners Rust, sur un parc de machines, font tourner les CLI en mode headless. Une application Tauri sert de client.
+
+**Scope :**
+- harnesses Claude Code, Codex, Antigravity et Mistral Vibe ;
+- protocole serveur ↔ runner par WebSocket, en version 2 aujourd'hui ;
+- pack de huit personas (`pack/personas`, `pack/prompts`), validé par des schémas JSON.
+
+![Schéma d'architecture : interface, serveur du cockpit, runners et CLI](spec/schemas/architecture.webp)
+
+- **Spec Markdown** : [Architecture d'ensemble](spec/harness-multi-personas.md#architecture-densemble) · [Personas : modèle et effort](spec/harness-multi-personas.md#personas--modèle-et-effort) · [Runners distants](spec/harness-multi-personas.md#runners-distants-et-mises-à-jour-automatiques) · [Connexion et protocole](spec/harness-multi-personas.md#connexion-et-protocole)
+- **Spec HTML** : [Déploiement](spec/ecrans/index.html#deploiement) · [Codes des règles](spec/ecrans/index.html#codes)
+- **Dans le dépôt** : [architecture.md](architecture.md)
+
+### Contrats des harnesses
+
+Le banc `stt-runner contract` confronte chaque adaptateur au CLI installé sur la machine : hors ligne par défaut, ou en direct avec `--live`. Les flux réels enregistrés sont rejoués par les tests du runner.
+
+**Scope :**
+- **Validés en direct** : Claude Code 2.1.346 et Mistral Vibe 3.2.7 (sur `mistral-5-0-nano`).
+- **Validé hors ligne** : Codex 0.179.0.
+- **Restent à valider en direct** : Codex et Antigravity.
+- **Aussi livré** : le runner sous Windows et l'affinité de session (une session de CLI reprise sur la machine qui la détient).
+
+- **Spec Markdown** : [Adaptateurs CLI](spec/harness-multi-personas.md#adaptateurs-cli-dans-le-runner) (règle `RG_24_11`)
+- **Dans le dépôt** : [tests-de-contrat.md](tests-de-contrat.md) · [versions minimales](tests-de-contrat.md#versions-minimales)
+
+### S1 · Projets et sujets
+
+Le travail de l'équipe se passe dans des projets : membres, superviseur, équipe de personas, dépôt git. On y crée des sujets, que la personne assignée cadre avec la cheffe de projet dans un fil privé. Le fil de réunion est commun au projet.
+
+**Scope :** RG_33_01 à 04, RG_33_10, RG_36_01 à 06, RG_36_09, RG_36_10.
+
+- **Spec Markdown** : [Projets et dépôts git](spec/harness-multi-personas.md#projets-et-dépôts-git) · [Sujets, accueil et cadrage](spec/harness-multi-personas.md#sujets-accueil-et-cadrage)
+- **Décisions** : [S1](lots-serveur.md#décisions-prises-en-s1)
+
+### S2 et S2b · Plans, lots et tâches
+
+La cheffe de projet propose un plan. Une fois validé, il devient un lot de tâches sur le kanban, distribuées aux personas selon leurs dépendances. Une demande directe à une persona devient elle aussi une tâche. Plans et rapports de fin de tâche arrivent dans la sortie structurée native des CLI, avec un bloc JSON en repli.
+
+**Scope :** RG_25_xx, RG_33_11, RG_33_13, RG_36_05, RG_36_07, RG_36_08 ; protocole runner v2 (`output_schema`).
+
+![Cycle de vie d'une tâche, de la demande à la fusion](spec/schemas/cycle-de-vie-tache.webp)
+
+- **Spec Markdown** : [Orchestration par la cheffe de projet](spec/harness-multi-personas.md#orchestration-par-la-cheffe-de-projet)
+- **Décisions** : [S2](lots-serveur.md#décisions-prises-en-s2) · [S2b et S3](lots-serveur.md#décisions-prises-en-s2b-et-s3)
+
+### S3 · Branches, worktrees, revue et fusion
+
+Chaque tâche qui écrit a sa branche et son worktree sur la machine qui l'exécute ; le livrable y est commité.
+
+**Scope :**
+- la revue par une persona relectrice, puis par un humain ;
+- la fusion faite par une machine du parc, avec vérification du dépôt ;
+- les tâches de résolution en cas de conflit ;
+- un clone en lecture seule pour l'explorateur ;
+- les règles RG_33_05 à 09 et RG_33_12.
+
+- **Spec Markdown** : [Projets et dépôts git](spec/harness-multi-personas.md#projets-et-dépôts-git)
+- **Dans le dépôt** : [Dépôts, worktrees et fusion](architecture.md#dépôts-worktrees-et-fusion-lot-s3)
+
+### S4 · Notifications et cartes
+
+**Notifications :** chaque compte reçoit les siennes, avec un état lu ou non lu par compte, et envoi en direct. Elles couvrent :
+- plan à valider ;
+- revue demandée ;
+- fusion ;
+- échec ;
+- budget d'une persona à 80 % puis 100 % ;
+- machine hors ligne ;
+- sujet confié.
+
+**Cartes de décision :** les personas en posent dans les fils, le cockpit aussi (revue prête, échec, livrable). Chaque carte n'accepte qu'une réponse.
+
+**Scope :** RG_35_01 à 06, RG_34_07 à 09, RG_26_12.
+
+- **Spec Markdown** : [Notifications](spec/harness-multi-personas.md#notifications) · [Conversation enrichie, visionneuse et cartes](spec/harness-multi-personas.md#conversation-enrichie-visionneuse-et-cartes)
+- **Décisions** : [S4](lots-serveur.md#décisions-prises-en-s4)
+
+### D, D2, D3 · Application de bureau
+
+**D · Serveur embarqué :** l'application de bureau embarque le serveur et peut l'ouvrir au réseau local :
+- autorisation des ports demandée au système ;
+- annonce mDNS (`stt-runner --discover`) ;
+- certificat auto-signé épinglé par les runners ;
+- interface utilisable hors ligne.
+
+**D2 · Mise à jour automatique :** les publications GitHub sont signées et l'installation se fait quand on quitte l'application. La base est copiée avant chaque migration.
+
+**D3 · Barre d'état :** l'icône montre l'état d'un coup d'œil. Son menu donne tes runners et ceux qui travaillent sur tes tâches.
+
+**Scope :** RG_37_01 à 14 et RG_37_54 à 59. Vérifié sous Linux. Reste à faire :
+- vérifier sous Windows et macOS ;
+- lancer une première fois le workflow de publication avec les secrets.
+
+![Maquette : accueil de l'application de bureau](spec/ecrans/img/bureau.webp)
+
+![Maquette : barre d'état, menu et fiche d'un runner](spec/ecrans/img/barre-etat.webp)
+
+- **Spec Markdown** : [Serveur embarqué et réseau local](spec/harness-multi-personas.md#serveur-embarqué-et-réseau-local) · [Mise à jour de l'application de bureau](spec/harness-multi-personas.md#mise-à-jour-de-lapplication-de-bureau) · [Icône de la barre d'état](spec/harness-multi-personas.md#icône-de-la-barre-détat) · maquettes [20](spec/maquettes-des-ecrans.md#20--application-de-bureau), [21](spec/maquettes-des-ecrans.md#21--serveur-et-réseau-local), [22](spec/maquettes-des-ecrans.md#22--barre-détat)
+- **Spec HTML** : [Application de bureau](spec/ecrans/index.html#bureau) · [Serveur et réseau local](spec/ecrans/index.html#reseau-local) · [Barre d'état](spec/ecrans/index.html#barre-etat)
+- **Dans le dépôt** : [desktop.md](desktop.md) · décisions [D](lots-serveur.md#décisions-prises-en-d)
+
+### W1 · Connexion, accueil et notifications
+
+Servie par un serveur, l'interface passe en mode serveur : vrais comptes, données de l'API, événements en direct. Ouverte ailleurs, ou avec `?demo` dans l'adresse, c'est la démo du prototype.
+
+**Scope :**
+- premier compte admin sur un serveur vierge, session reprise, déconnexion ;
+- sujets de l'accueil : création, réassignation, clôture, abandon, réouverture ;
+- cloche et notifications en direct.
+
+![Accueil d'Ana et panneau des notifications, sur un vrai serveur](avancement/w1-accueil-notifications.webp)
+
+- **Spec Markdown** : maquettes [01 Connexion](spec/maquettes-des-ecrans.md#01--connexion), [19 Accueil](spec/maquettes-des-ecrans.md#19--accueil), [09 Notifications](spec/maquettes-des-ecrans.md#09--notifications) · [Sujets, accueil et cadrage](spec/harness-multi-personas.md#sujets-accueil-et-cadrage)
+- **Spec HTML** : [Connexion](spec/ecrans/index.html#connexion) · [Accueil](spec/ecrans/index.html#accueil) · [Notifications](spec/ecrans/index.html#notifications)
+- **Vérification** : `e2e/interface/w1_connexion_accueil.py` (24 contrôles) · décisions [W1](lots-serveur.md#décisions-prises-en-w1)
+
+### W2 · Fils de l'équipe
+
+L'écran Équipe travaille sur le serveur.
+
+**Scope :**
+- **Cadrage** : de bout en bout, avec la fiche du sujet en carte, le texte de la persona en direct, la carte de choix répondue, et le plan proposé puis validé depuis le fil.
+- **Réunion** : la cheffe de projet répond sans être mentionnée (RG_30_13).
+- **Fils privés** : effort ponctuel (`!high`) et arrêt d'une exécution.
+- **À côté** : consommation du jour du compte.
+
+![Cadrage d'un sujet : la question de Camille en carte de choix](avancement/w2-cadrage-carte.webp)
+
+![Plan proposé dans le fil, et « Attend ta réponse »](avancement/w2-plan-propose.webp)
+
+- **Spec Markdown** : maquettes [07 Équipe](spec/maquettes-des-ecrans.md#07--équipe-vue-dun-utilisateur), [08 Conversation enrichie](spec/maquettes-des-ecrans.md#08--conversation-enrichie-et-visionneuse) · [Orchestration par la cheffe de projet](spec/harness-multi-personas.md#orchestration-par-la-cheffe-de-projet) · [Conversation enrichie, visionneuse et cartes](spec/harness-multi-personas.md#conversation-enrichie-visionneuse-et-cartes)
+- **Spec HTML** : [Équipe](spec/ecrans/index.html#equipe) · [Visionneuse](spec/ecrans/index.html#visionneuse)
+- **Vérification** : `e2e/interface/w2_fils_equipe.py` (36 contrôles, runner simulé) · décisions [W2](lots-serveur.md#décisions-prises-en-w2)
+
+### W3 · Tâches
+
+Le kanban et les fiches des tâches viennent du serveur et sont tenus à jour en direct.
+
+**Scope :**
+- **Ce que montre une fiche** : critères, dépendances, rapport, branche, diff, historique.
+- **Ce qu'on y fait** :
+  - relancer, avec une autre persona au besoin ;
+  - demander une reprise avec les corrections (RG_25_08) ;
+  - valider la revue, puis fusionner (RG_33_12) ;
+  - annuler, ou clore à la main.
+- **Fil d'exécution d'une tâche** : en lecture seule.
+- **Barre d'état** : les tâches du compte en cours sur une machine.
+
+![Kanban d'un lot : ce que chaque tâche attend](avancement/w3-kanban.webp)
+
+![Fiche d'une tâche en revue, avec le diff de sa branche](avancement/w3-fiche-diff.webp)
+
+- **Spec Markdown** : maquette [10 Tâches](spec/maquettes-des-ecrans.md#10--tâches-kanban-du-projet) · [Projets et dépôts git](spec/harness-multi-personas.md#projets-et-dépôts-git)
+- **Spec HTML** : [Tâches](spec/ecrans/index.html#taches)
+- **Vérification** : `e2e/interface/w3_taches.py` (32 contrôles, vrai dépôt git, deux navigateurs) · décisions [W3](lots-serveur.md#décisions-prises-en-w3)
+
+### W4 · Projets
+
+Les projets se créent et se gèrent depuis l'interface, sans passer par l'API.
+
+**Scope :**
+- nom, description, dépôt, membres et équipe de personas ;
+- archivage, restauration, suppression par un admin ;
+- vue d'ensemble lue dans le dépôt ;
+- worktrees en service ;
+- explorateur dossier par dossier, avec les fichiers modifiés et leurs différences sur une branche de travail.
+
+![Projets d'une superviseure](avancement/w4-projets.webp)
+
+![Explorateur du dépôt sur la branche d'une tâche : fichiers marqués, commits d'avance](avancement/w4-explorateur.webp)
+
+- **Spec Markdown** : maquettes [03 Projets](spec/maquettes-des-ecrans.md#03--projets), [04 Projet](spec/maquettes-des-ecrans.md#04--projet-vue-densemble), [05 Worktrees](spec/maquettes-des-ecrans.md#05--worktrees-des-personas), [06 Explorateur](spec/maquettes-des-ecrans.md#06--explorateur-du-dépôt) · [Projets et dépôts git](spec/harness-multi-personas.md#projets-et-dépôts-git)
+- **Spec HTML** : [Projets](spec/ecrans/index.html#projets) · [Projet](spec/ecrans/index.html#projet) · [Worktrees](spec/ecrans/index.html#worktrees) · [Explorateur](spec/ecrans/index.html#explorateur)
+- **Vérification** : `e2e/interface/w4_projets.py` (35 contrôles) · décisions [W4](lots-serveur.md#décisions-prises-en-w4)
+
+### W5 · Comptes
+
+Un admin invite par un lien à usage unique, valable 72 heures, que la personne utilise pour créer son compte.
+
+**Scope :**
+- **Admin** :
+  - change les rôles, avec effet en direct ;
+  - suspend (la personne est déconnectée sur-le-champ) et réactive ;
+  - génère un lien de réinitialisation ;
+  - ferme les sessions d'un compte.
+- **Mon compte** : nom, mot de passe, fermeture de ses autres sessions, activité lue sur le serveur.
+
+![Utilisateurs et accès : comptes et invitation en attente](avancement/w5-acces.webp)
+
+![Mon compte : profil, mot de passe, sessions, activité](avancement/w5-mon-compte.webp)
+
+- **Spec Markdown** : [Rôles et droits](spec/comptes-personas-machines.md#rôles-et-droits) · [Authentification](spec/comptes-personas-machines.md#authentification) · [Sessions web](spec/comptes-personas-machines.md#sessions-web) · maquettes [16](spec/maquettes-des-ecrans.md#16--utilisateurs-et-accès), [17](spec/maquettes-des-ecrans.md#17--mon-compte--profil-et-activité)
+- **Spec HTML** : [Utilisateurs et accès](spec/ecrans/index.html#acces) · [Mon compte](spec/ecrans/index.html#compte)
+- **Vérification** : `e2e/interface/w5_comptes.py` (37 contrôles, quatre navigateurs) · décisions [W5](lots-serveur.md#décisions-prises-en-w5)
+
+## Étapes restantes
+
+Effort et valeur sont des estimations relatives, pour aider à choisir l'ordre.
+
+| Étape | Effort | Valeur | Pourquoi |
+|---|---|---|---|
+| W6 · Machines | moyen | élevée | Dernier passage obligé par l'API pour monter une équipe ; le serveur est déjà en partie prêt |
+| W7 · Personas | moyen à élevé | moyenne | L'éditeur est riche (versions, prénoms, modèles annoncés) ; les huit personas du pack suffisent pour démarrer |
+| W8 · Consommation | faible à moyen | moyenne | L'API de consommation existe ; reste l'écran, le périmètre par rôle et les budgets |
+| S5 et W9 · Releases | élevé | élevée sur un parc, faible sur un poste unique | Publication signée, mise à jour du runner en Rust, déploiement progressif, puis l'écran |
+
+### W6 · Machines (en cours)
+
+L'écran Machines passe sur le serveur.
+
+**Scope :**
+- le parc : en ligne ou non, slots, moteurs et labels, version du runner ;
+- l'enrôlement d'un runner depuis l'interface (code et commande à lancer, réseau local ou adresse du serveur) ;
+- renommer une machine, la rattacher à un compte, la réserver à ce compte ou la révoquer ;
+- la fiche d'un runner, aussi depuis la barre d'état ;
+- le réglage qui autorise chacun à enrôler ses propres machines, rattachées à lui (RG_28_06).
+
+![Maquette : écran Machines du prototype](spec/ecrans/img/machines.webp)
+
+![Schéma : enrôlement et découverte d'un runner](spec/schemas/enrolement-decouverte.webp)
+
+- **Spec Markdown** : [Machines et runners](spec/comptes-personas-machines.md#machines-et-runners) · [Rattachement à un utilisateur](spec/comptes-personas-machines.md#rattachement-à-un-utilisateur) · [Enrôlement](spec/comptes-personas-machines.md#enrôlement) · [Enrôlement et découverte d'un runner](spec/harness-multi-personas.md#enrôlement-et-découverte-dun-runner) · [Placement des personas](spec/harness-multi-personas.md#placement-des-personas) · maquette [14](spec/maquettes-des-ecrans.md#14--machines)
+- **Spec HTML** : [Machines](spec/ecrans/index.html#machines) · [Barre d'état](spec/ecrans/index.html#barre-etat)
+
+### W7 · Personas
+
+La liste et l'éditeur des personas passent sur le serveur.
+
+**Scope :**
+- fiches et versions (une nouvelle version ouvre une nouvelle session) ;
+- archivage et restauration ;
+- restaurer la configuration par défaut, en ajoutant les manquantes ou en remplaçant tout ;
+- import et export YAML au format du pack ;
+- prénoms proposés ;
+- modèles proposés selon les machines éligibles au placement (RG_30_xx).
+
+![Maquette : Configuration › Personas](spec/ecrans/img/personas.webp)
+
+![Maquette : éditeur de persona](spec/ecrans/img/editeur.webp)
+
+- **Spec Markdown** : [Personas configurables](spec/comptes-personas-machines.md#personas-configurables) · [Créer une persona](spec/comptes-personas-machines.md#créer-une-persona) · [Proposition de prénom](spec/comptes-personas-machines.md#proposition-de-prénom) · [Règles](spec/comptes-personas-machines.md#règles) · [Personas : modèle et effort](spec/harness-multi-personas.md#personas--modèle-et-effort) · maquettes [12](spec/maquettes-des-ecrans.md#12--configuration--personas), [13](spec/maquettes-des-ecrans.md#13--éditeur-de-persona)
+- **Spec HTML** : [Personas](spec/ecrans/index.html#personas) · [Éditeur](spec/ecrans/index.html#editeur)
+
+### W8 · Consommation
+
+L'écran Consommation passe sur le serveur.
+
+**Scope :**
+- tokens, équivalent coût et temps machine, par persona, moteur, machine et compte ;
+- budgets du jour des personas ;
+- ce que chacun voit selon son rôle : la sienne, ses projets, ou tout (RG_28_04) ;
+- décider si le serveur mesure le temps humain, ou si l'écran s'en passe.
+
+![Maquette : écran Consommation du prototype](spec/ecrans/img/consommation.webp)
+
+- **Spec Markdown** : [Suivi de la consommation](spec/harness-multi-personas.md#suivi-de-la-consommation) · [Équivalent coût](spec/harness-multi-personas.md#équivalent-coût) · [Temps humain](spec/harness-multi-personas.md#temps-humain) · [Indicateurs du cockpit](spec/harness-multi-personas.md#indicateurs-du-cockpit) · [Rôles et droits](spec/comptes-personas-machines.md#rôles-et-droits) · maquette [11](spec/maquettes-des-ecrans.md#11--consommation)
+- **Spec HTML** : [Consommation](spec/ecrans/index.html#consommation)
+
+### S5 et W9 · Releases des runners
+
+**Côté serveur et runner (S5) :**
+- publication de versions signées du runner, sur deux canaux (stable et canary) ;
+- épinglage d'une machine sur une version ;
+- déploiement progressif, qui attend la fin des exécutions en cours ;
+- période probatoire, et retour arrière vers la version précédente.
+
+**Côté interface (W9) :** l'écran Releases des runners. Règles RG_23_xx.
+
+![Maquette : Releases des runners](spec/ecrans/img/releases.webp)
+
+- **Spec Markdown** : [Mises à jour automatiques](spec/harness-multi-personas.md#mises-à-jour-automatiques) · [Cibles de compilation](spec/harness-multi-personas.md#cibles-de-compilation) · maquette [15](spec/maquettes-des-ecrans.md#15--releases-des-runners)
+- **Spec HTML** : [Releases](spec/ecrans/index.html#releases)
+
+## Points ouverts, hors écrans
+
+- **Systèmes** : vérifier l'application de bureau sous Windows et macOS ([limites connues](desktop.md#limites-connues)).
+- **Première publication** : lancer une première fois la publication signée avec les secrets ([publier une version](desktop.md#publier-une-version)).
+- **Contrats** : valider Codex et Antigravity en direct, et dérouler le scénario de contrat complet en direct ([tests de contrat](tests-de-contrat.md#en-direct---live)).
+- **Routage** : choisir la machine d'une exécution selon les modèles qu'elle annonce ([placement des personas](spec/harness-multi-personas.md#placement-des-personas)).
+- **Sécurité des comptes** ([authentification](spec/comptes-personas-machines.md#authentification), [rôles et droits](spec/comptes-personas-machines.md#rôles-et-droits)) :
+  - SSO Google et GitHub (RG_29_06 à 09) ;
+  - inscriptions libres ;
+  - délai après des échecs de connexion (RG_29_03) ;
+  - journal d'audit (RG_28_10) ;
+  - second facteur pour les admins (RG_29_15), prévu pour un lot ultérieur.
+
+## Vérifier soi-même
+
+```sh
+npm test                                   # serveur : tests unitaires et de bout en bout
+cd server && npx tsc --noEmit && cd ..     # types
+cargo test                                 # runner
+python3 e2e/interface/w1_connexion_accueil.py   # puis w2_fils_equipe, w3_taches, w4_projets, w5_comptes
+```
+
+Les vérifications de l'interface demandent Playwright et Chromium, ainsi que `pip install websockets` à partir de W2 ; le détail est dans [e2e/README.md](../e2e/README.md). Leurs captures vont dans le dossier temporaire du système (`stt-w1/` à `stt-w5/`) ; celles de ce document en viennent.

@@ -1,6 +1,6 @@
 # Extension du serveur : lots
 
-Décision du 2026-12-19 : étendre d'abord le serveur aux objets du prototype (projets, sujets, plans, tâches, git, notifications), puis brancher l'interface écran par écran. La spec (tab « Harness multi-personas ») fait foi pour les règles ; ce fichier dit où en est leur mise en œuvre.
+Décision du 2026-12-19 : étendre d'abord le serveur aux objets du prototype (projets, sujets, plans, tâches, git, notifications), puis brancher l'interface écran par écran. La spec (tab « Harness multi-personas ») fait foi pour les règles ; ce fichier dit où en est leur mise en œuvre. Vue d'ensemble illustrée, avec captures et liens vers la spec : [avancement.md](avancement.md).
 
 | Lot | Contenu | Règles | État |
 |---|---|---|---|
