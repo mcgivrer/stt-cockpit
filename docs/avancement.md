@@ -32,6 +32,7 @@
 | [W7 · Personas](#w7--personas) | Liste et éditeur des personas | fait |
 | [W8 · Consommation](#w8--consommation) | Tokens, coût, temps, budgets | fait |
 | [S5 et W9 · Releases des runners](#s5-et-w9--releases-des-runners) | Mise à jour des runners par eux-mêmes, avec des binaires signés | fait (Linux vérifié ; première release à lancer) |
+| [Après W9 · Finitions](#après-w9--finitions) | Dossier et journal du runner, chemin des projets, icône, délai de connexion, routage par modèle, compilation en une commande | fait |
 
 ## Étapes réalisées
 
@@ -321,6 +322,20 @@ Les runners se mettent à jour seuls, avec des binaires signés par la CI. L'éc
 - **Spec HTML** : [Releases](spec/ecrans/index.html#releases)
 - **Vérification** : `e2e/interface/w9_releases.py` (38 contrôles, avec deux vrais runners compilés et des releases signées servies en local) · décisions [S5 et W9](lots-serveur.md#décisions-prises-en-s5-et-w9)
 
+### Après W9 · Finitions
+
+Retours du DP sur ses premiers essais, et les gains rapides de la liste des points ouverts.
+
+**Scope :**
+- **Runner** : un dossier standard, `~/.stt-cockpit/runners/<nom>/<projet>` ; un journal des demandes et des réponses, horodaté, sans nom d'utilisateur ni secret ; un nouveau code d'enrôlement qui remplace l'ancien jeton.
+- **Projets** : le chemin du projet sur chaque machine, dans le formulaire de création, la vue d'ensemble et l'onglet Worktrees.
+- **Application de bureau** : le logo du cockpit comme icône, sur toutes les plateformes, et sous WSL dans la barre des tâches de Windows ; serveur embarqué refait à chaque compilation.
+- **Personas** : prompt commun sans nom en dur ; exécutions placées sur une machine qui annonce le modèle de la persona, et raison affichée quand une exécution attend.
+- **Comptes** : délai croissant après 5 échecs de connexion (RG_29_03).
+- **Compilation** : `npm run build:all`.
+
+- **Vérification** : tests du serveur (routage, délai de connexion, chemin et journal avec le vrai runner), W1 (délai de connexion), W4 (chemins) · décisions [après W9](lots-serveur.md#décisions-prises-après-w9)
+
 ## Étapes restantes
 
 Toutes les étapes prévues sont faites : chaque écran du prototype travaille sur le serveur. Restent les points ouverts ci-dessous.
@@ -331,12 +346,10 @@ Toutes les étapes prévues sont faites : chaque écran du prototype travaille s
 - **Première publication de l'application** : lancer une première fois la publication signée avec les secrets ([publier une version](desktop.md#publier-une-version)).
 - **Première release du runner** : créer la clé de signature, la mettre dans le secret `RUNNER_SIGNING_KEY`, commiter la clé publique, pousser `runner-v<version>`, puis réinstaller une fois les runners existants ([mise en place](runner-releases.md#mise-en-place-une-fois)). La cible Windows arm64 est à confirmer au premier passage de la CI.
 - **Contrats** : valider Codex et Antigravity en direct, et dérouler le scénario de contrat complet en direct ([tests de contrat](tests-de-contrat.md#en-direct---live)).
-- **Routage** : choisir la machine d'une exécution selon les modèles qu'elle annonce ([placement des personas](spec/harness-multi-personas.md#placement-des-personas)). Chaque machine peut déclarer ses modèles (`stt-runner --models`) ; sans déclaration, Codex, Antigravity et Vibe n'en annoncent pas, et l'éditeur laisse saisir le nom.
-- **Prompt commun** : `_commun.md` nomme encore Frédéric comme DP et Camille comme cheffe de projet dans son introduction ; le tableau de l'équipe, lui, suit les personas actives.
+- **Routage** : fait pour les machines qui annoncent leurs modèles. Codex, Antigravity, et Vibe sans `stt-runner --models`, n'en annoncent pas encore : leurs machines restent éligibles à tout modèle.
 - **Sécurité des comptes** ([authentification](spec/comptes-personas-machines.md#authentification), [rôles et droits](spec/comptes-personas-machines.md#rôles-et-droits)) :
   - SSO Google et GitHub (RG_29_06 à 09) ;
   - inscriptions libres ;
-  - délai après des échecs de connexion (RG_29_03) ;
   - journal d'audit (RG_28_10), avec les publications, promotions et retours arrière des runners (RG_15_05, RG_15_19, RG_15_22) ;
   - second facteur pour les admins (RG_29_15), prévu pour un lot ultérieur.
 - **Indicateurs restants** : temps humain `review`, `decision_wait` et `manual`, levier par lot (RG_26_10) et taux de reprise (RG_26_11). Les tarifs de `config/pricing.yaml` sont à renseigner pour que l'équivalent coût de Codex, d'Antigravity et des modèles Mistral couverts par l'abonnement soit calculé.

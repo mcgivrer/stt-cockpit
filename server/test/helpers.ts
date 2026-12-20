@@ -122,7 +122,7 @@ export async function connectRunner(
   slots = 1,
   git: string | null = '2.43.0',
   /** Lot S5 : ce que le hello annonce de plus (version, cible, clé de release, version gardée, protocole). */
-  more: { version?: string; target?: string; updates?: boolean; prev_version?: string | null; protocol?: number } = {},
+  more: { version?: string; target?: string; updates?: boolean; prev_version?: string | null; protocol?: number; models?: Record<string, string[]> } = {},
 ): Promise<FakeRunner> {
   const ws = new WebSocket(`${wsBase}/ws/runner`, { headers: { authorization: `Bearer ${token}` } });
   await new Promise((r, j) => {
@@ -141,7 +141,7 @@ export async function connectRunner(
       arch: 'x86_64',
       labels: [],
       slots,
-      harnesses: providers.map((provider) => ({ provider, ok: true, version: '1', models: [], error: null })),
+      harnesses: providers.map((provider) => ({ provider, ok: true, version: '1', models: more.models?.[provider] ?? [], error: null })),
       git,
       target: more.target,
       updates: more.updates,

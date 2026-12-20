@@ -124,10 +124,21 @@ try:
         pg.goto(BASE + '/#accueil'); pg.wait_for_timeout(800)
         check(pg.get_by_role('button', name='Se connecter').count() == 1, 'après rechargement, toujours déconnecté (jeton oublié)')
         pg.screenshot(path=str(OUT / '5-connexion.png'))
+
+        # RG_29_03 : après 5 échecs, un délai croissant, annoncé ; pendant le délai, même un bon mot de passe est refusé.
+        form = pg.locator('form')
+        for i in range(5):
+            pg.fill('#lg-email', 'fred@exemple.fr'); pg.fill('#lg-pwd', f'mauvais-{i}')
+            pg.get_by_role('button', name='Se connecter').click()
+            until(lambda: 'incorrect' in form.inner_text() and not pg.get_by_role('button', name='Se connecter').is_disabled())
+        check(until(lambda: 'Trop d’échecs : prochain essai dans 30 s.' in form.inner_text().replace("'", '’')), '5e échec : le délai est annoncé')
+        pg.fill('#lg-pwd', PWD); pg.get_by_role('button', name='Se connecter').click()
+        check(until(lambda: 'réessaie dans' in form.inner_text()), 'pendant le délai : bon mot de passe refusé, délai rappelé')
+        check(pg.get_by_role('button', name='Se connecter').count() == 1, 'toujours sur l’écran de connexion')
         b.close()
 finally:
     srv.terminate()
     shutil.rmtree(data, ignore_errors=True)
-errors = [e for e in errors if 'status of 401' not in e]  # la tentative au mauvais mot de passe
+errors = [e for e in errors if 'status of 401' not in e and 'status of 429' not in e]  # les tentatives refusées
 check(not errors, 'aucune erreur dans les pages' + ('' if not errors else ' : ' + ' | '.join(errors[:4])))
 sys.exit(0 if ok else 1)

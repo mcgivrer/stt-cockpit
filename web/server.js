@@ -79,7 +79,7 @@
       j = null;
     }
     if (!res.ok) {
-      const err = Object.assign(new Error(j?.message || `Erreur ${res.status} du serveur.`), { status: res.status, code: j?.error || null });
+      const err = Object.assign(new Error(j?.message || `Erreur ${res.status} du serveur.`), { status: res.status, code: j?.error || null, retry: j?.retry_after ?? null });
       if (res.status === 401 && S.token && !opts.anonymous) S.onExpired?.();
       throw err;
     }

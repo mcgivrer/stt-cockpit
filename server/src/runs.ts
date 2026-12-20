@@ -39,12 +39,30 @@ export interface RunRow {
   structured: Record<string, unknown> | null;
   /** Bilan git de l'exécution (worktree en mode branche). */
   git: GitResult | null;
+  /** En file : ce qu'elle attend, dit à l'utilisateur (aucune machine qui a le modèle, toutes occupées…). */
+  waiting: string | null;
   created_at: number;
   started_at: number | null;
   ended_at: number | null;
 }
 
 export type RunOutput = 'lead' | 'report' | null;
+
+type Refusal = 'offline' | 'updating' | 'provider' | 'model' | 'git' | 'reserved' | 'placement';
+
+/**
+ * Le modèle d'une persona est-il annoncé par la machine ? Oui sans modèle (défaut du CLI) ou si la machine n'annonce rien
+ * (Codex, Antigravity, Vibe sans déclaration : on ne sait pas, on laisse partir). Sinon, le nom exact, ou un alias annoncé
+ * qui est un segment du nom complet : « opus » pour « claude-opus-4-1 ».
+ */
+export function modelAnnounced(models: string[], model: string | null): boolean {
+  if (!model || !models.length) return true;
+  const m = model.toLowerCase();
+  return models.some((a) => {
+    const x = a.toLowerCase();
+    return x === m || `-${m}-`.includes(`-${x}-`);
+  });
+}
 
 /** Ce qu'une exécution emporte en plus de son prompt : schéma de sortie et worktree. */
 export interface RunExtras {
@@ -306,21 +324,56 @@ export class Runs {
 
   // ---- placement ----------------------------------------------------------------------------------------------------
 
-  // Machine éligible : en ligne, harness du fournisseur opérationnel, réservation et placement respectés (créneau libre à part).
+  // Machine éligible : en ligne, harness du fournisseur opérationnel, modèle annoncé, réservation et placement respectés
+  // (créneau libre à part). `refusal` dit la première condition qui manque, pour expliquer une exécution en file.
   private eligible(conn: RunnerConn, run: RunRow, persona: Persona, needsGit = false): boolean {
-    if (conn.socket.readyState !== 1) return false;
+    return this.refusal(conn, run, persona, needsGit) === null;
+  }
+
+  private refusal(conn: RunnerConn, run: RunRow, persona: Persona, needsGit: boolean): Refusal | null {
+    if (conn.socket.readyState !== 1) return 'offline';
     // RG_15_11 : une machine en cours de mise à jour ne reçoit plus d'exécution.
-    if (conn.updating) return false;
-    if (needsGit && !conn.git) return false;
+    if (conn.updating) return 'updating';
     const h = conn.harnesses.find((x) => x.provider === run.provider);
-    if (!h || !h.ok) return false;
+    if (!h || !h.ok) return 'provider';
+    // RG_30_16 : une machine qui annonce ses modèles et pas celui de la persona ne la reçoit pas (abonnement trop juste).
+    if (!modelAnnounced(h.models ?? [], run.model)) return 'model';
+    if (needsGit && !conn.git) return 'git';
     const row = this.machines.get(conn.uuid);
-    if (!row) return false;
-    if (row.reserved && row.owner_id !== run.user_id) return false;
+    if (!row) return 'offline';
+    if (row.reserved && row.owner_id !== run.user_id) return 'reserved';
     const pl = persona.placement ?? {};
-    if (pl.machine && pl.machine !== conn.uuid) return false;
-    if (pl.labels?.length && !pl.labels.every((l) => row.labels.includes(l))) return false;
-    return true;
+    if (pl.machine && pl.machine !== conn.uuid) return 'placement';
+    if (pl.labels?.length && !pl.labels.every((l) => row.labels.includes(l))) return 'placement';
+    return null;
+  }
+
+  /** Pourquoi aucune machine ne prend l'exécution : la raison de la machine qui en est la plus proche. */
+  private whyQueued(run: RunRow, persona: Persona, needsGit: boolean, home: boolean): string {
+    if (home) return `attend la machine qui garde sa session (${persona.name} y a son contexte), occupée pour l'instant`;
+    const conns = [...this.hub.runners.values()];
+    const order: Refusal[] = ['offline', 'updating', 'provider', 'model', 'git', 'reserved', 'placement'];
+    const refusals = conns.map((c) => this.refusal(c, run, persona, needsGit));
+    if (refusals.some((r) => r === null)) return 'toutes les machines qui peuvent la prendre sont occupées';
+    const best = refusals.reduce<Refusal | null>((a, r) => (a === null || order.indexOf(r!) > order.indexOf(a) ? r : a), null);
+    const engine = run.provider;
+    switch (best) {
+      case null:
+      case 'offline':
+        return 'aucune machine en ligne';
+      case 'updating':
+        return 'les machines qui peuvent la prendre se mettent à jour';
+      case 'provider':
+        return `aucune machine en ligne n'a ${engine} en état de marche`;
+      case 'model':
+        return `aucune machine n'annonce le modèle ${run.model} pour ${engine} : déclare-le sur une machine (stt-runner --models ${engine}=…) ou change le modèle de ${persona.name}`;
+      case 'git':
+        return 'aucune machine en ligne n’a git, nécessaire pour travailler dans le dépôt du projet';
+      case 'reserved':
+        return 'les machines qui ont ce qu’il faut sont réservées à d’autres comptes';
+      case 'placement':
+        return `aucune machine en ligne ne correspond au placement de ${persona.name}`;
+    }
   }
 
   private hasSlot(conn: RunnerConn): boolean {
@@ -382,7 +435,11 @@ export class Runs {
       return false;
     }
     const place = this.placement(run, persona, !!extras.workspace);
-    if (!place || place === 'wait') return false;
+    if (!place || place === 'wait') {
+      const waiting = this.whyQueued(run, persona, !!extras.workspace, place === 'wait');
+      if (waiting !== run.waiting) this.setRun(run.id, { waiting });
+      return false;
+    }
     const { conn, sessionId } = place;
     const sent = this.hub.sendRunner(conn.uuid, {
       type: 'run.start',
@@ -402,7 +459,7 @@ export class Runs {
     });
     if (!sent) return false;
     conn.running.add(run.id);
-    this.setRun(run.id, { status: 'running', machine_uuid: conn.uuid, started_at: now() });
+    this.setRun(run.id, { status: 'running', machine_uuid: conn.uuid, started_at: now(), waiting: null });
     this.hub.broadcast({ type: 'machine.updated', machine: this.machines.get(conn.uuid) });
     return true;
   }

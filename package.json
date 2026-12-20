@@ -19,8 +19,9 @@
     "typecheck": "npm run typecheck -w server",
     "validate:pack": "npm run validate -w pack",
     "desktop:prepare": "node scripts/prepare-desktop.mjs",
-    "desktop:dev": "tauri dev --config desktop/src-tauri/tauri.local.json",
-    "desktop:build": "tauri build --bundles deb --config desktop/src-tauri/tauri.local.json",
+    "desktop:dev": "node scripts/bundle-server.mjs && tauri dev --config desktop/src-tauri/tauri.local.json",
+    "desktop:build": "node scripts/build-all.mjs --desktop",
+    "build:all": "node scripts/build-all.mjs",
     "vendor:web": "node scripts/vendor-web.mjs"
   },
   "devDependencies": {

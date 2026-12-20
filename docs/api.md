@@ -8,7 +8,7 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 |---|---|---|---|
 | GET | `/info` | public | nom, version, protocole, `setup_required` ; `lan` : `{port, urls, fingerprint}` quand l'écoute réseau local tourne, sinon null |
 | POST | `/setup` | public, une fois | premier compte (admin) |
-| POST | `/auth/login`, `/auth/logout` · GET `/auth/me` | — | session |
+| POST | `/auth/login`, `/auth/logout` · GET `/auth/me` | — | session. RG_29_03 : après 5 échecs, par compte et par adresse IP, un délai de 30 s qui double à chaque échec (15 min au plus) ; le 5e échec l'annonce (401 avec `retry_after`, en secondes), puis 429 `too_many_attempts` avec l'en-tête `Retry-After` tant qu'il court, sans vérifier le mot de passe. Derrière un proxy inverse, `STT_TRUST_PROXY=1` prend l'adresse du client dans `X-Forwarded-For` |
 | PATCH | `/auth/me` | connecté | `{name}` : son nom |
 | POST | `/auth/password` | connecté | `{current, password}` : nouveau mot de passe (12 caractères au moins, RG_29_02) ; ses autres sessions sont fermées (`closed`) |
 | POST | `/auth/sessions/close-others` | connecté | ferme ses autres sessions (RG_29_14) ; `closed` |
@@ -119,7 +119,7 @@ Une branche absente du clone le fait relire une fois (une tâche vient peut-êtr
 | Méthode | Chemin | Usage |
 |---|---|---|
 | GET, POST | `/threads/:id/messages` | lecture ; envoi (`@nom`, `@nom!effort`, ou `!effort` seul pour les personas visées sans effort propre, retiré du prompt) ; sans mention, la persona du fil répond, ou la cheffe de projet dans la réunion (RG_30_13) ; refusé (409) dans un projet archivé |
-| GET · POST `/runs/:id/cancel` | `/runs/:id` | détail et événements d'une exécution, annulation |
+| GET · POST `/runs/:id/cancel` | `/runs/:id` | détail et événements d'une exécution, annulation. En file, `waiting` dit ce qu'elle attend : aucune machine en ligne, aucune qui a le moteur, aucune qui annonce le modèle de la persona, aucune avec git, placement, réservation, machines occupées, ou la machine qui garde sa session |
 | GET | `/usage/board?scope=&days=&tz=` | tableau de bord de l'écran Consommation (lot W8) : `scope` un projet visible ou `all` (les projets visibles ; pour un admin, aussi les fils hors projet), `days` (30 par défaut, 90 au plus), `tz` (décalage du navigateur). Renvoie `projects`, `rows` (par jour local, persona, moteur, machine, compte et projet : `t` tokens, `input`, `cached`, `c` équivalent coût, `priced` exécutions dont le coût est connu, `ms` temps machine, `runs`), `human` (temps humain actif par jour, compte et projet) et `budgets` (budget du jour de chaque persona active, toutes exécutions confondues : `tokens`, `usd`, plafonds, `ratio`). Les autres comptes n'y sont nommés que pour un admin (`user` null, RG_28_04) |
 | POST | `/usage/heartbeat` | battement du temps humain actif (RG_26_05) : `{project_id}` (projet visible, ou null) ; le serveur ajoute le temps écoulé depuis le battement précédent du compte, 15 s au plus, et ignore un battement en double (`counted_ms`) |
 | GET | `/usage?days=` | consommation agrégée (superviseur, admin) |

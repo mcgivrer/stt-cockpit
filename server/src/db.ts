@@ -355,6 +355,10 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE machines ADD COLUMN workdir TEXT;
   `,
+  // 14 : ce qu'attend une exécution en file (aucune machine en ligne, aucune qui a le modèle, toutes occupées…).
+  `
+  ALTER TABLE runs ADD COLUMN waiting TEXT;
+  `,
 ];
 
 export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {

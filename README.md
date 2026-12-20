@@ -155,11 +155,14 @@ Prérequis : Node ≥ 22.18 (le serveur exécute ses `.ts` directement ; `nvm us
 
 ```sh
 npm install
-npm test                               # serveur : 102 tests (runner Rust compris s'il est compilé)
+npm test                               # serveur : 107 tests (runner Rust compris s'il est compilé)
 npm run server                         # http://127.0.0.1:7420 ; au premier lancement, la page crée le compte admin
 
 cargo build -p stt-runner
 cargo test                             # runner et stt-net : commandes, flux réels, git (worktrees, fusion), TLS épinglé, mDNS
+
+npm run build:all                      # tout recompiler : runner (release), puis l'application de bureau et son paquet
+npm run build:all -- --install         # et remplacer le stt-runner du PATH par celui qui vient d'être compilé
 ```
 
 Vérifier que les CLI installés sur une machine respectent toujours le contrat des adaptateurs :
@@ -214,6 +217,7 @@ Variables du serveur pour le réseau local (posées par l'application, utilisabl
 - Jetons Bearer (pas de cookies) ; mots de passe hachés en scrypt ; rôles `user`, `superviseur`, `admin`.
 - Le serveur écoute sur 127.0.0.1 par défaut ; l'exposer derrière un proxy TLS, ou ouvrir l'écoute réseau local (`STT_LAN_PORT`, HTTPS avec certificat épinglé).
 - CORS : seules les origines Tauri et `STT_CORS_ORIGINS` sont acceptées.
+- Connexion (RG_29_03) : après 5 échecs, par compte et par adresse IP, un délai de 30 s qui double à chaque échec, jusqu'à 15 min. Derrière un proxy inverse, `STT_TRUST_PROXY=1` : sinon tous les clients ont l'adresse du proxy, et les échecs de l'un retardent les autres.
 - Dépôts : https ou ssh. `STT_ALLOW_FILE_REPOS=1` accepte aussi `file:///…`, seulement quand serveur et runners partagent le disque (tests, poste unique).
 - Les agents tournent avec les droits du runner : un harness en écriture agit sur le disque de la machine. Restreindre l'accès (`read-only`, `docs-only`, `write`) par persona.
 

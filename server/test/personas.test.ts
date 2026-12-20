@@ -76,6 +76,10 @@ describe('lot W7 : personas', () => {
     assert.ok(!/^# Léa/m.test(pv.prompt), 'le titre du prompt du pack ne garde pas le prénom d’origine');
     assert.match(pv.prompt, /## Consignes propres\n\nToujours des tests\.\n$/);
     assert.match(pv.prompt, /^# Règles communes/);
+    // Règles communes sans nom en dur : le DP est l'humain du fil ou le superviseur, la cheffe de projet vient du tableau.
+    assert.ok(!/Frédéric|de Camille|\[Tâche/.test(pv.prompt), 'pas de nom ni d’en-tête périmé dans les règles communes');
+    assert.match(pv.prompt, /Le DP \(directeur de projet\), c'est la personne qui t'écrit dans le fil/);
+    assert.match(pv.prompt, /Le message commence par `# Tâche T12 · titre`/);
     assert.match(pv.prompt, /^\| Zoé \| zoe \| Développeuse \|$/m, 'tableau de l’équipe tiré des personas actives');
     assert.match(pv.prompt, /^\| Camille \| camille \| Cheffe de projet \|$/m);
   });

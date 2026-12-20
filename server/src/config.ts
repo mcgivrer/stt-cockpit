@@ -24,6 +24,8 @@ export interface Config {
   tlsKey: string | null;
   version: string;
   /** Lot S5 : adresse des releases du runner (`<base>/runner-v<version>/manifest.json`), GitHub ou un miroir. */
+  /** Derrière un proxy inverse : l'adresse du client vient de X-Forwarded-For (délai après échecs par adresse, RG_29_03). */
+  trustProxy: boolean;
   runnerReleasesUrl: string;
 }
 
@@ -56,6 +58,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     tlsKey: env.STT_TLS_KEY ?? null,
     version: '0.1.0',
     runnerReleasesUrl: env.STT_RUNNER_RELEASES_URL ?? 'https://github.com/mcgivrer/stt-cockpit/releases/download',
+    trustProxy: env.STT_TRUST_PROXY === '1',
   };
   return { ...cfg, ...overrides };
 }

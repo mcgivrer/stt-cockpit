@@ -1864,7 +1864,8 @@ app.component('login-screen', {
       if (SRV.on) {
         busy.value = true;
         try { await srvLogin(e, pwd.value); pwd.value = ''; }
-        catch (x) { err.value = x.status === 401 ? 'Identifiant ou mot de passe incorrect.' : x.message; }
+        // RG_29_03 : après 5 échecs, le serveur impose un délai et le dit (429, ou 401 qui l'annonce).
+        catch (x) { err.value = x.status === 401 && !x.retry ? 'Identifiant ou mot de passe incorrect.' : x.status === 401 ? 'Identifiant ou mot de passe incorrect. ' + x.message.replace(/^Identifiants incorrects\.\s*/, '') : x.message; }
         finally { busy.value = false; }
         return;
       }
@@ -2450,7 +2451,7 @@ app.component('team-view', {
         .map(pl => srvPlanView(pl.id)).filter(pl => pl?.thread)
       : Object.values(store.plans).filter(pl => pl.uid === uid.value && pl.project === proj.value && pl.status === 'propose')));
     // Exécution en cours dans le fil affiché ; en mode serveur, celle du serveur (en file ou en cours).
-    const srvRunView = r => r && { id: r.id, start: r.started_at || r.created_at, queued: r.status === 'queued' };
+    const srvRunView = r => r && { id: r.id, start: r.started_at || r.created_at, queued: r.status === 'queued', waiting: r.status === 'queued' ? r.waiting || null : null };
     const run = computed(() => (SRV.on
       ? srvRunView(Object.values(SRV.runs).filter(r => r.thread_id === SRV.keys[cur.value]).sort((a, b) => (b.status === 'running') - (a.status === 'running'))[0])
       : curP.value ? runs[curP.value.id] : Object.values(runs).find(r => r.thread === RK.value)));
@@ -2558,10 +2559,11 @@ app.component('team-view', {
         <option v-for="p in team.filter(p => !myThreads.some(t => t.p.id===p.id && !t.s))" :key="'n'+p.id" :value="proj + '/' + store.session + ':' + p.id">{{ p.prenom }} (nouveau)</option>
       </select>
       <template v-if="run">
-        <span class="badge live" :class="run.queued ? 'warn' : 'good'"><span class="dot"></span>{{ run.queued ? 'en file' : 'en cours' }} · {{ Math.max(0, Math.round((clock - run.start)/1000)) }} s</span>
+        <span class="badge live" :class="run.queued ? 'warn' : 'good'" :title="run.waiting || null"><span class="dot"></span>{{ run.queued ? 'en file' : 'en cours' }} · {{ Math.max(0, Math.round((clock - run.start)/1000)) }} s</span>
         <button class="btn sm danger" @click="stop" title="Arrêter l’exécution"><svg viewBox="0 0 24 24" fill="currentColor" v-html="SVG.stop"></svg><span class="sr">Arrêter</span></button>
       </template>
     </div>
+    <div v-if="run && run.waiting" class="sj-bar run-wait" role="status"><span class="badge warn"><span class="dot"></span>en file</span><span class="t2">{{ run.waiting }}</span></div>
     <div v-if="curT" class="sj-bar"><span class="badge" :class="{good: curT.status==='terminee', warn: ['en-cours','en-revue','bloquee'].includes(curT.status), bad: curT.status==='echec'}"><span class="dot"></span>{{ ST_LABEL[SRV_TASK[curT.status]] }}</span><span class="t2">{{ P(curT.assignee)?.prenom }} y travaille sur la tâche ; pour lui écrire, passe par son fil privé.</span><button class="btn sm ghost" @click="openTaskCard(curT)">Voir la tâche</button></div>
     <div v-if="curS" class="sj-bar"><span class="badge" :class="SUJET_ST[curSInfo.state][1]"><span class="dot"></span>{{ SUJET_ST[curSInfo.state][0] }}</span><span class="t2">Fil privé de cadrage : le plan que tu valides ici devient un lot rattaché au sujet.</span><a href="#accueil" class="btn sm ghost">Accueil</a></div>
     <div class="msgs" ref="msgBox" aria-live="polite">

@@ -23,6 +23,7 @@ import { enrollmentCode, fingerprintOf, type LanInfo, listenLan, showFingerprint
 import { PROTOCOL_MIN, PROTOCOL_VERSION, type RunnerToServer } from './protocol.ts';
 import { Releases } from './releases.ts';
 import { Runs } from './runs.ts';
+import { delayText, LoginThrottle } from './throttle.ts';
 
 export interface App {
   fastify: FastifyInstance;
@@ -85,7 +86,8 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   const releases = new Releases(db, hub, machines, notifications, config.packDir, config.runnerReleasesUrl);
   runs.priceOf = (provider, model, usage) => usageBoard.costOf(provider, model, usage);
 
-  const fastify = Fastify({ logger: process.env.STT_LOG === '1' ? { level: 'info' } : false, bodyLimit: 1_000_000 });
+  const loginThrottle = new LoginThrottle();
+  const fastify = Fastify({ logger: process.env.STT_LOG === '1' ? { level: 'info' } : false, bodyLimit: 1_000_000, trustProxy: config.trustProxy });
   fastify.decorateRequest('user', null);
 
   // CORS : les webviews Tauri n'ont pas la même origine que le serveur. Les jetons voyagent dans l'en-tête Authorization,
@@ -127,10 +129,26 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     return reply.code(201).send({ user: u });
   });
 
+  // RG_29_03 : après 5 échecs, un délai croissant, par compte et par adresse IP ; pendant le délai, aucun mot de passe n'est vérifié.
   fastify.post<{ Body: { email: string; password: string } }>('/api/v1/auth/login', async (req, reply) => {
     const b = req.body ?? ({} as never);
-    const res = await auth.login(String(b.email ?? ''), String(b.password ?? ''));
-    if (!res) return reply.code(401).send({ error: 'bad_credentials', message: 'Identifiants incorrects.' });
+    const email = String(b.email ?? '');
+    const keys = [`compte:${email.trim().toLowerCase()}`, `ip:${req.ip}`];
+    const wait = loginThrottle.wait(keys);
+    if (wait > 0) {
+      const s = Math.ceil(wait / 1000);
+      return reply
+        .code(429)
+        .header('retry-after', String(s))
+        .send({ error: 'too_many_attempts', message: `Trop d'échecs de connexion : réessaie dans ${delayText(wait)}.`, retry_after: s });
+    }
+    const res = await auth.login(email, String(b.password ?? ''));
+    if (!res) {
+      const next = loginThrottle.fail(keys);
+      const tail = next > 0 ? ` Trop d'échecs : prochain essai dans ${delayText(next)}.` : '';
+      return reply.code(401).send({ error: 'bad_credentials', message: `Identifiants incorrects.${tail}`, retry_after: next > 0 ? Math.ceil(next / 1000) : null });
+    }
+    loginThrottle.succeed(keys);
     return res;
   });
   fastify.post('/api/v1/auth/logout', { preHandler: user }, async (req) => {

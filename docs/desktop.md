@@ -35,6 +35,8 @@ bash scripts/setup-desktop-linux.sh            # prérequis, npm install, Node e
 bash scripts/setup-desktop-linux.sh --build    # et le paquet .deb
 ```
 
+Le serveur embarqué est un regroupement (`resources/server/server.mjs`) : après une mise à jour du dépôt, il faut le refaire, sinon l'application garde l'ancien serveur et refuse les runners récents (« Protocole 3 non pris en charge (serveur : 2) »). `npm run desktop:dev`, `desktop:build` et `build:all` le refont d'eux-mêmes.
+
 Le script n'installe que ce qui manque, et peut se relancer :
 
 - **Paquets système** (sudo) : WebKitGTK 4.1, compilateur, `libayatana-appindicator3-dev` (le paquet `.deb` déclare cette dépendance pour l'icône de la barre d'état), `patchelf` et `xdg-utils` pour l'AppImage.
@@ -44,8 +46,9 @@ Le script n'installe que ce qui manque, et peut se relancer :
 Il lance ensuite `npm install` et `npm run desktop:prepare`. Sans accès à nodejs.org, le sidecar prend une copie du Node local. Ensuite :
 
 ```sh
-npm run desktop:dev      # application en développement
-npm run desktop:build    # paquet .deb, sans les artefacts de mise à jour (desktop/src-tauri/tauri.local.json)
+npm run desktop:dev      # application en développement ; refait d'abord le serveur regroupé
+npm run desktop:build    # paquet du système (.deb sous Linux), sans les artefacts de mise à jour (desktop/src-tauri/tauri.local.json)
+npm run build:all        # runner et application d'un coup (--runner, --desktop, --install)
 ```
 
 Sous WSL :
