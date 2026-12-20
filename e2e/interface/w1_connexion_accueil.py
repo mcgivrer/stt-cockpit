@@ -108,9 +108,9 @@ try:
         mine = [s['title'] for s in api('/sujets', tok_ana)['sujets']]
         check('Thème clair du composer' in mine, 'le serveur l’a bien')
         p2.locator('.sj-cta', has_text='Cadrer avec Camille').first.click()
-        check(until(lambda: p2.evaluate('location.hash') == '#equipe'), 'cadrer : le fil de cadrage est ouvert sur le serveur, l’écran Équipe attend la suite du lot W')
-        check(until(lambda: p2.get_by_text('Cadrage ouvert').count() == 1), 'le panneau d’attente le dit')
-        p2.screenshot(path=str(OUT / '4-equipe-attente.png'))
+        check(until(lambda: p2.evaluate('location.hash') == '#equipe' and p2.locator('.sj-bar').count() == 1), 'cadrer : le fil de cadrage s’ouvre dans l’écran Équipe (W2)')
+        check(until(lambda: p2.locator('.chat .card-h .badge', has_text='en file').count() == 1), 'sans runner, la demande à la cheffe de projet attend en file')
+        p2.screenshot(path=str(OUT / '4-equipe-cadrage.png'))
         st = {s['title']: s['state'] for s in api('/sujets?state=tous', tok_ana)['sujets']}
         check(st.get('Export CSV de la consommation') == 'cadrage' or st.get('Alertes de budget par persona') == 'cadrage' or st.get('Thème clair du composer') == 'cadrage', f'sujet en cadrage côté serveur : {st}')
         p2.goto(BASE + '/#accueil'); p2.wait_for_timeout(800)

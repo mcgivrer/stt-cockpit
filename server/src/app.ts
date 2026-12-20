@@ -256,7 +256,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   fastify.get<{ Params: { id: string } }>('/api/v1/projects/:id/threads', { preHandler: user }, async (req, reply) => {
     const p = projects.get(req.params.id);
     if (!p || !projects.canSee(p, req.user!)) return reply.code(404).send({ error: 'not_found', message: 'Projet introuvable.' });
-    return { threads: runs.projectThreads(p.id, req.user!) };
+    return { threads: runs.projectThreads(p.id, req.user!).map((t) => runs.threadSummary(t)) };
   });
   // Ouvre (ou retrouve) le fil privé du compte avec une persona de l'équipe, ou le fil de réunion du projet.
   fastify.post<{ Params: { id: string }; Body: { persona_id?: string; kind?: string } }>('/api/v1/projects/:id/threads', { preHandler: user }, async (req, reply) => {
@@ -385,6 +385,11 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     return { unread: notifications.unread(req.user!.id) };
   });
 
+  // Consommation du compte connecté depuis `since` (ms ; par défaut 24 h, un an au plus) : « Ma consommation du jour ».
+  fastify.get<{ Querystring: { since?: string } }>('/api/v1/usage/me', { preHandler: user }, async (req) => {
+    const floor = now() - 366 * 86400_000;
+    return runs.usageOf(req.user!.id, Math.max(floor, Number(req.query.since) || now() - 86400_000));
+  });
   fastify.get<{ Querystring: { days?: string } }>('/api/v1/usage', { preHandler: supervisor }, async (req) => {
     const days = Math.min(365, Math.max(1, Number(req.query.days ?? 7)));
     return runs.usage(now() - days * 86400_000);

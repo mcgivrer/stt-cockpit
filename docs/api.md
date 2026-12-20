@@ -30,7 +30,7 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 | GET | `/projects/:id` | qui voit le projet | projet, `people` (noms des membres), `team` (fiches), `lead` |
 | PATCH | `/projects/:id` | superviseur du projet, admin | champs, `members`, `personas`, `status: archive \| actif` ; `supervisor_id` : admin |
 | DELETE | `/projects/:id` | admin, projet archivé | retire le projet du cockpit, sans toucher au dépôt |
-| GET | `/projects/:id/threads` | qui voit le projet | ses fils privés et cadrages, le fil de réunion |
+| GET | `/projects/:id/threads` | qui voit le projet | ses fils privés et cadrages, le fil de réunion ; pour chacun `messages` (nombre), `last_at` et `active_runs` (exécutions en file ou en cours : `id`, `persona_id`, `user_id`, `status`, `effort`, `task_id`, `created_at`, `started_at`) |
 | POST | `/projects/:id/threads` | membre, projet actif | `{persona_id}` : fil privé (retrouvé s'il existe) ; `{kind: "reunion"}` : fil commun |
 
 ## Sujets (lot S1)
@@ -41,7 +41,7 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 | POST | `/sujets` | membre d'un projet actif | `{project_id, title, description?, priority?, assignee_id?}` ; assigner à un autre : superviseur, admin |
 | GET | `/sujets/:id` | assigné, créateur, superviseur, admin | sujet (état déduit, `waiting`, `cadrage_thread_id`) et historique |
 | PATCH | `/sujets/:id` | idem | champs ; `assignee_id` : superviseur, admin ; `action: close \| abandon \| reopen` (`confirm` si des tâches restent ouvertes) |
-| POST | `/sujets/:id/cadrage` | personne assignée | ouvre le fil de cadrage avec la cheffe de projet (201) ou le retrouve (200) |
+| POST | `/sujets/:id/cadrage` | personne assignée | ouvre le fil de cadrage avec la cheffe de projet (201) ou le retrouve (200) : `thread` (le fil complet), `started`, `run_id` |
 
 ## Plans, lots et tâches (lot S2)
 
@@ -50,7 +50,7 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 | GET | `/projects/:id/tasks` | qui voit le projet | kanban : `lots` et `tasks` (statut, dépendances, persona, fil, `usage`) |
 | GET | `/projects/:id/plans` | qui voit le projet | plans proposés, validés, refusés |
 | GET | `/plans/:id` | qui voit le projet | plan et son contenu (`data`) |
-| POST | `/plans/:id/decision` | personne du fil, superviseur, admin | `{action: validate \| refuse, plan?}` ; `plan` : version amendée, revalidée ; 409 si le plan est déjà décidé |
+| POST | `/plans/:id/decision` | personne du fil (en réunion : celle dont le message a produit le plan, `requested_by`), superviseur, admin | `{action: validate \| refuse, plan?}` ; `plan` : version amendée, revalidée ; 409 si le plan est déjà décidé |
 | GET | `/tasks/:id` | qui voit le projet | tâche |
 | POST | `/tasks/:id/retry` | superviseur, admin, personne qui a validé le plan (ou fait la demande directe) | tâche de plan en échec, bloquée ou annulée ; `{assignee?}` : autre persona de l'équipe |
 | POST | `/tasks/:id/cancel` | idem | annule la tâche et son exécution en cours |
@@ -77,9 +77,10 @@ Lecture seule, depuis le clone du cockpit (mis à jour au plus toutes les 30 s).
 
 | Méthode | Chemin | Usage |
 |---|---|---|
-| GET, POST | `/threads/:id/messages` | lecture ; envoi (`@nom`, `@nom!effort`) ; refusé (409) dans un projet archivé |
+| GET, POST | `/threads/:id/messages` | lecture ; envoi (`@nom`, `@nom!effort`, ou `!effort` seul pour les personas visées sans effort propre, retiré du prompt) ; sans mention, la persona du fil répond, ou la cheffe de projet dans la réunion (RG_30_13) ; refusé (409) dans un projet archivé |
 | GET · POST `/runs/:id/cancel` | `/runs/:id` | détail et événements d'une exécution, annulation |
 | GET | `/usage?days=` | consommation agrégée (superviseur, admin) |
+| GET | `/usage/me?since=` | consommation du compte connecté depuis `since` (ms ; 24 h par défaut, un an au plus) : `runs`, `tokens`, `machine_ms`, `cost_usd` |
 | POST | `/messages/:id/cards/:n` | `{action}` : répond à la carte `n` du message par son action de rang `action` (lot S4, RG_34_08) ; 409 `answered` si la carte a déjà sa réponse, 400 pour une action qui ne fait que naviguer |
 
 Un message de persona peut porter des cartes de décision (bloc ```` ```card ```` en JSON) : `meta.cards` les donne nettoyées, dans l'ordre des blocs, `null` pour un bloc illisible. Le cockpit publie aussi ses cartes (`from_kind: system`) : revue prête, échec, livrable, dans le fil qui suit le lot (celui du plan validé, ou le fil de la demande directe), avec `meta.task_id`. Une carte : `kind` (`decision`, `alerte`, `info`, `revue`, `tache`, `livrable`, `echec`), `level`, `title`, `text`, `fields` (`[libellé, valeur]`, six au plus), `actions` (quatre au plus : `{label, act, arg, primary?}`). Actions : `choose` (`arg` : texte écrit dans le fil au nom de qui répond ; la persona répond), `goto` (`arg` : `accueil`, `equipe`, `taches`, `consommation`, `projet`, `projets` ou `compte`) ; pour le cockpit seulement, `open-doc` (`arg` : `{project_id, branch, path}`) et `merge` (`arg` : `{task_id}` : valide la revue, ou fusionne une revue déjà validée). Seules `choose` et `merge` comptent comme réponse : `answers` donne, par rang de carte, `{action, label, by_id, by_name, note, at}`.

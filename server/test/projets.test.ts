@@ -115,6 +115,35 @@ describe('lot S1 : projets et sujets', () => {
     assert.deepEqual(listed, ['reunion']); // le fil privé d'Ana n'apparaît pas
   });
 
+  it('RG_30_13 / RG_21_01 : sans mention, la cheffe de projet répond en réunion ; effort libre ; liste des fils', async () => {
+    const reunion = (await api('/api/v1/projects/stt-moteur/threads', { token: tok.bob, body: { kind: 'reunion' } })).json.thread;
+    const asked = await api(`/api/v1/threads/${reunion.id}/messages`, { token: tok.bob, body: { text: 'Où en est-on ?' } });
+    assert.deepEqual(asked.json.errors, []);
+    assert.deepEqual(asked.json.runs.map((r: any) => r.persona_id), ['camille']);
+    // `!high` sans mention vaut pour la persona du fil privé, dans ses bornes, et ne part pas dans le prompt.
+    const th = (await api('/api/v1/projects/stt-moteur/threads', { token: tok.ana, body: { persona_id: 'lea' } })).json.thread;
+    const fast = await api(`/api/v1/threads/${th.id}/messages`, { token: tok.ana, body: { text: 'Relis le README !high' } });
+    assert.equal(fast.json.runs[0].effort, 'high');
+    assert.equal((await api(`/api/v1/runs/${fast.json.runs[0].id}`, { token: tok.ana })).json.run.prompt, 'Relis le README');
+    const over = await api(`/api/v1/threads/${th.id}/messages`, { token: tok.ana, body: { text: 'Encore !max' } });
+    assert.equal(over.json.runs.length, 0);
+    assert.match(over.json.errors[0], /hors des bornes/);
+    // La liste des fils dit combien de messages, le dernier, et les exécutions encore en cours (ici en file).
+    const listed = (await api('/api/v1/projects/stt-moteur/threads', { token: tok.ana })).json.threads;
+    const mine = listed.find((t: any) => t.id === th.id);
+    assert.ok(mine.messages >= 3 && mine.last_at > 0);
+    assert.ok(mine.active_runs.some((r: any) => r.id === fast.json.runs[0].id && r.status === 'queued' && !('prompt' in r)));
+    assert.ok(listed.find((t: any) => t.kind === 'reunion').active_runs.some((r: any) => r.persona_id === 'camille'));
+  });
+
+  it('consommation du compte connecté (« Ma consommation du jour »)', async () => {
+    const r = await api(`/api/v1/usage/me?since=${Date.now() - 3600_000}`, { token: tok.ana });
+    assert.equal(r.status, 200);
+    assert.deepEqual(Object.keys(r.json).sort(), ['cost_usd', 'machine_ms', 'runs', 'since', 'tokens']);
+    assert.equal(r.json.runs, 0); // rien de fini : les exécutions attendent une machine
+    assert.equal((await api('/api/v1/usage', { token: tok.ana })).status, 403);
+  });
+
   let sujetId = '';
   it('RG_36_02 : un membre crée un sujet pour lui-même ; assigner à un autre revient au superviseur', async () => {
     assert.equal((await api('/api/v1/sujets', { token: tok.eve, body: { project_id: 'stt-moteur', title: 'X' } })).status, 404);

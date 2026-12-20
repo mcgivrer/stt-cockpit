@@ -8,7 +8,7 @@ import { type Db, now } from './db.ts';
 import type { Hub } from './hub.ts';
 import type { Notifications } from './notifications.ts';
 import { type Persona, type Personas, clampEffort } from './personas.ts';
-import type { Runs } from './runs.ts';
+import type { Runs, ThreadRow } from './runs.ts';
 
 /** Erreur métier : renvoyée telle quelle au client avec son code HTTP. */
 export class Problem extends Error {
@@ -454,7 +454,7 @@ export class Sujets {
    * RG_36_06 : la personne assignée ouvre (ou reprend) son fil de cadrage, privé, avec la cheffe de projet du projet.
    * Au premier passage, le cockpit y pose la fiche du sujet et la cheffe de projet ouvre le cadrage (RG_36_07).
    */
-  cadrage(u: User, id: string): { thread: { id: string; title: string; persona_id: string }; started: boolean; run_id: string | null } {
+  cadrage(u: User, id: string): { thread: ThreadRow; started: boolean; run_id: string | null } {
     const s = this.row(id);
     if (!s || !this.canSee(s, u)) throw new Problem(404, 'not_found', 'Sujet introuvable.');
     if (s.assignee_id !== u.id) throw new Problem(403, 'forbidden', 'Seule la personne assignée ouvre le cadrage du sujet.');
@@ -465,8 +465,7 @@ export class Sujets {
     if (!lead) throw new Problem(409, 'no_lead', 'Aucune cheffe de projet active dans l’équipe du projet : le cadrage est impossible.');
     const existing = this.cadrageThread(s, u.id);
     if (existing && this.runs.messages(existing.id).length) {
-      const t = this.runs.threadOf(existing.id)!;
-      return { thread: { id: t.id, title: t.title, persona_id: lead.id }, started: false, run_id: null };
+      return { thread: this.runs.threadOf(existing.id)!, started: false, run_id: null };
     }
     const thread = existing ? this.runs.threadOf(existing.id)! : this.runs.createThread(u.id, lead.id, `Cadrage · ${s.title}`, { project_id: p.id, sujet_id: s.id, kind: 'cadrage' });
     const fiche = [
@@ -488,6 +487,6 @@ export class Sujets {
     this.runs.dispatch(run.id);
     this.log(s, u, 'Cadrage ouvert avec la cheffe de projet');
     this.announce(s.id);
-    return { thread: { id: thread.id, title: thread.title, persona_id: lead.id }, started: true, run_id: run.id };
+    return { thread, started: true, run_id: run.id };
   }
 }

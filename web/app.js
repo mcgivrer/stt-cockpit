@@ -361,7 +361,10 @@ function migrate() {
 migrate();
 if (store.usage.day !== today()) store.usage = { day: today(), tokens: 0, machineMs: 0, humanMs: 0, byUser: {} };
 let saveT = 0;
-watch(store, () => { clearTimeout(saveT); saveT = setTimeout(() => { if (SRV.on) return srvSaveUi(); try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} }, 300); }, { deep: true });
+function saveNow() { clearTimeout(saveT); saveT = 0; if (SRV.on) return srvSaveUi(); try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} }
+watch(store, () => { clearTimeout(saveT); saveT = setTimeout(saveNow, 300); }, { deep: true });
+// Une page fermée ou rechargée juste après un changement le garde quand même.
+addEventListener('pagehide', () => { if (saveT) saveNow(); });
 window.claude?.hot?.snapshot?.(() => ({ s: JSON.stringify(store) }));
 
 const runs = reactive({});          // pid -> { start, thread, ctrl, queued }
@@ -408,10 +411,12 @@ function toast(text, kind = '') { const t = { id: Math.random(), text, kind }; t
    navigateur sauf les préférences d'affichage. Les écrans pas encore branchés montrent un panneau d'attente plutôt que
    les données de la démo. Hors serveur, rien ne change : c'est la démo du prototype. */
 const SRVX = window.STTServer || null;
-const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', tasks: {}, lots: {}, plans: {}, machines: [] });
+const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
+/** État des fils (W2) : fils connus par id, id par clé du prototype, exécutions en cours, projets chargés, consommation, fichiers lus. */
+function srvThreadState() { return { threads: {}, keys: {}, runs: {}, loaded: {}, asked: {}, usage: null, files: {} }; }
 const SRV_UI = 'stt-cockpit-serveur-v1';
 /** Écrans branchés sur le serveur ; les autres attendent la suite du lot W. */
-const SRV_WIRED = ['accueil'];
+const SRV_WIRED = ['accueil', 'equipe'];
 const SRV_TASK = { 'a-faire': 'a-faire', prete: 'a-faire', 'en-cours': 'en-cours', 'en-revue': 'revue', terminee: 'fait', bloquee: 'echec', echec: 'echec', annulee: 'annule' };
 const SRV_PLAN = { proposee: 'propose', validee: 'en-cours', refusee: 'refuse', remplacee: 'remplacee' };
 const SRV_ACCESS = { 'read-only': 'lecture', 'docs-only': 'docs', write: 'ecriture' };
@@ -439,7 +444,7 @@ function srvReset() {
   const s = srvSeed();
   Object.keys(store).forEach(k => delete store[k]);
   Object.assign(store, s);
-  Object.assign(SRV, { tasks: {}, lots: {}, plans: {}, machines: [] });
+  Object.assign(SRV, { tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
 }
 
 // ---- correspondances serveur -> prototype ----
@@ -514,13 +519,16 @@ async function srvHydrate(quiet = false) {
     users.users.forEach((u, i) => srvUpsert(store.users, srvUser(u, i)));
     store.personas.splice(0, store.personas.length, ...personas.personas.map(srvPersona));
     store.projects.splice(0, store.projects.length, ...projects.projects.map(srvProject));
-    Object.assign(SRV, { tasks: {}, lots: {}, plans: {} });
+    const again = Object.keys(SRV.loaded);
+    Object.assign(SRV, { tasks: {}, lots: {}, plans: {}, ...srvThreadState() });
     await Promise.all(projects.projects.map(p => srvLoadProject(p.id)));
     store.sujets.splice(0, store.sujets.length, ...sujets.sujets.map(srvSujet));
     store.notifs.splice(0, store.notifs.length, ...notes.notifications.map(srvNotif));
     SRV.machines = machines.machines;
     store.session = me.id;
     SRV.error = '';
+    // Fils déjà ouverts avant une coupure : rechargés, des messages ont pu arriver entre-temps.
+    again.forEach(pid => srvLoadThreads(pid));
   } catch (e) {
     if (e.status === 401) return srvSignedOut('Session expirée : reconnecte-toi.');
     SRV.error = e.message;
@@ -570,6 +578,13 @@ function srvEvent(ev) {
       break;
     case 'project.deleted': { const i = store.projects.findIndex(p => p.id === ev.project_id); if (i >= 0) store.projects.splice(i, 1); break; }
     case 'plan.updated': SRV.plans[ev.plan.id] = ev.plan; break;
+    case 'message.created': srvOnMessage(ev.message); break;
+    case 'run.updated':
+      srvRun(ev.run);
+      if (!['queued', 'running'].includes(ev.run.status) && ev.run.user_id === me?.id) srvUsageSoon();
+      break;
+    case 'run.event': srvRunEvent(ev); break;
+    case 'card.answered': srvAnswered(ev.message_id, ev.card, ev.answer); break;
     case 'task.updated': SRV.tasks[ev.task.id] = ev.task; break;
     case 'machine.updated': if (ev.machine) srvUpsert(SRV.machines, ev.machine, 'uuid'); break;
     case 'persona.updated': srvUpsert(store.personas, srvPersona(ev.persona)); break;
@@ -604,6 +619,191 @@ async function srvHistory(s) {
     s.history = r.history.map(h => ({ at: h.at, what: h.what.charAt(0).toLowerCase() + h.what.slice(1), by: h.by_id ? uName(h.by_id) : 'Cockpit' }));
   } catch (e) { /* l'historique reste celui déjà affiché */ }
 }
+
+// ---- fils de l'équipe (W2) ----
+// Un fil du serveur prend la clé du prototype : `<projet>/reunion`, `<projet>/<compte>:<persona>`, et `#<sujet>` en plus
+// pour un cadrage. Les fils d'exécution des tâches (W3) et ceux des autres comptes (qu'un admin peut lire) n'y sont pas.
+function srvThreadKey(t) {
+  if (!t?.project_id) return null;
+  if (t.kind === 'reunion') return `${t.project_id}/reunion`;
+  if (t.kind === 'tache' || t.user_id !== store.session || !t.persona_id) return null;
+  return `${t.project_id}/${t.user_id}:${t.persona_id}` + (t.kind === 'cadrage' && t.sujet_id ? '#' + t.sujet_id : '');
+}
+const srvKeyOf = id => srvThreadKey(SRV.threads[id]);
+function srvAddThread(t) {
+  SRV.threads[t.id] = t;
+  // Exécutions en cours du fil (liste des fils) : elles remplacent ce qu'on en savait.
+  if (t.active_runs) {
+    for (const id of Object.keys(SRV.runs)) if (SRV.runs[id].thread_id === t.id) delete SRV.runs[id];
+    for (const r of t.active_runs) srvRun({ ...r, thread_id: t.id });
+  }
+  const key = srvThreadKey(t);
+  if (!key) return null;
+  SRV.keys[key] = t.id;
+  // Exécutions annoncées avant que le fil soit connu (premier message d'un fil) : leur message « en cours d'écriture ».
+  const msgs = thread(key).msgs;
+  for (const r of Object.values(SRV.runs)) if (r.thread_id === t.id && !msgs.some(m => m.id === 'run:' + r.id)) msgs.push(reactive(srvStream(r)));
+  return key;
+}
+/** Exécutions finies : un état « en file » arrivé en retard (réponse d'une requête) ne les fait pas revivre. */
+const srvEnded = new Set();
+const hm = t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+function srvMachineName(uuid) { return SRV.machines.find(m => m.uuid === uuid)?.name || String(uuid || '—').slice(0, 8); }
+/** Message du serveur dans la forme du prototype. */
+function srvMsg(x) {
+  const meta = x.meta || {};
+  const m = { id: x.id, at: x.created_at, from: x.from_kind === 'user' ? 'u:' + x.from_id : x.from_kind === 'persona' ? 'p:' + x.from_id : 'system', text: x.text, run: x.run_id, answers: x.answers || {} };
+  if (x.from_kind === 'persona') {
+    m.meta = { tokens: meta.tokens || 0, ms: meta.ms || 0, machine: srvMachineName(meta.machine), uuid: String(meta.machine || '').slice(0, 8), model: meta.model || 'défaut', effort: meta.effort };
+  }
+  if (x.from_kind === 'system' && Array.isArray(meta.cards) && meta.cards[0]) {
+    // Carte du cockpit : la carte dit tout, le texte (titre et phrase, pour les lecteurs sans cartes) n'est pas répété.
+    const c = meta.cards[0];
+    m.card = { ...c, actions: (c.actions || []).map(a => (a.act === 'open-doc' && a.arg ? { ...a, arg: { proj: a.arg.project_id, branch: a.arg.branch, path: a.arg.path } } : a)) };
+    m.text = '';
+  }
+  if (x.from_kind === 'system' && meta.card === 'sujet') {
+    // Fiche du sujet qui ouvre un cadrage : « **Clé** : valeur » par ligne, puis la description.
+    const lines = String(x.text).split('\n'), fields = [], rest = [];
+    for (const l of lines) { const f = /^\*\*(.+?)\*\* : (.*)$/.exec(l); if (f) fields.push([f[1], f[2]]); else if (l.trim()) rest.push(l); }
+    const title = fields.find(f => f[0] === 'Sujet')?.[1] || '';
+    m.card = { kind: 'tache', level: 'info', title: `Sujet à cadrer : ${title}`, text: rest.join('\n') || 'Pas de description.', fields: fields.filter(f => f[0] !== 'Sujet'), actions: [] };
+    m.text = '';
+  }
+  // Le bloc du plan va sur le message qui le propose (celui de l'exécution), pas sur ceux qui disent la décision.
+  if (meta.card === 'plan' && meta.plan_id && x.run_id) m.plan = meta.plan_id;
+  if (meta.task_id) m.task = meta.task_id;
+  m.cardDone = srvCardDone(m);
+  return m;
+}
+function srvCardDone(m) {
+  const out = {}, cards = m.from === 'system' ? (m.card ? [m.card] : []) : splitCards(m.text).cards;
+  for (const [n, a] of Object.entries(m.answers || {})) {
+    const act = cards[n]?.actions?.[a.action]?.act, first = String(a.by_name || uName(a.by_id)).split(' ')[0];
+    out[n] = act === 'merge' ? a.note || `${a.label} : ${first} à ${hm(a.at)}` : `${first} a choisi : ${a.label}`;
+  }
+  return out;
+}
+const srvStream = r => ({ id: 'run:' + r.id, at: r.created_at, from: 'p:' + r.persona_id, text: r.live || '', status: 'stream', run: r.id });
+function srvSeen() { if (!store.ui.srvSeen) store.ui.srvSeen = {}; return store.ui.srvSeen; }
+/** Fils du projet visibles du compte, et leurs messages. `force` : rechargement (reconnexion, fil inconnu). */
+async function srvLoadThreads(pid, force = false) {
+  if (!pid || (!force && SRV.loaded[pid])) return;
+  SRV.loaded[pid] = 'chargement';
+  try {
+    const r = await SRVX.api(`/projects/${pid}/threads`);
+    const shown = r.threads.filter(t => srvAddThread(t));
+    await Promise.all(shown.map(t => srvLoadMessages(t.id)));
+    SRV.loaded[pid] = 'ok';
+  } catch (e) {
+    delete SRV.loaded[pid];
+    if (e.status !== 401) toast(e.message, 'bad');
+  }
+}
+async function srvLoadMessages(id) {
+  const key = srvKeyOf(id);
+  if (!key) return;
+  const r = await SRVX.api(`/threads/${id}/messages`);
+  const th = thread(key);
+  const live = Object.values(SRV.runs).filter(x => x.thread_id === id).map(srvStream);
+  th.msgs.splice(0, th.msgs.length, ...r.messages.map(x => reactive(srvMsg(x))), ...live.map(x => reactive(x)));
+  // Lu jusqu'où : gardé avec l'état de l'interface ; un fil vu pour la première fois dans ce navigateur est tenu pour lu.
+  const seen = srvSeen();
+  if (seen[id] === undefined) seen[id] = r.messages.at(-1)?.created_at || 0;
+  th.read[store.session] = th.msgs.filter(m => m.status !== 'stream' && m.at <= seen[id]).length;
+}
+function srvMarkRead(key) {
+  const id = SRV.keys[key], last = store.threads[key]?.msgs.filter(m => m.status !== 'stream').at(-1);
+  if (id && last) srvSeen()[id] = Math.max(srvSeen()[id] || 0, last.at);
+}
+function srvOnMessage(x) {
+  const key = srvKeyOf(x.thread_id);
+  if (!key) {
+    // Fil inconnu (une réunion ouverte par quelqu'un d'autre) : les fils des projets chargés sont relus, une fois.
+    if (!SRV.threads[x.thread_id] && !SRV.asked[x.thread_id]) { SRV.asked[x.thread_id] = true; Object.keys(SRV.loaded).forEach(pid => srvLoadThreads(pid, true)); }
+    return;
+  }
+  const msgs = thread(key).msgs;
+  if (msgs.some(m => m.id === x.id)) return;
+  if (x.run_id) { const i = msgs.findIndex(m => m.id === 'run:' + x.run_id); if (i >= 0) msgs.splice(i, 1); }
+  const j = msgs.findIndex(m => m.status === 'stream');
+  if (j < 0) msgs.push(reactive(srvMsg(x))); else msgs.splice(j, 0, reactive(srvMsg(x)));
+}
+function srvRun(r) {
+  const live = r.status === 'queued' || r.status === 'running';
+  if (live && srvEnded.has(r.id)) return;
+  if (!live) srvEnded.add(r.id);
+  const prev = SRV.runs[r.id];
+  if (live) SRV.runs[r.id] = Object.assign(prev || { live: '' }, { id: r.id, thread_id: r.thread_id || prev?.thread_id, persona_id: r.persona_id, user_id: r.user_id, status: r.status, created_at: r.created_at, started_at: r.started_at, task_id: r.task_id });
+  else delete SRV.runs[r.id];
+  const key = srvKeyOf(r.thread_id || prev?.thread_id);
+  if (!key) return;
+  const msgs = thread(key).msgs, i = msgs.findIndex(m => m.id === 'run:' + r.id);
+  if (live && i < 0) msgs.push(reactive(srvStream(SRV.runs[r.id])));
+  else if (!live && i >= 0) msgs.splice(i, 1);
+}
+/** Texte de la persona au fil de l'exécution (blocs de texte envoyés par le runner). */
+function srvRunEvent(ev) {
+  const r = SRV.runs[ev.run_id];
+  if (!r || ev.kind !== 'text' || typeof ev.data !== 'string' || !ev.data.trim()) return;
+  r.live = (r.live ? r.live + '\n\n' : '') + ev.data;
+  const key = srvKeyOf(r.thread_id), m = key && thread(key).msgs.find(x => x.id === 'run:' + r.id);
+  if (m) m.text = r.live;
+}
+function srvAnswered(messageId, n, a) {
+  for (const th of Object.values(store.threads)) {
+    const m = th.msgs.find(x => x.id === messageId);
+    if (m) { m.answers = { ...(m.answers || {}), [n]: a }; m.cardDone = srvCardDone(m); return; }
+  }
+}
+/** Plan du serveur dans la forme du prototype (bloc du fil, « Attend ta réponse »). */
+function srvPlanView(id) {
+  const pl = SRV.plans[id];
+  if (!pl) return null;
+  const d = pl.data || {}, lotTasks = Object.values(SRV.tasks).filter(t => pl.lot_id && t.lot_id === pl.lot_id);
+  const tasks = (d.tasks || []).map(x => {
+    const t = lotTasks.find(y => y.code === x.id);
+    return { persona: x.assignee, titre: x.title, effort: x.effort, est: Math.round((x.estimate_human_h || 0) * 60), status: t ? SRV_TASK[t.status] || 'a-faire' : 'a-faire' };
+  });
+  const done = tasks.length && tasks.every(t => ['fait', 'annule'].includes(t.status));
+  const status = pl.status === 'validee' ? (done ? 'termine' : 'en-cours') : { proposee: 'propose', refusee: 'refuse', remplacee: 'remplace' }[pl.status];
+  return { id: pl.id, srv: true, objectif: d.lot?.title || 'Plan', tasks, status, project: pl.project_id, thread: srvKeyOf(pl.thread_id), uid: pl.requested_by };
+}
+async function srvSend(key, text) {
+  let id = SRV.keys[key];
+  if (!id) {
+    // Premier message d'un fil privé ou de la réunion : le serveur l'ouvre (ou le retrouve).
+    const body = key.endsWith('/reunion') ? { kind: 'reunion' } : { persona_id: pidOfKey(key) };
+    const r = await SRVX.api(`/projects/${projOfKey(key)}/threads`, { body });
+    srvAddThread(r.thread);
+    id = r.thread.id;
+    srvSeen()[id] = 0;
+  }
+  const r = await SRVX.api(`/threads/${id}/messages`, { body: { text } });
+  srvOnMessage(r.message);
+  // Les événements en direct ont souvent déjà dit plus récent (en cours, voire fini) que cette réponse : rien n'est écrasé.
+  r.runs.forEach(x => { if (!SRV.runs[x.id]) srvRun(x); });
+  srvMarkRead(key);
+}
+// « Ma consommation du jour » : exécutions finies du compte depuis minuit, d'après le serveur.
+async function srvLoadUsage() {
+  const d = new Date(); d.setHours(0, 0, 0, 0);
+  try { SRV.usage = await SRVX.api(`/usage/me?since=${d.getTime()}`); } catch (e) { /* la carte garde ses chiffres */ }
+}
+let srvUsageTimer = 0;
+function srvUsageSoon() { if (!srvUsageTimer) srvUsageTimer = setTimeout(() => { srvUsageTimer = 0; srvLoadUsage(); }, 800); }
+/** Fichier d'une branche pour la visionneuse ; `undefined` tant qu'il se charge, `null` s'il n'existe pas. */
+function srvFile(proj, branch, path) {
+  const k = `${proj}|${branch}|${path}`;
+  if (!(k in SRV.files)) {
+    SRV.files[k] = undefined;
+    SRVX.api(`/projects/${proj}/repo/file?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(path)}`)
+      .then(r => { SRV.files[k] = r.binary ? '(fichier binaire : pas d’aperçu)' : r.content + (r.truncated ? '\n\n… (tronqué à 1 Mo)' : ''); })
+      .catch(() => { SRV.files[k] = null; });
+  }
+  return SRV.files[k];
+}
+
 const clock = ref(Date.now());
 setInterval(() => (clock.value = Date.now()), 1000);
 
@@ -739,7 +939,8 @@ function openSujet(s) {
     srvTry(() => SRVX.api(`/sujets/${s.id}/cadrage`, { body: {} })).then(r => {
       if (!r) return;
       s.thread = r.thread.id;
-      store.ui.srvCadrage = { sujet: s.id, titre: s.titre, thread: r.thread.id, started: !!r.started };
+      const key = srvAddThread(r.thread);
+      if (key) { store.ui.thread[u.id] = key; srvLoadMessages(r.thread.id).catch(() => {}); }
       if (location.hash.slice(1) !== 'equipe') location.hash = 'equipe';
     });
     return true;
@@ -1046,6 +1247,7 @@ const app = createApp({
       if (SRV.on && !n.read?.[me.value.id]) SRVX.api(`/notifications/${n.id}/read`, { body: {} }).catch(() => {});
       if (n.sujet) store.ui.openSujet = n.sujet;
       if (n.task) store.ui.openTask = n.task;
+      if (n.srvThread) store.ui.srvOpenThread = n.srvThread;
       n.read = n.read || {}; n.read[me.value.id] = true; notifOpen.value = false;
       if (n.project && visibleProjects(me.value).some(p => p.id === n.project)) setProject(n.project);
       if (n.thread) store.ui.thread[me.value.id] = n.thread;
@@ -1241,7 +1443,7 @@ const app = createApp({
       <b>Serveur</b>
       <span class="mono">{{ SRV.info.name }} {{ SRV.info.version }}</span>
       <span class="srv-live" :class="SRV.live"><span class="dot"></span>{{ SRV.live==='en-ligne' ? 'en direct' : SRV.live==='reconnexion' ? 'reconnexion…' : SRV.live==='connexion' ? 'connexion…' : 'hors connexion' }}</span>
-      <span class="help" style="margin:0">Branchés : connexion, accueil, notifications. Les autres écrans suivent dans le lot W.</span>
+      <span class="help" style="margin:0">Branchés : connexion, accueil, notifications, fils de l’équipe. Les autres écrans suivent dans le lot W.</span>
     </div>
     <div v-else class="foot">
       <b>Prototype</b>
@@ -1575,7 +1777,7 @@ app.component('msg-card', {
   <b class="mc-t">{{ card.title }}</b>
   <p v-if="card.text" class="mc-x">{{ card.text }}</p>
   <dl v-if="card.fields.length" class="mc-f"><template v-for="(f,i) in card.fields" :key="i"><dt>{{ f[0] }}</dt><dd class="mono">{{ f[1] }}</dd></template></dl>
-  <div v-if="card.actions.length" class="mc-a"><button v-for="(a,i) in card.actions" :key="i" class="btn sm" :class="{primary: a.primary && !done}" :disabled="!!done && (a.act==='choose' || a.act==='merge')" @click="$emit('act', a)">{{ a.label }}</button></div>
+  <div v-if="card.actions.length" class="mc-a"><button v-for="(a,i) in card.actions" :key="i" class="btn sm" :class="{primary: a.primary && !done}" :disabled="!!done && (a.act==='choose' || a.act==='merge')" @click="$emit('act', a, i)">{{ a.label }}</button></div>
   <div v-if="done" class="mc-done"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.check"></svg>{{ done }}</div>
 </div>`,
 });
@@ -1586,7 +1788,9 @@ app.component('doc-viewer', {
     const v = computed(() => store.ui.viewer[store.session]);
     const repo = computed(() => store.git[v.value?.proj] || null);
     const msg = computed(() => (v.value?.src === 'msg' ? thread(v.value.key).msgs.find(m => m.id === v.value.id) : null));
-    const content = computed(() => (!v.value ? '' : v.value.src === 'msg' ? (msg.value ? splitCards(msg.value.text).body : null) : repo.value ? branchFiles(repo.value, v.value.branch)[v.value.path] ?? null : null));
+    const content = computed(() => (!v.value ? '' : v.value.src === 'msg' ? (msg.value ? splitCards(msg.value.text).body : null)
+      : SRV.on ? srvFile(v.value.proj, v.value.branch, v.value.path)
+      : repo.value ? branchFiles(repo.value, v.value.branch)[v.value.path] ?? null : null));
     const ext = computed(() => (v.value?.src === 'msg' ? 'md' : (v.value?.path || '').split('.').pop().toLowerCase()));
     const kind = computed(() => ({ md: 'md', markdown: 'md', html: 'html', htm: 'html', svg: 'html' }[ext.value] || 'code'));
     const lines = computed(() => String(content.value ?? '').split('\n'));
@@ -1603,7 +1807,7 @@ app.component('doc-viewer', {
     function close() { store.ui.viewer[store.session] = null; }
     function onKey(e) { if (e.key === 'Escape' && v.value?.full) v.value.full = false; }
     onMounted(() => addEventListener('keydown', onKey)); onBeforeUnmount(() => removeEventListener('keydown', onKey));
-    return { v, msg, content, kind, lines, st, who, docs, base, pick, copy, explore, close, SVG, timeStr: t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) };
+    return { SRV, v, msg, content, kind, lines, st, who, docs, base, pick, copy, explore, close, SVG, timeStr: t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) };
   },
   template: `<section class="card dviewer" :class="{full: v.full}" aria-label="Visionneuse">
   <div class="dv-h">
@@ -1616,14 +1820,15 @@ app.component('doc-viewer', {
     <div class="dv-acts">
       <div class="seg sm" role="group" aria-label="Affichage" v-if="kind!=='code'"><button :class="{on: v.mode==='rendu'}" :aria-pressed="v.mode==='rendu'" @click="v.mode='rendu'">Rendu</button><button :class="{on: v.mode==='source'}" :aria-pressed="v.mode==='source'" @click="v.mode='source'">Source</button></div>
       <button class="btn icon sm ghost" @click="copy" title="Copier le contenu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.copy"></svg><span class="sr">Copier le contenu</span></button>
-      <button v-if="v.src==='doc'" class="btn icon sm ghost" @click="explore" title="Ouvrir dans l’explorateur du dépôt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.git"></svg><span class="sr">Ouvrir dans l’explorateur</span></button>
+      <button v-if="v.src==='doc' && !SRV.on" class="btn icon sm ghost" @click="explore" title="Ouvrir dans l’explorateur du dépôt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.git"></svg><span class="sr">Ouvrir dans l’explorateur</span></button>
       <button class="btn icon sm ghost dv-full" @click="v.full=!v.full" :title="v.full ? 'Quitter le plein écran' : 'Plein écran'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="v.full ? SVG.shrink : SVG.expand"></svg><span class="sr">Plein écran</span></button>
       <button class="btn icon sm ghost" @click="close" title="Fermer la visionneuse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" v-html="SVG.x"></svg><span class="sr">Fermer</span></button>
     </div>
   </div>
   <div class="dv-docs" v-if="docs.length > 1" aria-label="Documents du fil"><button v-for="d in docs" :key="d.branch + d.path" class="chip" :class="{on: v.src==='doc' && d.path===v.path && d.branch===v.branch}" :title="d.branch + ' · ' + d.path" @click="pick(d)">{{ base(d.path) }}</button></div>
   <div class="dv-body">
-    <div v-if="content === null" class="empty">Ce document n’existe pas sur la branche {{ v.branch }}.<br>Il a peut-être été renommé ou supprimé.</div>
+    <div v-if="content === undefined" class="empty">Chargement du document…</div>
+    <div v-else-if="content === null" class="empty">Ce document n’existe pas sur la branche {{ v.branch }}.<br>Il a peut-être été renommé ou supprimé.</div>
     <rich-view v-else-if="kind!=='code' && v.mode==='rendu'" :src="content" :kind="kind" mentions/>
     <div v-else class="code"><div v-for="(l,i) in lines" :key="i" class="ln"><span class="n">{{ i+1 }}</span><span class="s">{{ l }}</span></div></div>
   </div>
@@ -1714,15 +1919,12 @@ app.component('srv-pending', {
   setup(props) {
     const NAMES = { projets: 'Projets', projet: 'Projet', equipe: 'Équipe', taches: 'Tâches', consommation: 'Consommation', personas: 'Personas', persona: 'Éditeur de persona', machines: 'Machines', releases: 'Releases des runners', acces: 'Utilisateurs et accès', compte: 'Mon compte' };
     const name = computed(() => NAMES[props.route] || 'Cet écran');
-    const cad = computed(() => (props.route === 'equipe' ? store.ui.srvCadrage : null));
-    return { name, cad, LEAD: computed(() => lead()?.prenom || 'La cheffe de projet') };
+    return { name };
   },
   template: `<div class="srv-wait">
   <h1 class="h1">{{ name }}</h1>
-  <div v-if="cad" class="card pad srv-cad" role="status"><b>Cadrage ouvert : {{ cad.titre }}</b>
-    <p class="t2" style="margin:6px 0 0">{{ cad.started ? LEAD + ' a reçu le sujet et prépare ses questions sur le serveur.' : 'Ton fil de cadrage existe déjà sur le serveur.' }} Il s’affichera ici à la prochaine étape du lot W, qui branche les fils de l’équipe. La notification « Plan à valider » arrive dès qu’un plan est proposé.</p></div>
   <div class="card pad">
-    <p class="t2" style="margin:0">Cet écran n’est pas encore branché sur le serveur. Le lot W branche l’interface écran par écran : la connexion, l’accueil et les notifications d’abord, puis les fils de l’équipe, les projets, les tâches et le reste. D’ici là, la démo du prototype, ouverte hors serveur, le montre avec des données fictives.</p>
+    <p class="t2" style="margin:0">Cet écran n’est pas encore branché sur le serveur. Le lot W branche l’interface écran par écran : la connexion, l’accueil, les notifications et les fils de l’équipe sont faits ; viennent ensuite les projets, les tâches et le reste. D’ici là, la démo du prototype, ouverte hors serveur, le montre avec des données fictives.</p>
     <p style="margin:14px 0 0"><a class="btn" href="#accueil">Revenir à l’accueil</a></p>
   </div>
 </div>`,
@@ -1966,14 +2168,39 @@ app.component('team-view', {
       return keys.map(k => ({ key: k, p: P(pidOfKey(k)), s: sujetOfKey(k) })).filter(x => x.p);
     });
     const unread = k => (store.threads[k]?.msgs.length || 0) > (store.threads[k]?.read?.[uid.value] || 0);
-    watch([cur, () => msgs.value.length], () => { const t = thread(cur.value); t.read[uid.value] = t.msgs.length; }, { immediate: true });
-    const mine = computed(() => store.usage.byUser[uid.value] || { tokens: 0, machineMs: 0, humanMs: 0 });
-    const pending = computed(() => Object.values(store.plans).filter(pl => pl.uid === uid.value && pl.project === proj.value && pl.status === 'propose'));
-    const run = computed(() => (curP.value ? runs[curP.value.id] : Object.values(runs).find(r => r.thread === RK.value)));
+    watch([cur, () => msgs.value.length], () => { const t = thread(cur.value); t.read[uid.value] = t.msgs.length; if (SRV.on) srvMarkRead(cur.value); }, { immediate: true });
+    // Mode serveur : fils et messages du projet chargés à l'ouverture de l'écran, puis tenus à jour en direct.
+    if (SRV.on) { srvLoadThreads(proj.value); srvLoadUsage(); }
+    // Fil désigné par une notification (« Plan à valider ») : ouvert dès que les fils du projet sont là.
+    watch(() => [store.ui.srvOpenThread, SRV.loaded[proj.value]], ([id]) => {
+      if (!SRV.on || !id) return;
+      const key = srvKeyOf(id);
+      if (key) { cur.value = key; store.ui.srvOpenThread = null; }
+      else if (SRV.loaded[proj.value] === 'ok') store.ui.srvOpenThread = null;
+    }, { immediate: true });
+    const mine = computed(() => (SRV.on
+      ? { tokens: SRV.usage?.tokens || 0, machineMs: SRV.usage?.machine_ms || 0, runs: SRV.usage?.runs || 0, usd: SRV.usage?.cost_usd || 0 }
+      : store.usage.byUser[uid.value] || { tokens: 0, machineMs: 0, humanMs: 0 }));
+    const pending = computed(() => (SRV.on
+      ? Object.values(SRV.plans).filter(pl => pl.status === 'proposee' && pl.project_id === proj.value
+          && (pl.requested_by === uid.value || (SRV.threads[pl.thread_id]?.user_id === uid.value && SRV.threads[pl.thread_id]?.kind !== 'reunion')))
+        .map(pl => srvPlanView(pl.id)).filter(pl => pl?.thread)
+      : Object.values(store.plans).filter(pl => pl.uid === uid.value && pl.project === proj.value && pl.status === 'propose')));
+    // Exécution en cours dans le fil affiché ; en mode serveur, celle du serveur (en file ou en cours).
+    const srvRunView = r => r && { id: r.id, start: r.started_at || r.created_at, queued: r.status === 'queued' };
+    const run = computed(() => (SRV.on
+      ? srvRunView(Object.values(SRV.runs).filter(r => r.thread_id === SRV.keys[cur.value]).sort((a, b) => (b.status === 'running') - (a.status === 'running'))[0])
+      : curP.value ? runs[curP.value.id] : Object.values(runs).find(r => r.thread === RK.value)));
     const runFor = pid => runs[pid];
-    function stateOf(p) { const r = runs[p.id]; return r ? (r.queued ? 'attend' : 'en cours') : 'libre'; }
+    function stateOf(p) {
+      if (SRV.on) { const rs = Object.values(SRV.runs).filter(r => r.persona_id === p.id); return rs.some(r => r.status === 'running') ? 'en cours' : rs.length ? 'attend' : 'libre'; }
+      const r = runs[p.id]; return r ? (r.queued ? 'attend' : 'en cours') : 'libre';
+    }
     function open(p) { cur.value = threadKey(uid.value, p.id); }
-    function stop() { run.value?.ctrl?.abort(); }
+    function stop() {
+      if (SRV.on) { const id = run.value?.id; if (id) srvTry(() => SRVX.api(`/runs/${id}/cancel`, { body: {} }), 'Exécution arrêtée.'); return; }
+      run.value?.ctrl?.abort();
+    }
     function author(m) {
       if (m.from === 'system') return { name: 'Cockpit' };
       if (m.from.startsWith('u:')) { const u = store.users.find(x => x.id === m.from.slice(2)); return { name: u?.name || 'Utilisateur', u }; }
@@ -1985,9 +2212,19 @@ app.component('team-view', {
     const msgBox = ref(null);
     watch(() => [msgs.value.length, msgs.value[msgs.value.length - 1]?.text], () => nextTick(() => { const el = msgBox.value; if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 160) el.scrollTop = el.scrollHeight; }));
     watch(cur, () => nextTick(() => { if (msgBox.value) msgBox.value.scrollTop = msgBox.value.scrollHeight; }), { immediate: true });
-    const plan = id => store.plans[id];
-    function validate(pl) { if (pl.status !== 'propose') return; executePlan(pl); toast('Plan validé : Camille distribue les tâches.', 'good'); }
-    function refuse(pl) { pl.status = 'refuse'; addMsg(pl.thread, { from: 'system', text: 'Plan refusé. Précise ta demande à Camille pour un nouveau découpage.' }); }
+    const plan = id => (SRV.on ? srvPlanView(id) : store.plans[id]);
+    function srvDecide(pl, action, ok) {
+      return srvTry(() => SRVX.api(`/plans/${pl.id}/decision`, { body: { action } }), ok).then(r => { if (r) SRV.plans[r.plan.id] = r.plan; });
+    }
+    function validate(pl) {
+      if (pl.status !== 'propose') return;
+      if (SRV.on) return srvDecide(pl, 'validate', 'Plan validé : ses tâches partent au kanban du projet.');
+      executePlan(pl); toast('Plan validé : Camille distribue les tâches.', 'good');
+    }
+    function refuse(pl) {
+      if (SRV.on) return srvDecide(pl, 'refuse', '');
+      pl.status = 'refuse'; addMsg(pl.thread, { from: 'system', text: 'Plan refusé. Précise ta demande à Camille pour un nouveau découpage.' });
+    }
     function goPlan(pl) { cur.value = pl.thread; }
     const P_ = P;
     const viewer = computed(() => { const v = store.ui.viewer[uid.value]; return v && v.proj === proj.value ? v : null; });
@@ -2001,12 +2238,17 @@ app.component('team-view', {
     const hasBlocks = m => window.STTRich && STTRich.hasBlocks(m.text);
     function viewMsg(m) { openViewer({ src: 'msg', proj: proj.value, key: cur.value, id: m.id }); }
     function viewDoc(d) { openViewer({ src: 'doc', proj: d.proj, branch: d.branch, path: d.path }); }
-    function cardAct(m, i, a) {
+    function cardAct(m, i, a, k) {
       const u = meUser.value, first = u.name.split(' ')[0];
       if (a.act === 'open-doc') return viewDoc(a.arg);
       if (a.act === 'goto') { location.hash = a.arg; return; }
       m.cardDone = m.cardDone || {};
       if (m.cardDone[i]) return;
+      if (SRV.on) {
+        // RG_34_08 : une réponse par carte, enregistrée par le serveur ; choose y écrit le message, et la persona répond.
+        srvTry(() => SRVX.api(`/messages/${m.id}/cards/${i}`, { body: { action: k } })).then(r => { if (r) srvAnswered(m.id, i, r.answer); });
+        return;
+      }
       if (a.act === 'merge') {
         const pr = store.projects.find(x => x.id === a.arg.proj);
         if (!pr || !canManage(pr)) { toast('Seul un admin ou le superviseur du projet peut fusionner.', 'bad'); return; }
@@ -2024,7 +2266,7 @@ app.component('team-view', {
     const meUser = computed(() => store.users.find(u => u.id === uid.value));
     const myVars = computed(() => ptVars(promptTheme(meUser.value)));
     const timeStr = t => new Date(t).toLocaleTimeString(LOCALE[meUser.value?.prefs?.lang] || 'fr-FR', { hour: '2-digit', minute: '2-digit' });
-    return { curS, curSInfo, SUJET_ST, tall, open_, CLAMP, viewer, mp, richMsg, hasBlocks, viewMsg, viewDoc, cardAct, proj, RK, isR, meUser, myVars, store, cur, curP, msgs, team, myThreads, unread, mine, pending, run, runFor, stateOf, open, stop, author, parts, msgBox, plan, validate, refuse, goPlan, P: P_, ENGINES, clock, fmtTok, fmtDur, timeStr, SVG };
+    return { SRV, curS, curSInfo, SUJET_ST, tall, open_, CLAMP, viewer, mp, richMsg, hasBlocks, viewMsg, viewDoc, cardAct, proj, RK, isR, meUser, myVars, store, cur, curP, msgs, team, myThreads, unread, mine, pending, run, runFor, stateOf, open, stop, author, parts, msgBox, plan, validate, refuse, goPlan, P: P_, ENGINES, clock, fmtTok, fmtDur, timeStr, SVG };
   },
   template: `<div class="team" :class="{viewing: !!viewer}">
   <div class="card team-list" aria-label="Équipe">
@@ -2052,13 +2294,14 @@ app.component('team-view', {
         <option v-for="p in team.filter(p => !myThreads.some(t => t.p.id===p.id && !t.s))" :key="'n'+p.id" :value="proj + '/' + store.session + ':' + p.id">{{ p.prenom }} (nouveau)</option>
       </select>
       <template v-if="run">
-        <span class="badge good live"><span class="dot"></span>en cours · {{ Math.max(0, Math.round((clock - run.start)/1000)) }} s</span>
+        <span class="badge live" :class="run.queued ? 'warn' : 'good'"><span class="dot"></span>{{ run.queued ? 'en file' : 'en cours' }} · {{ Math.max(0, Math.round((clock - run.start)/1000)) }} s</span>
         <button class="btn sm danger" @click="stop" title="Arrêter l’exécution"><svg viewBox="0 0 24 24" fill="currentColor" v-html="SVG.stop"></svg><span class="sr">Arrêter</span></button>
       </template>
     </div>
     <div v-if="curS" class="sj-bar"><span class="badge" :class="SUJET_ST[curSInfo.state][1]"><span class="dot"></span>{{ SUJET_ST[curSInfo.state][0] }}</span><span class="t2">Fil privé de cadrage : le plan que tu valides ici devient un lot rattaché au sujet.</span><a href="#accueil" class="btn sm ghost">Accueil</a></div>
     <div class="msgs" ref="msgBox" aria-live="polite">
-      <div v-if="!msgs.length" class="empty">Écris ton premier message à {{ curP ? curP.prenom : 'l’équipe' }}.<br><span v-if="curP && curP.roleKey==='cheffe-de-projet'">Camille te propose un plan découpé en tâches, que tu valides avant distribution.</span></div>
+      <div v-if="!msgs.length && SRV.on && SRV.loaded[proj] === 'chargement'" class="empty">Chargement des fils…</div>
+      <div v-else-if="!msgs.length" class="empty">Écris ton premier message à {{ curP ? curP.prenom : 'l’équipe' }}.<br><span v-if="curP && curP.roleKey==='cheffe-de-projet'">Camille te propose un plan découpé en tâches, que tu valides avant distribution.</span></div>
       <div v-for="m in msgs" :key="m.id" class="msg" :class="{wide: richMsg(m) || m.card, me: m.from==='u:'+store.session, sys: m.from==='system' && !m.card, sysc: m.from==='system' && m.card, themed: m.from==='u:'+store.session && meUser.prefs.applyMine}" :style="m.from==='u:'+store.session && meUser.prefs.applyMine ? myVars : null">
         <template v-if="m.from!=='system'">
           <p-icon v-if="author(m).p" :p="author(m).p" :size="32"/>
@@ -2072,17 +2315,17 @@ app.component('team-view', {
             <div v-if="richMsg(m) && mp(m).body" class="clampbox" :class="{clamped: tall[m.id] && !open_[m.id]}"><rich-view :src="mp(m).body" mentions @size="h => tall[m.id] = h > CLAMP + 60"/></div>
             <div v-if="richMsg(m) && tall[m.id]" class="clamp-acts"><button class="btn sm ghost" @click="open_[m.id] = !open_[m.id]" :aria-expanded="!!open_[m.id]">{{ open_[m.id] ? 'Réduire' : 'Tout afficher' }}</button><button class="btn sm ghost" @click="viewMsg(m)">Ouvrir dans la visionneuse</button></div>
             <template v-else-if="!richMsg(m)"><template v-for="(x,i) in parts(m.text)" :key="i"><span v-if="x.m" class="mention">{{ x.s }}</span><template v-else>{{ x.s }}</template></template></template>
-            <msg-card v-for="(c,i) in mp(m).cards" :key="'c'+i" :card="c" :done="m.cardDone && m.cardDone[i]" @act="a => cardAct(m, i, a)"/>
+            <msg-card v-for="(c,i) in mp(m).cards" :key="'c'+i" :card="c" :done="m.cardDone && m.cardDone[i]" @act="(a, k) => cardAct(m, i, a, k)"/>
             <button v-if="m.doc" class="doc-chip" :class="{on: viewer && viewer.src==='doc' && viewer.path===m.doc.path}" @click="viewDoc(m.doc)" :title="'Ouvrir ' + m.doc.path + ' dans la visionneuse'"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.file"></svg><span class="mono ell">{{ m.doc.path }}</span><span class="muted ell">{{ m.doc.branch }}</span></button>
             <div v-if="m.plan && plan(m.plan)" class="plan">
               <div class="ph">Plan · {{ plan(m.plan).objectif }}</div>
               <div v-for="(t,i) in plan(m.plan).tasks" :key="i" class="task">
                 <p-icon v-if="P(t.persona)" :p="P(t.persona)" :size="28"/>
                 <div style="flex:1;min-width:0"><b>{{ t.titre }}</b><div class="muted" style="font-size:12.5px">{{ P(t.persona)?.prenom }} · effort {{ t.effort }} · ≈ {{ t.est }} min</div></div>
-                <span class="badge" :class="{good: t.status==='fait', warn: t.status==='en-cours', bad: t.status==='echec'}">{{ {"a-faire":"à faire","en-cours":"en cours","fait":"fait","echec":"échec","ignoree":"ignorée"}[t.status] }}</span>
+                <span class="badge" :class="{good: t.status==='fait', warn: t.status==='en-cours' || t.status==='revue', bad: t.status==='echec'}">{{ {"a-faire":"à faire","en-cours":"en cours","revue":"en revue","fait":"fait","echec":"échec","annule":"annulée","ignoree":"ignorée"}[t.status] }}</span>
               </div>
               <div class="acts" v-if="plan(m.plan).status==='propose'"><button class="btn sm primary" @click="validate(plan(m.plan))"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.check"></svg>Valider et distribuer</button><button class="btn sm ghost" @click="refuse(plan(m.plan))">Refuser</button></div>
-              <div class="acts muted" v-else>{{ {"en-cours":"Distribution en cours…","termine":"Plan terminé.","refuse":"Plan refusé.","annule":"Plan annulé."}[plan(m.plan).status] }}</div>
+              <div class="acts muted" v-else>{{ {"en-cours":"Distribution en cours…","termine":"Plan terminé.","refuse":"Plan refusé.","annule":"Plan annulé.","remplace":"Plan remplacé par une nouvelle proposition."}[plan(m.plan).status] }}</div>
             </div>
             <div class="mfoot" v-if="m.meta"><span>≈ {{ fmtTok(m.meta.tokens) }} tokens</span><span>{{ fmtDur(m.meta.ms) }} machine</span><span>{{ m.meta.machine }} · {{ m.meta.uuid }}</span><span>{{ m.meta.model }} · {{ m.meta.effort }}</span><span v-if="m.meta.simulated">simulation</span></div>
           </div>
@@ -2102,14 +2345,16 @@ app.component('team-view', {
     </div>
     <div class="card pad">
       <b>Ma consommation du jour</b>
-      <div class="kpis"><div><small>Tokens</small><b>{{ fmtTok(mine.tokens) }}</b></div><div><small>Équiv. coût</small><b>{{ (mine.tokens/1e6*7.5).toFixed(2).replace('.',',') }} $</b></div><div><small>Machine</small><b>{{ fmtDur(mine.machineMs) }}</b></div><div><small>Humain</small><b>{{ fmtDur(mine.humanMs) }}</b></div></div>
-      <div class="help">Coût estimé au tarif moyen ; tokens estimés dans ce prototype.</div>
+      <div class="kpis" v-if="SRV.on"><div><small>Tokens</small><b>{{ fmtTok(mine.tokens) }}</b></div><div><small>Équiv. coût</small><b>{{ (mine.usd || mine.tokens/1e6*7.5).toFixed(2).replace('.',',') }} $</b></div><div><small>Machine</small><b>{{ fmtDur(mine.machineMs) }}</b></div><div><small>Exécutions</small><b>{{ mine.runs }}</b></div></div>
+      <div class="kpis" v-else><div><small>Tokens</small><b>{{ fmtTok(mine.tokens) }}</b></div><div><small>Équiv. coût</small><b>{{ (mine.tokens/1e6*7.5).toFixed(2).replace('.',',') }} $</b></div><div><small>Machine</small><b>{{ fmtDur(mine.machineMs) }}</b></div><div><small>Humain</small><b>{{ fmtDur(mine.humanMs) }}</b></div></div>
+      <div class="help" v-if="SRV.on">Tes exécutions finies depuis minuit, d’après le serveur ; coût au tarif moyen quand le moteur ne le donne pas.</div>
+      <div class="help" v-else>Coût estimé au tarif moyen ; tokens estimés dans ce prototype.</div>
     </div>
     <div class="card pad">
       <b>Attend ta réponse</b>
       <div v-if="!pending.length" class="muted" style="margin-top:8px;font-size:13px">Rien en attente.</div>
       <div v-for="pl in pending" :key="pl.id" style="margin-top:10px">
-        <div class="t2" style="font-size:13px">Camille : valider le plan « {{ pl.objectif }} » ({{ pl.tasks.length }} tâches, ≈ {{ Math.round(pl.tasks.reduce((a,t)=>a+t.est,0)/6)/10 }} h).</div>
+        <div class="t2" style="font-size:13px">{{ SRV.on ? (P(SRV.plans[pl.id]?.proposed_by)?.prenom || 'Cheffe de projet') : 'Camille' }} : valider le plan « {{ pl.objectif }} » ({{ pl.tasks.length }} tâches, ≈ {{ Math.round(pl.tasks.reduce((a,t)=>a+t.est,0)/6)/10 }} h).</div>
         <button class="btn sm primary" style="margin-top:8px" @click="goPlan(pl)">Voir le plan</button>
       </div>
     </div>
@@ -2138,7 +2383,7 @@ app.component('chat-composer', {
     addEventListener('resize', fit);
     function onInput() {
       err.value = '';
-      const now = Date.now(); if (lastInput && now - lastInput < 15000) addUsage(store.session, 0, 0, now - lastInput); lastInput = now;
+      const now = Date.now(); if (!SRV.on && lastInput && now - lastInput < 15000) addUsage(store.session, 0, 0, now - lastInput); lastInput = now;
       fit(); suggest();
     }
     function suggest() {
@@ -2182,6 +2427,13 @@ app.component('chat-composer', {
       const em = raw.match(/(^|\s)!(low|medium|high|xhigh|max)\b/);
       const effort = em ? em[2] : null;
       if (effort && (effIdx(effort) < effIdx(target.min) || effIdx(effort) > effIdx(target.max))) { err.value = `Effort « ${effort} » hors des bornes de ${target.prenom} (${target.min} – ${target.max}).`; return; }
+      if (SRV.on) {
+        // Le serveur enregistre le message et lance les exécutions (persona du fil, mentions, ou cheffe de projet en réunion).
+        const key = props.thread;
+        text.value = ''; sug.value = []; big.value = false; nextTick(fit);
+        srvSend(key, raw).catch(e => { err.value = e.message; if (!store.drafts[key]) store.drafts[key] = raw; });
+        return;
+      }
       addMsg(props.thread, { from: 'u:' + store.session, text: raw });
       track(store.session, 'p', 1);
       text.value = ''; sug.value = []; big.value = false;

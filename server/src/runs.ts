@@ -136,6 +136,15 @@ export class Runs {
     return rows.filter((t) => u.role === 'admin' || t.kind === 'reunion' || t.user_id === u.id);
   }
 
+  /** Ce que la liste des fils d'un projet montre en plus : nombre de messages, dernier message, exécutions en cours. */
+  threadSummary(t: ThreadRow): ThreadRow & { messages: number; last_at: number | null; active_runs: unknown[] } {
+    const m = this.db.prepare('SELECT COUNT(*) AS n, MAX(created_at) AS last FROM messages WHERE thread_id = ?').get(t.id) as { n: number; last: number | null };
+    const active = this.db
+      .prepare("SELECT id, persona_id, user_id, status, effort, task_id, created_at, started_at FROM runs WHERE thread_id = ? AND status IN ('queued','running') ORDER BY created_at")
+      .all(t.id) as unknown[];
+    return { ...t, messages: m.n, last_at: m.last, active_runs: active };
+  }
+
   /** Lecture d'un fil : le sien, le fil de réunion d'un projet visible, ou tout fil pour un admin. */
   canRead(t: ThreadRow, u: { id: string; role: string }): boolean {
     if (u.role === 'admin' || t.user_id === u.id) return true;
@@ -210,26 +219,30 @@ export class Runs {
     const targets: Array<{ persona: Persona; effort: Effort | null }> = [];
     const errors: string[] = [];
     const mentions = parseMentions(text);
+    // Effort libre (`!high`, sans mention accrochée) : il vaut pour les personas visées sans effort propre ; retiré du prompt.
+    const loose = /(^|\s)!(low|medium|high|xhigh|max)\b/u.exec(text);
+    const prompt = loose ? text.replace(/(^|\s)!(low|medium|high|xhigh|max)\b/u, '$1').trim() : text;
     for (const m of mentions) {
       const p = this.personas.resolve(m.handle);
       if (!p) errors.push(`Aucune persona ne répond à @${m.handle}.`);
       else if (project && !project.personas.includes(p.id)) errors.push(`${p.name} ne fait pas partie de l’équipe du projet ${project.name}.`);
       else targets.push({ persona: p, effort: m.effort });
     }
-    // La persona du fil répond quand personne n'est mentionné ; une mention refusée ne la fait pas répondre à la place.
-    if (!mentions.length && thread.persona_id) {
-      const p = this.personas.get(thread.persona_id);
+    // La persona du fil répond quand personne n'est mentionné ; dans un fil de projet sans persona (réunion), c'est la
+    // cheffe de projet (RG_30_13, RG_25_01). Une mention refusée ne fait répondre personne à la place.
+    if (!mentions.length) {
+      const p = thread.persona_id ? this.personas.get(thread.persona_id) : project && this.projects ? this.projects.lead(project) : null;
       if (p && p.status === 'active') targets.push({ persona: p, effort: null });
     }
     if (!targets.length && !errors.length) errors.push('Mentionne une persona avec @nom, par exemple @lea.');
     const runs: RunRow[] = [];
     for (const t of targets) {
-      const eff = clampEffort(t.persona, t.effort);
+      const eff = clampEffort(t.persona, t.effort ?? ((loose?.[2] as Effort | undefined) ?? null));
       if (eff.error) {
         errors.push(eff.error);
         continue;
       }
-      const run = this.createRun(userId, threadId, t.persona, eff.effort, text);
+      const run = this.createRun(userId, threadId, t.persona, eff.effort, prompt);
       runs.push(run);
       if (project) this.hooks.directRequest?.(thread, t.persona, run);
     }
@@ -488,6 +501,21 @@ export class Runs {
   }
 
   // ---- consommation ---------------------------------------------------------------------------------------------------
+
+  /** Consommation d'un compte depuis `sinceMs` : ses exécutions finies (dont celles des tâches des plans qu'il a validés). */
+  usageOf(userId: string, sinceMs: number): { since: number; runs: number; tokens: number; machine_ms: number; cost_usd: number } {
+    const rows = this.db
+      .prepare("SELECT usage, cost_usd, wall_ms FROM runs WHERE user_id = ? AND created_at >= ? AND status IN ('done','error','cancelled')")
+      .all(userId, sinceMs) as Array<{ usage: string | null; cost_usd: number | null; wall_ms: number | null }>;
+    const out = { since: sinceMs, runs: rows.length, tokens: 0, machine_ms: 0, cost_usd: 0 };
+    for (const r of rows) {
+      const u = parse<Usage | null>(r.usage, null);
+      out.tokens += (u?.input ?? 0) + (u?.output ?? 0);
+      out.machine_ms += r.wall_ms ?? 0;
+      out.cost_usd += r.cost_usd ?? 0;
+    }
+    return out;
+  }
 
   usage(sinceMs: number): unknown {
     const rows = this.db

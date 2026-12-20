@@ -245,4 +245,16 @@ describe('lot S2 : plans, lots et tâches', () => {
     assert.equal((await api(`/api/v1/plans/${plan.id}/decision`, { token: tok.sup, body: { action: 'validate' } })).status, 409);
     assert.equal((await api('/api/v1/projects/stt/tasks', { token: tok.sup })).json.tasks.length, before);
   });
+
+  it('RG_25_03 : en réunion, la personne dont le message a produit le plan en décide', async () => {
+    // Le fil de réunion est ouvert par le superviseur ; Ana écrit sans mention : la cheffe de projet répond (RG_30_13).
+    const reunion = (await api('/api/v1/projects/stt/threads', { token: tok.sup, body: { kind: 'reunion' } })).json.thread;
+    await api(`/api/v1/threads/${reunion.id}/messages`, { token: tok.ana, body: { text: 'Un plan pour la doc ?' } });
+    const c = await runner.start('camille', 'Un plan pour la doc ?');
+    runner.end(c.run_id, json({ ...PLAN, lot: { id: 'L5', title: 'Doc', goal: '', is_new: true } }));
+    await sleep(150);
+    const plan = (await api('/api/v1/projects/stt/plans', { token: tok.ana })).json.plans.find((p: any) => p.data.lot.id === 'L5');
+    assert.equal(plan.requested_by, uid.ana);
+    assert.equal((await api(`/api/v1/plans/${plan.id}/decision`, { token: tok.ana, body: { action: 'refuse' } })).json.plan.status, 'refusee');
+  });
 });

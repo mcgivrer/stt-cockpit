@@ -72,6 +72,8 @@ export interface PlanRow {
   response_ms: number | null;
   lot_id: string | null;
   created_at: number;
+  /** Compte dont le message a produit le plan (celui de l'exécution de la cheffe de projet). */
+  requested_by: string | null;
 }
 export interface LotRow {
   id: string;
@@ -254,7 +256,7 @@ export class Work {
   // ---- lecture ---------------------------------------------------------------------------------------------------------
 
   plan(id: string): PlanRow | null {
-    const r = this.db.prepare('SELECT * FROM plans WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    const r = this.db.prepare('SELECT p.*, r.user_id AS requested_by FROM plans p LEFT JOIN runs r ON r.id = p.run_id WHERE p.id = ?').get(id) as Record<string, unknown> | undefined;
     return r ? ({ ...(r as unknown as PlanRow), data: parse<PlanData>(r.data as string, {} as PlanData) } as PlanRow) : null;
   }
 
@@ -524,7 +526,9 @@ export class Work {
     const pl = this.getPlan(u, planId);
     const p = this.projects.writable(pl.project_id, u);
     const thread = this.runs.threadOf(pl.thread_id)!;
-    if (thread.user_id !== u.id && !this.projects.canManage(p, u)) throw new Problem(403, 'forbidden', 'Seuls la personne du fil, le superviseur ou un admin décident du plan.');
+    // Dans le fil de réunion, partagé, c'est la personne dont le message a produit le plan qui décide.
+    const owner = thread.kind === 'reunion' ? pl.requested_by : thread.user_id;
+    if (owner !== u.id && !this.projects.canManage(p, u)) throw new Problem(403, 'forbidden', 'Seuls la personne qui a fait la demande, le superviseur ou un admin décident du plan.');
     if (pl.status !== 'proposee') throw new Problem(409, 'decided', 'Ce plan n’attend plus de décision.');
     const t = now();
     if (body.action === 'refuse') {

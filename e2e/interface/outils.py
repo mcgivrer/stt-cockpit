@@ -1,0 +1,147 @@
+# Outils des vérifications de l'interface : serveur du dépôt, appels à l'API, attente, et runner simulé.
+import asyncio
+import json
+import os
+import re
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+import websockets
+
+REPO = Path(__file__).resolve().parents[2]
+PROTOCOL = int(re.search(r'PROTOCOL_VERSION = (\d+)', (REPO / 'server/src/protocol.ts').read_text()).group(1))
+
+
+class Verif:
+    """Compte les contrôles et lance le serveur du dépôt sur un port et un dossier de données à part."""
+
+    def __init__(self, name, port):
+        self.base = f'http://127.0.0.1:{port}'
+        self.out = Path(tempfile.gettempdir()) / f'stt-{name}'
+        self.out.mkdir(exist_ok=True)
+        self.data = tempfile.mkdtemp(prefix=f'stt-{name}-')
+        self.ok = True
+        self.srv = subprocess.Popen(['node', 'server/src/main.ts'], cwd=REPO,
+                                    env={**os.environ, 'STT_PORT': str(port), 'STT_DATA_DIR': self.data, 'STT_ALLOW_FILE_REPOS': '1'},
+                                    stdout=open(self.out / 'serveur.log', 'w'), stderr=subprocess.STDOUT)
+
+    def check(self, cond, label):
+        print(('OK   ' if cond else 'ÉCHEC ') + label, flush=True)
+        self.ok = self.ok and bool(cond)
+
+    def api(self, path, token=None, body=None, method=None):
+        req = urllib.request.Request(self.base + '/api/v1' + path, method=method or ('POST' if body is not None else 'GET'),
+                                     data=None if body is None else json.dumps(body).encode(),
+                                     headers={'content-type': 'application/json', **({'authorization': 'Bearer ' + token} if token else {})})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            t = r.read()
+            return json.loads(t) if t else None
+
+    def login(self, email, pwd):
+        return self.api('/auth/login', body={'email': email, 'password': pwd})['token']
+
+    def stop(self):
+        import shutil
+        self.srv.terminate()
+        shutil.rmtree(self.data, ignore_errors=True)
+
+
+def until(fn, t=10):
+    end = time.time() + t
+    while time.time() < end:
+        try:
+            v = fn()
+            if v:
+                return v
+        except Exception:
+            pass
+        time.sleep(0.2)
+    return None
+
+
+class FakeRunner:
+    """Runner simulé : il répond comme le vrai protocole (hello, battements, run.event, run.ended) ; les réponses viennent du test."""
+
+    def __init__(self, base, token, uuid, providers, slots=8):
+        self.loop = asyncio.new_event_loop()
+        threading.Thread(target=self.loop.run_forever, daemon=True).start()
+        self.lock = threading.Condition()
+        self.inbox = []
+        self.running = set()
+        self.seq = {}
+        self.run(self._connect(base.replace('http', 'ws') + '/ws/runner', token, uuid, providers, slots))
+
+    def run(self, coro, t=10):
+        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(t)
+
+    async def _connect(self, url, token, uuid, providers, slots):
+        self.ws = await websockets.connect(url, additional_headers={'authorization': 'Bearer ' + token})
+        await self.ws.send(json.dumps({'type': 'hello', 'protocol': PROTOCOL, 'uuid': uuid, 'name': 'runner-e2e', 'version': '0.1.0', 'os': 'linux', 'arch': 'x86_64',
+                                       'labels': [], 'slots': slots, 'harnesses': [{'provider': p, 'ok': True, 'version': '1', 'models': [], 'error': None} for p in providers],
+                                       'git': '2.43.0'}))
+        while True:
+            m = json.loads(await self.ws.recv())
+            if m['type'] == 'welcome':
+                break
+        self.loop.create_task(self._read())
+        self.loop.create_task(self._beat(max(0.2, m['heartbeat_s'] / 2)))
+
+    async def _beat(self, every):
+        while True:
+            await asyncio.sleep(every)
+            await self.ws.send(json.dumps({'type': 'heartbeat', 'running': sorted(self.running)}))
+
+    async def _read(self):
+        async for raw in self.ws:
+            m = json.loads(raw)
+            if m['type'] == 'run.start':
+                self.running.add(m['run_id'])
+            if m['type'] == 'run.cancel' and m['run_id'] in self.running:
+                # Le vrai runner tue le CLI et rend la main : exécution interrompue.
+                await self.ws.send(json.dumps(self._ended(m['run_id'], '', 'cancelled')))
+            with self.lock:
+                self.inbox.append(m)
+                self.lock.notify_all()
+
+    def next(self, pred, t=10):
+        end = time.time() + t
+        with self.lock:
+            while True:
+                for i, m in enumerate(self.inbox):
+                    if pred(m):
+                        return self.inbox.pop(i)
+                left = end - time.time()
+                if left <= 0:
+                    raise TimeoutError('runner : rien reçu')
+                self.lock.wait(left)
+
+    def start(self, persona, match=None, t=10):
+        return self.next(lambda m: m['type'] == 'run.start' and m['persona_id'] == persona and (match is None or match in m['prompt']), t)
+
+    def text(self, run_id, text):
+        n = self.seq[run_id] = self.seq.get(run_id, 0) + 1
+        self.run(self.ws.send(json.dumps({'type': 'run.event', 'run_id': run_id, 'seq': n, 'kind': 'text', 'data': text})))
+
+    def _ended(self, run_id, text, status='done', structured=None):
+        self.running.discard(run_id)
+        return {'type': 'run.ended', 'run_id': run_id, 'status': status, 'session_id': 's-' + run_id, 'text': text,
+                'usage': {'input': 1200, 'cached_input': 0, 'cache_write': 0, 'output': 300, 'reasoning': 0}, 'wall_ms': 4200, 'cost_usd': None,
+                'error': 'échec simulé' if status == 'error' else None, 'structured': structured, 'git': None}
+
+    def end(self, run_id, text, structured=None, status='done'):
+        self.run(self.ws.send(json.dumps(self._ended(run_id, text, status, structured))))
+
+    def lead(self, run_id, reply, plan=None):
+        """Réponse de la cheffe de projet en sortie structurée native : `reply` montré dans le fil, `plan` enregistré proposé."""
+        out = {'reply': reply, 'plan': plan}
+        self.end(run_id, json.dumps(out, ensure_ascii=False), out)
+
+    def close(self):
+        try:
+            self.run(self.ws.close(), 3)
+        except Exception:
+            pass
