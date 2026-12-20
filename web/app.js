@@ -411,12 +411,12 @@ function toast(text, kind = '') { const t = { id: Math.random(), text, kind }; t
    navigateur sauf les préférences d'affichage. Les écrans pas encore branchés montrent un panneau d'attente plutôt que
    les données de la démo. Hors serveur, rien ne change : c'est la démo du prototype. */
 const SRVX = window.STTServer || null;
-const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', link: null, settings: { user_enroll: false }, tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
+const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', link: null, settings: { user_enroll: false }, catalog: null, tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
 /** État des fils (W2) : fils connus par id, id par clé du prototype, exécutions en cours, projets chargés, consommation, fichiers lus. */
 function srvThreadState() { return { threads: {}, keys: {}, runs: {}, loaded: {}, asked: {}, msgs: {}, usage: null, files: {}, repo: {}, dir: null }; }
 const SRV_UI = 'stt-cockpit-serveur-v1';
 /** Écrans branchés sur le serveur ; les autres attendent la suite du lot W. */
-const SRV_WIRED = ['accueil', 'equipe', 'taches', 'projets', 'projet', 'acces', 'compte', 'machines'];
+const SRV_WIRED = ['accueil', 'equipe', 'taches', 'projets', 'projet', 'acces', 'compte', 'machines', 'personas', 'persona'];
 const SRV_TASK = { 'a-faire': 'a-faire', prete: 'a-faire', 'en-cours': 'en-cours', 'en-revue': 'revue', terminee: 'fait', bloquee: 'bloquee', echec: 'echec', annulee: 'annule' };
 /** État de la demande de fusion d'une tâche (S3), pour le kanban et sa fiche. */
 const SRV_MERGE = { ouverte: ['revue ouverte', 'warn'], 'revue-approuvee': ['relue, à valider', 'warn'], 'revue-validee': ['revue validée, fusion attendue', 'warn'],
@@ -467,16 +467,50 @@ function srvUser(x, i = 0) {
 function srvProject(x) {
   return { id: x.id, name: x.name, desc: x.description || '', owner: x.supervisor_id, members: x.members || [], personas: x.personas || [], status: x.status, repo: x.repo_url, branch: x.main_branch, created: x.created_at };
 }
-function srvPersona(x) {
-  const prev = store.personas.find(p => p.id === x.id) || D.personas.find(p => p.id === x.id) || {};
+/** Fiche du serveur (format du pack) à la forme du prototype ; `srv` garde la fiche telle quelle. `fresh` : sans l'objet déjà connu. */
+function srvPersona(x, fresh = false) {
+  const prev = fresh ? {} : store.personas.find(p => p.id === x.id) || D.personas.find(p => p.id === x.id) || {};
   const roleKey = String(x.prompt || '').replace(/^prompts\//, '').replace(/\.md$/, '') || slug(x.role || '');
   return Object.assign({}, prev, {
-    id: x.id, prenom: x.name, role: cap(x.role || prev.role || ''), roleKey, aliases: x.aliases || [], engine: x.provider, model: x.model || prev.model || '',
+    srv: x, extra: x.consignes || '', isDefault: !!SRV.catalog?.templates?.some(t => t.id === x.id),
+    id: x.id, prenom: x.name, role: cap(x.role || prev.role || ''), roleKey, aliases: x.aliases || [], engine: x.provider, model: x.model || 'défaut',
     effort: x.effort, min: x.effort_bounds?.[0] || prev.min, max: x.effort_bounds?.[1] || prev.max, access: SRV_ACCESS[x.access] || prev.access, paths: x.paths || [],
     reviewer: x.review_by || '', budget: { tok: x.budget?.tokens_per_day, usdDay: x.budget?.usd_equiv_per_day, usdTask: x.budget?.usd_equiv_per_task },
     icon: x.icone?.id || prev.icon || 'robot', color: x.icone?.couleur || prev.color || 'cyan', status: x.status === 'archived' ? 'archived' : 'active', version: x.version,
     placement: x.placement?.machine ? { mode: 'machine', machine: x.placement.machine, labels: [] } : x.placement?.labels?.length ? { mode: 'labels', labels: x.placement.labels, machine: '' } : { mode: 'toutes', labels: [], machine: '' },
   });
+}
+/** Modèles de rôle de l'éditeur (RG_30_04) : les fiches du pack du serveur, avec le libellé du prototype quand il existe. */
+function srvTemplates() {
+  return (SRV.catalog?.templates || []).map(t => { const p = srvPersona(t, true); const d = D.templates.find(x => x.roleKey === p.roleKey); return { ...p, label: d?.label || p.role }; });
+}
+/** Fiche du serveur depuis le formulaire de l'éditeur ; les champs que l'éditeur ne montre pas (commandes, revue croisée) restent. */
+function srvPersonaBody(f, raw = {}) {
+  const { status, version, ...keep } = raw || {};
+  const role = f.role.trim();
+  const body = Object.assign(keep, {
+    id: f.id, name: f.prenom.trim(), aliases: f.aliases || [], role: role.charAt(0).toLowerCase() + role.slice(1), provider: f.engine,
+    model: !f.model || f.model === 'défaut' ? null : f.model, effort: f.effort, effort_bounds: [f.min, f.max],
+    access: { lecture: 'read-only', docs: 'docs-only', ecriture: 'write' }[f.access], paths: f.access === 'lecture' ? [] : [...f.paths],
+    placement: f.placement.mode === 'labels' ? { labels: [...f.placement.labels] } : f.placement.mode === 'machine' && f.placement.machine ? { machine: f.placement.machine } : {},
+    prompt: `prompts/${f.roleKey}.md`, review_by: f.reviewer || null,
+    budget: { tokens_per_day: Math.round(Number(f.budget.tok)), usd_equiv_per_day: Number(f.budget.usdDay), usd_equiv_per_task: Number(f.budget.usdTask) },
+    icone: { id: f.icon, couleur: f.color },
+  });
+  if (f.extra?.trim()) body.consignes = f.extra.trim(); else delete body.consignes;
+  return body;
+}
+/** Machines où une fiche peut tourner : moteur disponible d'après la sonde, placement respecté. */
+function srvEligible(f) {
+  return SRV.machines.filter(m => srvEngines(m).some(h => h.id === f.engine && h.ok)
+    && (f.placement.mode === 'toutes' || (f.placement.mode === 'labels' && f.placement.labels.every(l => (m.labels || []).includes(l))) || (f.placement.mode === 'machine' && f.placement.machine === m.uuid)));
+}
+/** RG_30_16 : modèles annoncés par au moins une machine éligible au placement choisi. */
+function srvModels(f) { return [...new Set(srvEligible(f).flatMap(m => srvEngines(m).find(h => h.id === f.engine)?.models || []))]; }
+/** Personas du serveur, archivées comprises, après une opération qui en touche plusieurs. */
+async function srvReloadPersonas() {
+  const r = await SRVX.api('/personas?archived=1');
+  store.personas.splice(0, store.personas.length, ...r.personas.map(x => srvPersona(x)));
 }
 function srvSujet(x) {
   const prev = store.sujets.find(s => s.id === x.id);
@@ -520,11 +554,15 @@ async function srvHydrate(quiet = false) {
   try {
     const me = (await SRVX.api('/auth/me')).user;
     srvUpsert(store.users, srvUser(me));
-    const [projects, personas, sujets, notes, machines, users, settings] = await Promise.all([
+    const admin = me.role === 'admin';
+    const [projects, personas, sujets, notes, machines, users, settings, catalog] = await Promise.all([
       SRVX.api('/projects'), SRVX.api('/personas?archived=1'), SRVX.api('/sujets?assignee=all&state=tous'), SRVX.api('/notifications'), SRVX.api('/machines'),
-      me.role === 'admin' ? SRVX.api('/users') : Promise.resolve({ users: [] }), SRVX.api('/settings'),
+      admin ? SRVX.api('/users') : Promise.resolve({ users: [] }), SRVX.api('/settings'),
+      // Éditeur des personas (admins) : modèles de rôle, prompts et prénoms du pack du serveur.
+      admin ? SRVX.api('/personas/catalog') : Promise.resolve(null),
     ]);
     SRV.settings = settings.settings;
+    SRV.catalog = catalog;
     users.users.forEach((u, i) => srvUpsert(store.users, srvUser(u, i)));
     store.personas.splice(0, store.personas.length, ...personas.personas.map(srvPersona));
     store.projects.splice(0, store.projects.length, ...projects.projects.map(srvProject));
@@ -1583,7 +1621,7 @@ const app = createApp({
       <b>Serveur</b>
       <span class="mono">{{ SRV.info.name }} {{ SRV.info.version }}</span>
       <span class="srv-live" :class="SRV.live"><span class="dot"></span>{{ SRV.live==='en-ligne' ? 'en direct' : SRV.live==='reconnexion' ? 'reconnexion…' : SRV.live==='connexion' ? 'connexion…' : 'hors connexion' }}</span>
-      <span class="help" style="margin:0">Branchés : connexion, accueil, notifications, fils de l’équipe, tâches, projets, comptes, machines. Les autres écrans suivent dans le lot W.</span>
+      <span class="help" style="margin:0">Branchés : connexion, accueil, notifications, fils de l’équipe, tâches, projets, comptes, machines, personas. Les autres écrans suivent dans le lot W.</span>
     </div>
     <div v-else class="foot">
       <b>Prototype</b>
@@ -2714,25 +2752,53 @@ app.component('personas-view', {
       .filter(p => !q.value || [p.prenom, p.id, p.role, p.model, ...(p.aliases || [])].some(x => norm(x).includes(norm(q.value)))));
     function toggleProv(e) { const i = provs.value.indexOf(e); i < 0 ? provs.value.push(e) : provs.value.splice(i, 1); }
     function edit(p) { store.ui.editId = p ? p.id : null; location.hash = 'persona'; }
-    function duplicate(p) {
-      const c = clone(p); const taken = new Set(store.personas.map(x => norm(x.prenom)));
-      const name = D.prenoms.find(n => !taken.has(norm(n)) && !store.users.some(u => norm(u.name.split(' ')[0]) === norm(n))) || p.prenom + ' 2';
+    async function duplicate(p) {
+      const c = clone(p); const taken = new Set(store.personas.flatMap(x => [norm(x.prenom), norm(x.id), ...(x.aliases || []).map(norm)]));
+      const name = prenomsPool().find(n => !taken.has(norm(n)) && !store.users.some(u => norm(u.name.split(' ')[0]) === norm(n))) || p.prenom + ' 2';
       c.prenom = name; c.id = uniqueId(slug(name)); c.aliases = []; c.version = 1; c.isDefault = false; c.status = 'active';
-      store.personas.push(c); menu.value = null; toast(`${p.prenom} dupliquée en ${name}.`, 'good');
+      menu.value = null;
+      if (SRV.on) {
+        const r = await srvTry(() => SRVX.api('/personas', { body: srvPersonaBody(c, p.srv) }), `${p.prenom} dupliquée en ${name}.`);
+        if (r) srvUpsert(store.personas, srvPersona(r.persona));
+        return;
+      }
+      store.personas.push(c); toast(`${p.prenom} dupliquée en ${name}.`, 'good');
     }
     function archive(p) {
       menu.value = null;
-      if (runs[p.id]) return toast(`${p.prenom} exécute une tâche : l’archivage attend la fin.`, 'warn');
+      if (personaBusy(p)) return toast(`${p.prenom} exécute une tâche : l’archivage attend la fin.`, 'warn');
       if (isLead(p) && active().filter(isLead).length < 2) return toast('Impossible d’archiver la cheffe de projet active sans successeur.', 'bad');
-      dialog.value = { title: `Archiver ${p.prenom}`, text: `${p.prenom} disparaît de l’équipe et ne reçoit plus de messages. Ses fils restent consultables ; tu peux la réactiver à tout moment.`, ok: 'Archiver', danger: true, run: () => { p.status = 'archived'; toast(`${p.prenom} archivée.`); } };
+      dialog.value = { title: `Archiver ${p.prenom}`, text: `${p.prenom} disparaît de l’équipe et ne reçoit plus de messages. Ses fils restent consultables ; tu peux la réactiver à tout moment.`, ok: 'Archiver', danger: true,
+        run: async () => {
+          if (!SRV.on) { p.status = 'archived'; toast(`${p.prenom} archivée.`); return; }
+          const r = await srvTry(() => SRVX.api(`/personas/${p.id}/archive`, { body: {} }), `${p.prenom} archivée.`);
+          if (r) srvUpsert(store.personas, srvPersona(r.persona));
+        } };
     }
-    function reactivate(p) { menu.value = null; p.status = 'active'; toast(`${p.prenom} réactivée.`, 'good'); }
+    async function reactivate(p) {
+      menu.value = null;
+      if (!SRV.on) { p.status = 'active'; toast(`${p.prenom} réactivée.`, 'good'); return; }
+      const r = await srvTry(() => SRVX.api(`/personas/${p.id}/restore`, { body: {} }), `${p.prenom} réactivée.`);
+      if (r) srvUpsert(store.personas, srvPersona(r.persona));
+    }
+    // Configuration par défaut : les fiches du pack du serveur, ou celles de la démo.
+    const defaults = () => (SRV.on ? srvTemplates() : D.personas);
     const restoreInfo = computed(() => {
-      const missing = D.personas.filter(d => !store.personas.some(p => p.id === d.id && p.status === 'active'));
-      const others = store.personas.filter(p => p.status === 'active' && !D.personas.some(d => d.id === p.id));
-      return { missing, others };
+      const missing = defaults().filter(d => !store.personas.some(p => p.id === d.id && p.status === 'active'));
+      const others = store.personas.filter(p => p.status === 'active' && !defaults().some(d => d.id === p.id));
+      return { missing, others, count: defaults().length };
     });
-    function restore(mode) {
+    async function restore(mode) {
+      if (SRV.on) {
+        const r = await srvTry(() => SRVX.api('/personas/restore', { body: { mode } }));
+        if (!r) return;
+        await srvReloadPersonas();
+        modal.value = null;
+        const name = id => P(id)?.prenom || id;
+        const parts = [r.added.length && `${r.added.length} ajoutée${r.added.length > 1 ? 's' : ''}`, r.replaced.length && `${r.replaced.length} remise${r.replaced.length > 1 ? 's' : ''} par défaut`, r.archived.length && `${r.archived.length} archivée${r.archived.length > 1 ? 's' : ''}`].filter(Boolean);
+        toast((parts.join(', ') || 'Rien à changer') + '.' + (r.busy.length ? ` ${r.busy.map(name).join(', ')} travaille${r.busy.length > 1 ? 'nt' : ''} encore : à archiver à la fin.` : ''), r.busy.length ? 'warn' : 'good');
+        return;
+      }
       for (const d of D.personas) {
         const ex = store.personas.find(p => p.id === d.id);
         if (!ex) store.personas.push(clone(d));
@@ -2742,24 +2808,48 @@ app.component('personas-view', {
       if (mode === 'replace') store.personas.forEach(p => { if (!D.personas.some(d => d.id === p.id) && p.status === 'active' && !runs[p.id]) p.status = 'archived'; });
       modal.value = null; toast(mode === 'replace' ? 'Configuration par défaut restaurée ; les autres personas sont archivées.' : 'Personas manquantes ajoutées.', 'good');
     }
-    const yamlOut = computed(() => (window.jsyaml ? jsyaml.dump(store.personas.filter(p => p.status === 'active').map(toYamlObj), { lineWidth: 100 }) : JSON.stringify(store.personas.map(toYamlObj), null, 2)));
-    function analyse() {
+    // Export : en mode serveur, les fiches telles que le serveur les enregistre (format du pack, un document par fiche).
+    const srvYaml = ref('');
+    watch(modal, async m => { if (m === 'export' && SRV.on) { srvYaml.value = ''; srvYaml.value = (await srvTry(() => SRVX.api('/personas/export', { text: true }))) || ''; } });
+    const yamlOut = computed(() => (SRV.on ? srvYaml.value : window.jsyaml ? jsyaml.dump(store.personas.filter(p => p.status === 'active').map(toYamlObj), { lineWidth: 100 }) : JSON.stringify(store.personas.map(toYamlObj), null, 2)));
+    function download() {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([yamlOut.value], { type: 'application/yaml' }));
+      a.download = 'personas.yaml'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+    async function analyse() {
       importRes.value = null;
+      if (SRV.on) {
+        try {
+          const r = await SRVX.api('/personas/import', { body: { yaml: importText.value, apply: false } });
+          importRes.value = { rows: r.rows.map(x => ({ id: x.id, kind: x.kind, errs: x.errors.length ? x.errors : null })) };
+        } catch (e) { importRes.value = { fatal: e.message }; }
+        return;
+      }
       let docs;
       try { const raw = window.jsyaml ? jsyaml.loadAll(importText.value) : [JSON.parse(importText.value)]; docs = raw.flatMap(d => (Array.isArray(d) ? d : d?.personas ? d.personas : [d])).filter(Boolean); }
       catch (e) { importRes.value = { fatal: 'YAML illisible : ' + (e.reason || e.message) }; return; }
       const rows = docs.map(fromYamlObj).map(r => ({ ...r, kind: r.errs ? 'erreur' : store.personas.some(p => p.id === r.id) ? 'modification' : 'ajout' }));
       importRes.value = { rows };
     }
-    function applyImport() {
+    async function applyImport() {
       const rows = importRes.value?.rows || [];
       if (!rows.length || rows.some(r => r.errs)) return;
+      if (SRV.on) {
+        try {
+          const r = await SRVX.api('/personas/import', { body: { yaml: importText.value, apply: true } });
+          if (!r.applied) { importRes.value = { rows: r.rows.map(x => ({ id: x.id, kind: x.kind, errs: x.errors.length ? x.errors : null })) }; return; }
+          await srvReloadPersonas();
+        } catch (e) { importRes.value = { fatal: e.message }; return; }
+        modal.value = null; importText.value = ''; importRes.value = null; toast(`${rows.length} fiche${rows.length > 1 ? 's' : ''} importée${rows.length > 1 ? 's' : ''}.`, 'good');
+        return;
+      }
       for (const r of rows) { const ex = store.personas.find(p => p.id === r.id); if (ex) Object.assign(ex, r.p, { version: ex.version + 1, isDefault: ex.isDefault }); else store.personas.push(r.p); }
       modal.value = null; importText.value = ''; importRes.value = null; toast(`${rows.length} fiche${rows.length > 1 ? 's' : ''} importée${rows.length > 1 ? 's' : ''}.`, 'good');
     }
     const relName = id => P(id)?.prenom || '—';
     const crossed = p => { const r = P(p.reviewer); return r && r.engine === p.engine; };
-    return { store, tab, provs, q, menu, modal, dialog, importText, importRes, counts, provCount, list, toggleProv, edit, duplicate, archive, reactivate, restoreInfo, restore, yamlOut, analyse, applyImport, relName, crossed, placementText, ENGINES, ACCESS, SVG, copy, runs };
+    return { store, SRV, tab, provs, q, menu, modal, dialog, importText, importRes, counts, provCount, list, toggleProv, edit, duplicate, archive, reactivate, restoreInfo, restore, yamlOut, download, analyse, applyImport, relName, crossed, placementText, ENGINES, ACCESS, SVG, copy, personaBusy };
   },
   template: `<div @click="menu=null">
   <div class="between">
@@ -2791,7 +2881,7 @@ app.component('personas-view', {
           <td class="t2" style="font-size:13px">{{ p.access==='lecture' ? 'Lecture seule' : p.paths.join(', ') }}</td>
           <td class="t2" style="font-size:13px">{{ placementText(p) }}</td>
           <td class="t2" style="font-size:13px">{{ relName(p.reviewer) }}<span v-if="crossed(p)" class="muted"> (croisée)</span></td>
-          <td><span class="badge" :class="runs[p.id] ? 'warn' : p.status==='active' ? 'good' : 'off'"><span class="dot"></span>{{ runs[p.id] ? 'en cours' : p.status==='active' ? 'active' : 'archivée' }}</span></td>
+          <td><span class="badge" :class="personaBusy(p) ? 'warn' : p.status==='active' ? 'good' : 'off'"><span class="dot"></span>{{ personaBusy(p) ? 'en cours' : p.status==='active' ? 'active' : 'archivée' }}</span></td>
           <td @click.stop><div class="menu-wrap"><button class="btn sm icon ghost" :aria-label="'Actions pour ' + p.prenom" @click="menu = menu===p.id ? null : p.id"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" v-html="SVG.dots"></svg></button>
             <div v-if="menu===p.id" class="menu" role="menu"><button @click="edit(p)">Modifier</button><button @click="duplicate(p)">Dupliquer</button><div class="sep"></div>
               <button v-if="p.status==='active'" style="color:var(--bad)" @click="archive(p)">Archiver</button><button v-else @click="reactivate(p)">Réactiver</button></div></div></td>
@@ -2801,15 +2891,15 @@ app.component('personas-view', {
     <div v-if="!list.length" class="empty">{{ tab==='active' && !counts.active ? 'Aucune persona active.' : 'Aucune persona ne correspond.' }} <button v-if="!counts.active" class="btn sm primary" @click="modal='restore'">Restaurer la configuration par défaut</button></div>
   </div>
   <modal-box v-if="modal==='restore'" title="Restaurer la configuration par défaut" @close="modal=null">
-    <p class="t2" style="margin:0">La configuration par défaut compte 8 personas. Rien n’est supprimé : les versions précédentes restent dans l’historique.</p>
-    <div class="card pad"><b>Ajouter les personas manquantes</b><p class="help">{{ restoreInfo.missing.length ? restoreInfo.missing.map(p=>p.prenom).join(', ') : 'Aucune : les 8 sont déjà actives.' }}</p></div>
-    <div class="card pad"><b>Tout remplacer</b><p class="help">Les 8 fiches reviennent à leurs réglages par défaut (nouvelle version) ; {{ restoreInfo.others.length ? restoreInfo.others.map(p=>p.prenom).join(', ') + ' sont archivées.' : 'aucune autre persona à archiver.' }}</p></div>
+    <p class="t2" style="margin:0">La configuration par défaut compte {{ restoreInfo.count }} personas. Rien n’est supprimé : les versions précédentes restent dans l’historique.</p>
+    <div class="card pad"><b>Ajouter les personas manquantes</b><p class="help">{{ restoreInfo.missing.length ? restoreInfo.missing.map(p=>p.prenom).join(', ') : 'Aucune : les ' + restoreInfo.count + ' sont déjà actives.' }}</p></div>
+    <div class="card pad"><b>Tout remplacer</b><p class="help">Les {{ restoreInfo.count }} fiches reviennent à leurs réglages par défaut{{ SRV.on ? ' (nouvelle version si le prompt, le moteur ou le modèle change)' : ' (nouvelle version)' }} ; {{ restoreInfo.others.length ? restoreInfo.others.map(p=>p.prenom).join(', ') + (restoreInfo.others.length > 1 ? ' sont archivées.' : ' est archivée.') : 'aucune autre persona à archiver.' }}</p></div>
     <template #foot><button class="btn ghost" @click="modal=null">Annuler</button><button class="btn" :disabled="!restoreInfo.missing.length" @click="restore('add')">Ajouter les manquantes</button><button class="btn danger" @click="restore('replace')">Tout remplacer</button></template>
   </modal-box>
   <modal-box v-if="modal==='export'" title="Exporter les fiches en YAML" wide @close="modal=null">
-    <p class="help" style="margin:0">Format du pack, réimportable tel quel. Le téléchargement direct n’est pas possible ici : copie le texte.</p>
-    <div class="codebox">{{ yamlOut }}</div>
-    <template #foot><button class="btn primary" @click="copy(yamlOut)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" v-html="SVG.copy"></svg>Copier le YAML</button></template>
+    <p class="help" style="margin:0">{{ SRV.on ? 'Fiches actives au format du pack, un document par fiche, réimportables telles quelles.' : 'Format du pack, réimportable tel quel. Le téléchargement direct n’est pas possible ici : copie le texte.' }}</p>
+    <div class="codebox">{{ yamlOut || 'Chargement…' }}</div>
+    <template #foot><button v-if="SRV.on" class="btn" :disabled="!yamlOut" @click="download"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.down"></svg>Télécharger</button><button class="btn primary" :disabled="!yamlOut" @click="copy(yamlOut)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" v-html="SVG.copy"></svg>Copier le YAML</button></template>
   </modal-box>
   <modal-box v-if="modal==='import'" title="Importer des fiches" wide @close="modal=null">
     <label class="label" for="imp">Colle une ou plusieurs fiches YAML (format du pack)</label>
@@ -2822,13 +2912,19 @@ app.component('personas-view', {
   <confirm-dialog v-if="dialog" :d="dialog" @close="dialog=null"/>
 </div>`,
 });
+/** Réserve de prénoms (RG_30_07) : celle du pack du serveur, ou celle de la démo. */
+const prenomsPool = () => (SRV.on ? SRV.catalog?.prenoms || [] : D.prenoms);
+/** Exécutions en file ou en cours d'une persona : en mode serveur, celles que l'interface connaît. */
+const personaBusy = p => (SRV.on ? Object.values(SRV.runs).some(r => r.persona_id === p.id && ['queued', 'running'].includes(r.status)) : !!runs[p.id]);
 function uniqueId(base) { let id = base || 'persona', n = 2; while (store.personas.some(p => p.id === id)) id = `${base}-${n++}`; return id; }
 
 /* ---------- éditeur de persona ---------- */
 app.component('persona-editor', {
   setup() {
     const orig = store.ui.editId ? P(store.ui.editId) : null;
-    const tpl0 = D.templates.find(t => t.roleKey === 'developpeuse');
+    // Modèles de rôle : les fiches du pack du serveur (RG_30_04), ou celles de la démo.
+    const TPL = SRV.on ? srvTemplates() : D.templates;
+    const tpl0 = TPL.find(t => t.roleKey === 'developpeuse') || TPL[0];
     const blank = () => ({ id: '', prenom: '', role: tpl0.role === 'Développeuse' ? 'Développeur' : tpl0.role, roleKey: tpl0.roleKey, aliases: [], engine: tpl0.engine, model: tpl0.model, effort: tpl0.effort, min: tpl0.min, max: tpl0.max, access: tpl0.access, paths: [...tpl0.paths], placement: clone(tpl0.placement), reviewer: tpl0.reviewer, budget: clone(tpl0.budget), icon: tpl0.icon, color: tpl0.color, status: 'active', version: 0, extra: '', isDefault: false });
     const f = reactive(orig ? clone(orig) : blank());
     const start = JSON.stringify(f);
@@ -2837,12 +2933,12 @@ app.component('persona-editor', {
     const genre = ref('tous'), cat = ref('tous'), iq = ref('');
     // prénoms
     const userFirst = computed(() => store.users.map(u => norm(u.name.split(' ')[0])));
-    const takenNames = computed(() => store.personas.filter(p => !orig || p.id !== orig.id).flatMap(p => [norm(p.prenom), ...(p.aliases || []).map(norm)]));
+    const takenNames = computed(() => store.personas.filter(p => !orig || p.id !== orig.id).flatMap(p => [norm(p.prenom), norm(p.id), ...(p.aliases || []).map(norm)]));
     const initials = computed(() => new Set(store.personas.filter(p => p.status === 'active').map(p => norm(p.prenom)[0])));
     let pool = [];
     const sugg = ref([]);
     function reroll() {
-      const free = D.prenoms.filter(n => !takenNames.value.includes(norm(n)) && !userFirst.value.includes(norm(n)) && norm(n) !== norm(f.prenom));
+      const free = prenomsPool().filter(n => !takenNames.value.includes(norm(n)) && !userFirst.value.includes(norm(n)) && norm(n) !== norm(f.prenom));
       const pref = free.filter(n => !initials.value.has(norm(n)[0])), rest = free.filter(n => initials.value.has(norm(n)[0]));
       pool = [...pref.sort(() => Math.random() - .5), ...rest.sort(() => Math.random() - .5)];
       sugg.value = pool.slice(0, 3);
@@ -2852,7 +2948,7 @@ app.component('persona-editor', {
     const newId = computed(() => (orig ? orig.id : uniqueId(slug(f.prenom))));
     // modèle de rôle
     function applyTpl(k) {
-      const t = D.templates.find(x => x.roleKey === k); if (!t) return;
+      const t = TPL.find(x => x.roleKey === k); if (!t) return;
       Object.assign(f, { roleKey: t.roleKey, role: t.role, engine: t.engine, model: t.model, effort: t.effort, min: t.min, max: t.max, access: t.access, paths: [...t.paths], placement: clone(t.placement), reviewer: t.reviewer, budget: clone(t.budget), icon: t.icon, color: t.color });
       if (f.reviewer === newId.value) f.reviewer = '';
       freeColor();
@@ -2867,13 +2963,20 @@ app.component('persona-editor', {
       if (dirty.value) { dialog.value = { title: 'Changer de modèle de rôle', text: 'Le modèle remplace moteur, effort, accès, chemins, placement, relecteur, budget et icône. Tes modifications de ces champs seront perdues.', ok: 'Appliquer le modèle', run: () => { tplKey.value = k; applyTpl(k); } }; e.target.value = tplKey.value; return; }
       tplKey.value = k; applyTpl(k);
     }
-    // moteur
+    // moteur ; en mode serveur, modèles annoncés par les machines éligibles au placement (RG_30_16)
+    const announced = computed(() => (SRV.on ? srvModels(f) : ENGINES[f.engine].models));
+    const otherModel = ref(false);
+    // Le modèle de la fiche reste proposé même si aucune machine éligible ne l'annonce : la vérification le signale.
+    const modelOptions = computed(() => (SRV.on ? [...new Set(['défaut', ...announced.value, ...(f.model && !otherModel.value ? [f.model] : [])])] : ENGINES[f.engine].models));
     function setEngine(k) {
       if (ENGINES[k].off) return;
-      f.engine = k; if (!ENGINES[k].models.includes(f.model)) f.model = ENGINES[k].models[0];
+      f.engine = k;
+      if (SRV.on) { otherModel.value = false; if (!announced.value.includes(f.model)) f.model = announced.value[0] || 'défaut'; }
+      else if (!ENGINES[k].models.includes(f.model)) f.model = ENGINES[k].models[0];
       const cap = effIdx(ENGINES[k].cap); if (effIdx(f.max) > cap) f.max = EFF[cap]; if (effIdx(f.effort) > cap) f.effort = EFF[cap]; if (effIdx(f.min) > cap) f.min = EFF[cap];
     }
-    const machinesWithEngine = computed(() => store.machines.filter(m => m.online && m.engines.includes(f.engine)).length);
+    function onModel(e) { if (e.target.value === '__autre') { otherModel.value = true; f.model = ''; nextTick(() => document.getElementById('ed-model-autre')?.focus()); } else f.model = e.target.value; }
+    const machinesWithEngine = computed(() => (SRV.on ? srvEligible(f).filter(m => m.online).length : store.machines.filter(m => m.online && m.engines.includes(f.engine)).length));
     function setEffort(e) { f.effort = e; if (effIdx(e) < effIdx(f.min)) f.min = e; if (effIdx(e) > effIdx(f.max)) f.max = e; }
     // chemins et labels
     const pathErr = ref('');
@@ -2884,15 +2987,20 @@ app.component('persona-editor', {
       const p = v.endsWith('/') ? v : v + '/'; if (!f.paths.includes(p)) f.paths.push(p); newPath.value = '';
     }
     function addLabel() { const v = slug(newLabel.value); if (v && !f.placement.labels.includes(v)) f.placement.labels.push(v); newLabel.value = ''; }
-    const allLabels = computed(() => [...new Set(store.machines.flatMap(m => m.labels))]);
+    const MACHINES = computed(() => (SRV.on ? SRV.machines : store.machines));
+    const allLabels = computed(() => [...new Set(MACHINES.value.flatMap(m => m.labels || []))]);
     // icônes
     const icons = computed(() => Object.entries(D.icons).filter(([k, v]) => (genre.value === 'tous' || v.genre === genre.value) && (cat.value === 'tous' || v.cat === cat.value) && (!iq.value || norm(v.label + ' ' + v.keys).includes(norm(iq.value)))));
     const usedCombo = computed(() => store.personas.find(p => p.status === 'active' && p.id !== newId.value && p.icon === f.icon && p.color === f.color));
     // vérifications
     const reviewers = computed(() => active().filter(p => p.id !== newId.value));
     const rev = computed(() => P(f.reviewer));
-    const okMachines = computed(() => machinesFor(f, store.session).length || store.machines.filter(m => m.online && m.engines.includes(f.engine) && (f.placement.mode === 'toutes' || (f.placement.mode === 'labels' && f.placement.labels.every(l => m.labels.includes(l))) || (f.placement.mode === 'machine' && f.placement.machine === m.uuid))).length);
-    const reservedOther = computed(() => { if (f.placement.mode !== 'machine') return null; const m = store.machines.find(x => x.uuid === f.placement.machine); return m && m.reserved && m.owner ? store.users.find(u => u.id === m.owner) : null; });
+    const okMachines = computed(() => (SRV.on ? srvEligible(f).filter(m => m.online).length : machinesFor(f, store.session).length || store.machines.filter(m => m.online && m.engines.includes(f.engine) && (f.placement.mode === 'toutes' || (f.placement.mode === 'labels' && f.placement.labels.every(l => m.labels.includes(l))) || (f.placement.mode === 'machine' && f.placement.machine === m.uuid))).length));
+    const reservedOther = computed(() => {
+      if (f.placement.mode !== 'machine') return null;
+      const m = MACHINES.value.find(x => x.uuid === f.placement.machine); const owner = m && (SRV.on ? m.owner_id : m.owner);
+      return m && m.reserved && owner ? store.users.find(u => u.id === owner) : null;
+    });
     const checks = computed(() => {
       const c = [];
       const n = f.prenom.trim();
@@ -2906,12 +3014,46 @@ app.component('persona-editor', {
       if (!okMachines.value) c.push({ ok: false, t: 'Aucune machine en ligne ne correspond au moteur et au placement.' });
       if (reservedOther.value) c.push({ ok: false, t: `Machine réservée à ${reservedOther.value.name}.` });
       if (usedCombo.value) c.push({ ok: false, t: `Même icône et même couleur que ${usedCombo.value.prenom}.` });
+      if (SRV.on && f.model !== 'défaut' && f.model && !announced.value.includes(f.model)) c.push({ ok: false, t: `Aucune machine éligible n’annonce le modèle ${f.model} : la commande échouera si le CLI ne le connaît pas.` });
+      if (SRV.on && f.placement.mode === 'machine' && !f.placement.machine) c.push({ ok: false, block: true, t: 'Placement : choisis une machine.' });
+      if (SRV.on && f.placement.mode === 'labels' && !f.placement.labels.length) c.push({ ok: false, block: true, t: 'Placement : au moins un label.' });
+      if (SRV.on && otherModel.value && !f.model.trim()) c.push({ ok: false, block: true, t: 'Modèle : saisis son nom, ou reviens au défaut du CLI.' });
+      if (serverProblems.value.length) c.push({ ok: false, block: true, t: 'Refusé par le serveur : ' + serverProblems.value.join(' ; ') });
       return c;
     });
     const blocked = computed(() => checks.value.some(c => c.block && !c.ok));
-    const fullPrompt = computed(() => `${D.prompts._commun}\n\n${rolePrompt(f.prenom ? f : { ...f, prenom: 'Persona' })}`);
+    // Prompt assemblé : en mode serveur, celui que le serveur enverra au CLI, fiche en cours d'édition comprise.
+    const srvPrompt = ref(''), serverProblems = ref([]);
+    let previewTimer = null;
+    async function preview() {
+      try { const r = await SRVX.api('/personas/preview', { body: srvPersonaBody({ ...f, id: newId.value }, orig?.srv) }); srvPrompt.value = r.prompt || '(prompt indisponible : ' + r.problems.join(' ; ') + ')'; }
+      catch (e) { srvPrompt.value = e.message; }
+    }
+    if (SRV.on) watch(() => [showFull.value, JSON.stringify(f)], () => { serverProblems.value = []; if (!showFull.value) return; clearTimeout(previewTimer); previewTimer = setTimeout(preview, 350); });
+    const fullPrompt = computed(() => (SRV.on ? srvPrompt.value || 'Chargement…' : `${D.prompts._commun}\n\n${rolePrompt(f.prenom ? f : { ...f, prenom: 'Persona' })}`));
+    // RG_30_14 : en mode serveur, une version suivante seulement si ce que reçoit le CLI change.
+    const nextVersion = computed(() => {
+      if (!orig) return 1;
+      if (!SRV.on) return orig.version + 1;
+      const b = srvPersonaBody({ ...f, id: orig.id }, orig.srv), cur = orig.srv || {};
+      return orig.version + (['name', 'role', 'prompt', 'consignes', 'provider', 'model'].some(k => (b[k] ?? null) !== (cur[k] ?? null)) ? 1 : 0);
+    });
+    const history = ref([]);
+    if (SRV.on && orig) SRVX.api(`/personas/${orig.id}/history`).then(r => { history.value = r.history; }).catch(() => {});
+    const busy = ref(false);
+    async function srvSave() {
+      busy.value = true; serverProblems.value = [];
+      const body = srvPersonaBody({ ...clone(f), id: newId.value }, orig?.srv);
+      try {
+        const r = orig ? await SRVX.api(`/personas/${orig.id}`, { method: 'PUT', body }) : await SRVX.api('/personas', { body });
+        const p = srvUpsert(store.personas, srvPersona(r.persona));
+        toast(!orig ? `${p.prenom} rejoint l’équipe (version 1).` : p.version > orig.version ? `${p.prenom} enregistrée en version ${p.version} : nouvelle session au prochain message.` : `${p.prenom} enregistrée (version ${p.version}, même session).`, 'good');
+        leave(true);
+      } catch (e) { serverProblems.value = e.message.split(' ; '); } finally { busy.value = false; }
+    }
     function save() {
       if (blocked.value) return;
+      if (SRV.on) return srvSave();
       const out = clone(f); out.prenom = out.prenom.trim(); out.id = newId.value;
       if (orig) { Object.assign(orig, out, { version: orig.version + 1 }); toast(`${out.prenom} enregistrée en version ${orig.version}.`, 'good'); }
       else { out.version = 1; store.personas.push(out); toast(`${out.prenom} rejoint l’équipe (version 1).`, 'good'); }
@@ -2921,17 +3063,18 @@ app.component('persona-editor', {
       if (!force && dirty.value) { dialog.value = { title: 'Quitter sans enregistrer', text: 'Tes modifications seront perdues.', ok: 'Quitter', danger: true, run: () => leave(true) }; return; }
       store.ui.editId = null; location.hash = 'personas';
     }
-    return { f, orig, dirty, tplKey, dialog, showPrompt, showFull, newPath, newLabel, pathErr, genre, cat, iq, sugg, reroll, newId, onTpl, setEngine, machinesWithEngine, setEffort, addPath, addLabel, allLabels, icons, reviewers, rev, checks, blocked, fullPrompt, save, leave, D, EFF, ENGINES, ACCESS, GENRES, effIdx, store, SVG };
+    return { f, orig, dirty, tplKey, dialog, showPrompt, showFull, newPath, newLabel, pathErr, genre, cat, iq, sugg, reroll, newId, onTpl, setEngine, machinesWithEngine, setEffort, addPath, addLabel, allLabels, icons, reviewers, rev, checks, blocked, fullPrompt, save, leave, D, EFF, ENGINES, ACCESS, GENRES, effIdx, store, SVG,
+      SRV, TPL, MACHINES, announced, modelOptions, otherModel, onModel, nextVersion, history, busy, relTime };
   },
   template: `<div>
   <div class="between">
     <div><h1 class="h1">{{ orig ? 'Modifier ' + orig.prenom + ' · version ' + orig.version : 'Nouvelle persona' }}</h1><p class="sub">Partir d’un modèle de rôle, puis ajuster. La fiche suit le même schéma que le pack.</p></div>
-    <div class="row"><button class="btn ghost" @click="leave(false)">Annuler</button><button class="btn primary" :disabled="blocked" @click="save"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.check"></svg>Enregistrer · version {{ orig ? orig.version + 1 : 1 }}</button></div>
+    <div class="row"><button class="btn ghost" @click="leave(false)">Annuler</button><button class="btn primary" :disabled="blocked || busy" @click="save"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.check"></svg>Enregistrer · version {{ nextVersion }}</button></div>
   </div>
   <div class="ed">
     <div class="card form-grid">
       <div><label class="label" for="ed-tpl">Modèle de rôle</label>
-        <select id="ed-tpl" class="input" :value="tplKey" @change="onTpl"><option v-for="t in D.templates" :key="t.roleKey" :value="t.roleKey">{{ t.label }}</option><option value="custom">Personnalisé</option></select>
+        <select id="ed-tpl" class="input" :value="tplKey" @change="onTpl"><option v-for="t in TPL" :key="t.roleKey" :value="t.roleKey">{{ t.label }}</option><option value="custom">Personnalisé</option></select>
         <div class="help">Préremplit moteur, effort, accès, relecteur, budget, prompt et icône.</div></div>
       <div><label class="label" for="ed-role">Intitulé du rôle</label><input id="ed-role" class="input" v-model="f.role" maxlength="40"></div>
       <div class="span2"><label class="label" for="ed-name">Prénom</label>
@@ -2940,8 +3083,10 @@ app.component('persona-editor', {
         <div class="help">Prénoms déjà pris et prénoms des utilisateurs exclus · initiales libres proposées d’abord.</div></div>
       <div class="span2"><span class="label">Moteur et modèle</span>
         <div class="row"><div class="seg" role="group" aria-label="Moteur"><button v-for="(e,k) in ENGINES" :key="k" :class="{on: f.engine===k}" :disabled="!!e.off" :title="e.off || ''" @click="setEngine(k)"><span class="prov" :class="k"><i></i></span>{{ e.label }}</button></div>
-          <select class="input" style="width:auto;min-width:150px" v-model="f.model" aria-label="Modèle"><option v-for="m in ENGINES[f.engine].models" :key="m">{{ m }}</option></select></div>
-        <div class="help">Modèle proposé par {{ machinesWithEngine }} machine{{ machinesWithEngine>1?'s':'' }} en ligne.<span v-if="f.engine==='codex'"> Codex plafonne l’effort à xhigh.</span><span v-if="f.engine==='vibe'"> Mistral Vibe : un effort élevé impose la réflexion high (seul niveau accepté par tous les modèles) ; en dessous, le modèle garde son réglage. L’effort fixe aussi un plafond de tours. Les modèles accessibles dépendent du compte de chaque machine.</span></div></div>
+          <select v-if="!SRV.on" class="input" style="width:auto;min-width:150px" v-model="f.model" aria-label="Modèle"><option v-for="m in ENGINES[f.engine].models" :key="m">{{ m }}</option></select>
+          <template v-else><select class="input" style="width:auto;min-width:170px" :value="otherModel ? '__autre' : f.model" @change="onModel" aria-label="Modèle"><option v-for="m in modelOptions" :key="m" :value="m">{{ m === 'défaut' ? 'Défaut du CLI' : announced.includes(m) ? m : m + ' (non annoncé)' }}</option><option value="__autre">Autre modèle…</option></select>
+            <input v-if="otherModel" id="ed-model-autre" class="input mono" style="width:180px" v-model.trim="f.model" placeholder="nom du modèle" aria-label="Nom du modèle"></template></div>
+        <div class="help"><template v-if="SRV.on">{{ announced.length ? 'Modèles annoncés par les machines éligibles au placement : ' + announced.join(', ') + '.' : 'Aucune machine éligible n’annonce de modèle pour ' + ENGINES[f.engine].label + ' : le CLI prend son modèle par défaut, ou celui que tu saisis.' }} {{ machinesWithEngine }} machine{{ machinesWithEngine>1?'s':'' }} éligible{{ machinesWithEngine>1?'s':'' }} en ligne.</template><template v-else>Modèle proposé par {{ machinesWithEngine }} machine{{ machinesWithEngine>1?'s':'' }} en ligne.</template><span v-if="f.engine==='codex'"> Codex plafonne l’effort à xhigh.</span><span v-if="f.engine==='vibe'"> Mistral Vibe : un effort élevé impose la réflexion high (seul niveau accepté par tous les modèles) ; en dessous, le modèle garde son réglage. L’effort fixe aussi un plafond de tours. Les modèles accessibles dépendent du compte de chaque machine.</span></div></div>
       <div class="span2"><span class="label">Effort par défaut et bornes laissées à la cheffe de projet</span>
         <div class="effort-pick" role="group" aria-label="Effort par défaut"><button v-for="(e,i) in EFF" :key="e" :class="{on: f.effort===e, in: i>=effIdx(f.min) && i<=effIdx(f.max)}" :disabled="i>effIdx(ENGINES[f.engine].cap)" @click="setEffort(e)" :aria-pressed="f.effort===e"><i></i>{{ e }}</button></div>
         <div class="row" style="margin-top:8px"><label class="help" style="margin:0">Minimum <select class="input" style="width:auto;min-height:34px;font-size:14px" v-model="f.min"><option v-for="(e,i) in EFF" :key="e" :disabled="i>effIdx(f.effort)">{{ e }}</option></select></label>
@@ -2957,7 +3102,7 @@ app.component('persona-editor', {
         <div v-if="f.placement.mode==='toutes'" class="help">Toute machine en ligne qui propose le modèle.</div>
         <div v-if="f.placement.mode==='labels'" class="row" style="gap:6px;margin-top:10px"><span v-for="(l,i) in f.placement.labels" :key="l" class="chip mono">{{ l }}<button class="x" :aria-label="'Retirer ' + l" @click="f.placement.labels.splice(i,1)">×</button></span>
           <input class="input" style="width:110px;min-height:32px;font-size:14px" list="lbls" v-model="newLabel" placeholder="label" @keydown.enter.prevent="addLabel" aria-label="Ajouter un label"><datalist id="lbls"><option v-for="l in allLabels" :key="l" :value="l"/></datalist><button class="chip" @click="addLabel">+ label</button></div>
-        <select v-if="f.placement.mode==='machine'" class="input" style="margin-top:10px" v-model="f.placement.machine" aria-label="Machine"><option value="">Choisir une machine…</option><option v-for="m in store.machines" :key="m.uuid" :value="m.uuid">{{ m.name }} · {{ m.uuid.slice(0,8) }}{{ m.online ? '' : ' (hors ligne)' }}</option></select></div>
+        <select v-if="f.placement.mode==='machine'" class="input" style="margin-top:10px" v-model="f.placement.machine" aria-label="Machine"><option value="">Choisir une machine…</option><option v-for="m in MACHINES" :key="m.uuid" :value="m.uuid">{{ m.name }} · {{ m.uuid.slice(0,8) }}{{ m.online ? '' : ' (hors ligne)' }}</option></select></div>
       <div><label class="label" for="ed-rev">Relecteur</label>
         <select id="ed-rev" class="input" v-model="f.reviewer"><option value="">Aucun</option><option v-for="p in reviewers" :key="p.id" :value="p.id">{{ p.prenom }} · {{ p.role }}</option></select>
         <div v-if="rev && rev.engine===f.engine" class="help" style="color:var(--warn)">Même fournisseur : la revue bascule sur {{ ['codex','vibe'].includes(f.engine) ? 'Claude' : 'Codex' }}.</div></div>
@@ -2991,6 +3136,10 @@ app.component('persona-editor', {
       </div>
       <div class="card pad"><b>Vérifications</b>
         <div class="checks"><div v-for="(c,i) in checks" :key="i" :style="{color: c.ok ? 'var(--good)' : c.block ? 'var(--bad)' : 'var(--warn)'}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex:none;margin-top:2px" v-html="c.ok ? SVG.check : c.block ? SVG.x : SVG.alert"></svg><span class="t2">{{ c.t }}</span></div></div></div>
+      <div v-if="SRV.on && orig" class="card pad"><b>Versions précédentes</b>
+        <p class="help" style="margin:4px 0 8px">Chaque enregistrement garde la fiche qu’il remplace. Une version suivante ouvre une nouvelle session : prénom, rôle, prompt, consignes, moteur ou modèle changés.</p>
+        <div v-if="history.length" class="ed-hist"><div v-for="(h,i) in history.slice(0, 8)" :key="i"><span class="mono">v{{ h.version }}</span><span class="t2">{{ h.name }}</span><span class="muted">remplacée {{ relTime(h.replaced_at) }}{{ store.users.find(u => u.id === h.replaced_by) ? ' par ' + store.users.find(u => u.id === h.replaced_by).name : '' }}</span></div></div>
+        <p v-else class="help" style="margin:0">Aucune : la fiche n’a pas été modifiée depuis sa création.</p></div>
     </div>
   </div>
   <confirm-dialog v-if="dialog" :d="dialog" @close="dialog=null"/>

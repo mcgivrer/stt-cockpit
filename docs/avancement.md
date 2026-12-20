@@ -32,7 +32,7 @@
 | [W4 · Projets](#w4--projets) | Gestion des projets, explorateur du dépôt | fait |
 | [W5 · Comptes](#w5--comptes) | Invitations, rôles, suspension, Mon compte | fait |
 | [W6 · Machines](#w6--machines) | Parc et enrôlement depuis l'interface | fait |
-| [W7 · Personas](#w7--personas) | Liste et éditeur des personas | à faire |
+| [W7 · Personas](#w7--personas) | Liste et éditeur des personas | fait |
 | [W8 · Consommation](#w8--consommation) | Tokens, coût, temps, budgets | à faire |
 | [S5 et W9 · Releases des runners](#s5-et-w9--releases-des-runners) | Publication et déploiement des versions du runner | à faire |
 
@@ -260,34 +260,36 @@ Le parc se monte depuis l'interface : un admin enrôle une machine en deux minut
 - **Spec HTML** : [Machines](spec/ecrans/index.html#machines) · [Barre d'état](spec/ecrans/index.html#barre-etat)
 - **Vérification** : `e2e/interface/w6_machines.py` (37 contrôles, deux navigateurs, deux runners simulés) · décisions [W6](lots-serveur.md#décisions-prises-en-w6)
 
+### W7 · Personas
+
+L'équipe se compose depuis l'interface : un admin ajoute, modifie, duplique ou archive une persona, et la fiche passe par le même schéma que le pack.
+
+**Scope :**
+- **Nouvelle persona** : un modèle de rôle (les 8 fiches du pack du serveur), un prénom proposé parmi des prénoms libres, hors prénoms des utilisateurs, et l'id qui en dérive.
+- **Moteur et modèle** : les modèles annoncés par les machines éligibles au placement choisi (RG_30_16) ; un modèle qu'aucune n'annonce est signalé.
+- **Prompt** : consignes propres à la persona ; le prompt assemblé que recevra le CLI, montré par le serveur, au nom de la persona et avec l'équipe active.
+- **Versions** (RG_30_14) : nouvelle version, donc nouvelle session, quand ce que reçoit le CLI change ; l'historique garde chaque fiche remplacée.
+- **Archivage** : jamais la seule cheffe de projet ; il attend la fin des exécutions en cours ; réactivation.
+- **Import et export YAML** au format du pack, et configuration par défaut : ajouter les manquantes ou tout remplacer, sans rien supprimer.
+
+![Personas : les 8 fiches du pack, plus Zoé, sa copie et Malik, importé](avancement/w7-personas.webp)
+
+![Éditeur : modèle de rôle, prénom proposé, modèles annoncés par la machine éligible](avancement/w7-editeur.webp)
+
+![Prompt assemblé par le serveur, au nom de Zoé, avec ses consignes](avancement/w7-prompt-assemble.webp)
+
+- **Spec Markdown** : [Personas configurables](spec/comptes-personas-machines.md#personas-configurables) · [Créer une persona](spec/comptes-personas-machines.md#créer-une-persona) · [Proposition de prénom](spec/comptes-personas-machines.md#proposition-de-prénom) · [Règles](spec/comptes-personas-machines.md#règles) · [Personas : modèle et effort](spec/harness-multi-personas.md#personas--modèle-et-effort) · maquettes [12](spec/maquettes-des-ecrans.md#12--configuration--personas), [13](spec/maquettes-des-ecrans.md#13--éditeur-de-persona)
+- **Spec HTML** : [Personas](spec/ecrans/index.html#personas) · [Éditeur](spec/ecrans/index.html#editeur)
+- **Vérification** : `e2e/interface/w7_personas.py` (38 contrôles, un runner simulé qui annonce ses modèles) · décisions [W7](lots-serveur.md#décisions-prises-en-w7)
+
 ## Étapes restantes
 
 Effort et valeur sont des estimations relatives, pour aider à choisir l'ordre.
 
 | Étape | Effort | Valeur | Pourquoi |
 |---|---|---|---|
-| W7 · Personas | moyen à élevé | moyenne | L'éditeur est riche (versions, prénoms, modèles annoncés) ; les huit personas du pack suffisent pour démarrer |
 | W8 · Consommation | faible à moyen | moyenne | L'API de consommation existe ; reste l'écran, le périmètre par rôle et les budgets |
 | S5 et W9 · Releases | élevé | élevée sur un parc, faible sur un poste unique | Publication signée, mise à jour du runner en Rust, déploiement progressif, puis l'écran |
-
-### W7 · Personas
-
-La liste et l'éditeur des personas passent sur le serveur.
-
-**Scope :**
-- fiches et versions (une nouvelle version ouvre une nouvelle session) ;
-- archivage et restauration ;
-- restaurer la configuration par défaut, en ajoutant les manquantes ou en remplaçant tout ;
-- import et export YAML au format du pack ;
-- prénoms proposés ;
-- modèles proposés selon les machines éligibles au placement (RG_30_xx).
-
-![Maquette : Configuration › Personas](spec/ecrans/img/personas.webp)
-
-![Maquette : éditeur de persona](spec/ecrans/img/editeur.webp)
-
-- **Spec Markdown** : [Personas configurables](spec/comptes-personas-machines.md#personas-configurables) · [Créer une persona](spec/comptes-personas-machines.md#créer-une-persona) · [Proposition de prénom](spec/comptes-personas-machines.md#proposition-de-prénom) · [Règles](spec/comptes-personas-machines.md#règles) · [Personas : modèle et effort](spec/harness-multi-personas.md#personas--modèle-et-effort) · maquettes [12](spec/maquettes-des-ecrans.md#12--configuration--personas), [13](spec/maquettes-des-ecrans.md#13--éditeur-de-persona)
-- **Spec HTML** : [Personas](spec/ecrans/index.html#personas) · [Éditeur](spec/ecrans/index.html#editeur)
 
 ### W8 · Consommation
 
@@ -324,7 +326,8 @@ L'écran Consommation passe sur le serveur.
 - **Systèmes** : vérifier l'application de bureau sous Windows et macOS ([limites connues](desktop.md#limites-connues)).
 - **Première publication** : lancer une première fois la publication signée avec les secrets ([publier une version](desktop.md#publier-une-version)).
 - **Contrats** : valider Codex et Antigravity en direct, et dérouler le scénario de contrat complet en direct ([tests de contrat](tests-de-contrat.md#en-direct---live)).
-- **Routage** : choisir la machine d'une exécution selon les modèles qu'elle annonce ([placement des personas](spec/harness-multi-personas.md#placement-des-personas)).
+- **Routage** : choisir la machine d'une exécution selon les modèles qu'elle annonce ([placement des personas](spec/harness-multi-personas.md#placement-des-personas)). Codex et Antigravity n'annoncent pas encore leurs modèles dans la sonde du runner : l'éditeur laisse saisir le nom.
+- **Prompt commun** : `_commun.md` nomme encore Frédéric comme DP et Camille comme cheffe de projet dans son introduction ; le tableau de l'équipe, lui, suit les personas actives.
 - **Sécurité des comptes** ([authentification](spec/comptes-personas-machines.md#authentification), [rôles et droits](spec/comptes-personas-machines.md#rôles-et-droits)) :
   - SSO Google et GitHub (RG_29_06 à 09) ;
   - inscriptions libres ;
@@ -338,7 +341,7 @@ L'écran Consommation passe sur le serveur.
 npm test                                   # serveur : tests unitaires et de bout en bout
 cd server && npx tsc --noEmit && cd ..     # types
 cargo test                                 # runner
-python3 e2e/interface/w1_connexion_accueil.py   # puis w2_fils_equipe, w3_taches, w4_projets, w5_comptes, w6_machines
+python3 e2e/interface/w1_connexion_accueil.py   # puis w2_fils_equipe … w7_personas
 ```
 
-Les vérifications de l'interface demandent Playwright et Chromium, ainsi que `pip install websockets` à partir de W2 ; le détail est dans [e2e/README.md](../e2e/README.md). Leurs captures vont dans le dossier temporaire du système (`stt-w1/` à `stt-w6/`) ; celles de ce document en viennent.
+Les vérifications de l'interface demandent Playwright et Chromium, ainsi que `pip install websockets` à partir de W2 ; le détail est dans [e2e/README.md](../e2e/README.md). Leurs captures vont dans le dossier temporaire du système (`stt-w1/` à `stt-w7/`) ; celles de ce document en viennent.

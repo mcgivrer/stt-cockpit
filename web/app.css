@@ -662,6 +662,8 @@ kbd { font: 600 11px/1 var(--mono, ui-monospace, monospace); padding: 3px 6px; b
 .acct-machines { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin-top: 12px; }
 .acct-machine { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; }
 .acct-machine:hover { border-color: var(--border-2); } .acct-machine .muted { font-size: 12.5px; }
+.ed-hist { display: grid; gap: 4px; font-size: 13px; }
+.ed-hist > div { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; }
 .dot-wait { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 8px; vertical-align: 1px; animation: pulse 1.2s ease-in-out infinite; }
 .help.warn { color: var(--warn); }
 @media (prefers-reduced-motion: reduce) { .dot-wait { animation: none; } }

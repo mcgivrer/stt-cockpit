@@ -13,7 +13,7 @@ Décision du 2026-12-19 : étendre d'abord le serveur aux objets du prototype (p
 | D | Serveur embarqué dans l'application de bureau : Node en sidecar, écoute sur le réseau local, ouverture des ports demandée à l'OS, annonce mDNS (`stt-runner --discover`), TLS auto-signé épinglé (empreinte dans le jeton d'enrôlement), interface hors ligne (`web/vendor`) | RG_37_01 à 09 | fait (Linux vérifié ; Windows et macOS à vérifier) |
 | D2 | Mise à jour automatique de l'application : publications GitHub (`latest.json` par canal), paquets signés, installation quand on quitte l'application, copie de la base, signature Apple et Windows, instance unique | RG_37_10 à 14, RG_37_54 | fait (chaîne vérifiée sous Linux ; workflow à lancer une première fois avec les secrets) |
 | D3 | Icône de la barre d'état : état d'un coup d'œil (repos, tâches en cours, runner hors ligne), menu des runners de l'utilisateur et des runners sur ses tâches, ouverture de la tâche ou du runner, fermer = cacher, Quitter | RG_37_55 à 59 | fait (vérifié sous Linux avec un hôte StatusNotifier ; Windows et macOS par la CI) |
-| W | Branchement du prototype sur l'API, écran par écran : W1 connexion (premier compte admin, session reprise, déconnexion), accueil et sujets, notifications ; puis fils de l'équipe (W2), projets, tâches, personas, machines, consommation, comptes | RG_30_13, RG_25_01 (réunion), RG_21_01, RG_25_03, RG_25_08, RG_25_09, RG_33_07, RG_33_12, RG_37_57 | en cours : W1 à W6 faits |
+| W | Branchement du prototype sur l'API, écran par écran : W1 connexion (premier compte admin, session reprise, déconnexion), accueil et sujets, notifications ; puis fils de l'équipe (W2), projets, tâches, personas, machines, consommation, comptes | RG_30_13, RG_25_01 (réunion), RG_21_01, RG_25_03, RG_25_08, RG_25_09, RG_33_07, RG_33_12, RG_37_57 | en cours : W1 à W7 faits |
 
 Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTasks()`) sont branchés par S2 sur les tables `lots` et `tasks`.
 
@@ -51,6 +51,17 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 - **Fusion en attente** : sans machine qui a git, la fusion attend ; elle repart à la connexion d'un runner, y compris si la machine qui la faisait a disparu.
 - **Dépôts locaux** : `STT_ALLOW_FILE_REPOS=1` accepte `file:///…` pour les tests et le poste unique (serveur embarqué, lot D).
 - **Protocole v2** : un runner v1 est refusé avec la consigne de se mettre à jour.
+
+## Décisions prises en W7
+
+- **Écrans Personas et éditeur branchés.** Liste du serveur (actives, archivées, par moteur), ajout, modification, duplication, archivage, réactivation, import, export, configuration par défaut. Les modèles de rôle, les prompts et la réserve de prénoms viennent du pack du serveur (`/personas/catalog`), plus de la démo.
+- **Version** (RG_30_14) : elle suit ce que reçoit le CLI, comme le dit le schéma de la fiche. Changer le prénom, le rôle, le prompt, les consignes, le moteur ou le modèle donne la version suivante, donc une nouvelle session au message suivant ; changer l'effort, les bornes, l'accès, le placement, le relecteur, le budget ou l'icône garde la version et la session. Chaque enregistrement garde la fiche qu'il remplace (historique, migration 10), visible dans l'éditeur : c'est ce qui tient « chaque enregistrement crée une version ». Le bouton de l'éditeur annonce la version qu'aura la fiche.
+- **Consignes propres** : nouveau champ `consignes` du schéma (4 000 caractères), ajouté après le prompt du rôle. Le prompt système met le prompt du rôle au nom de la persona (le titre du pack portait le prénom d'origine : une Zoé créée sur le modèle de développeuse recevait « # Léa, développeuse »), et le tableau de l'équipe des règles communes est tiré des personas actives. L'éditeur montre le prompt assemblé par le serveur, fiche en cours d'édition comprise.
+- **Règles entre fiches**, vérifiées par le serveur : prénom, id et alias uniques, casse et accents ignorés, archivées comprises (RG_30_08) ; relecteur : une autre persona active (RG_30_17) ; prompt présent dans le pack ; chemins relatifs au dépôt. Le prénom d'un utilisateur reste un refus de l'éditeur seulement (RG_30_09).
+- **Modèles proposés** (RG_30_16) : ceux qu'annoncent les machines éligibles au placement choisi, d'après la sonde du runner, plus « Défaut du CLI ». Codex et Antigravity n'annoncent pas encore leurs modèles : l'éditeur le dit et laisse saisir un nom (« Autre modèle… ») ; un modèle qu'aucune machine éligible n'annonce est signalé, sans bloquer.
+- **Cheffe de projet** (RG_30_13) : lu par projet. Plusieurs personas actives peuvent tenir le rôle (« cheffe » ou « chef de projet ») ; chaque projet en a une dans son équipe (W4). La seule cheffe de projet active ne s'archive pas et garde son rôle.
+- **Archivage** (RG_30_15) : refusé tant que la persona a une exécution en file ou en cours, avec ce message ; on archive à la fin. La configuration par défaut « Tout remplacer » laisse active une persona qui travaille encore et le dit.
+- **Import et export** (RG_30_03) : le serveur lit et écrit le YAML (un document par fiche, sans état) ; l'import s'analyse puis s'applique d'un bloc, rien n'est enregistré si une fiche est invalide. L'export se copie ou se télécharge.
 
 ## Décisions prises en W6
 

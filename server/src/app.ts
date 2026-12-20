@@ -14,7 +14,7 @@ import { type Db, now, openDb } from './db.ts';
 import { Hub } from './hub.ts';
 import { Machines } from './machines.ts';
 import { Notifications, Presence } from './notifications.ts';
-import { type Persona, Personas } from './personas.ts';
+import { isLeadRole, opensNewVersion, type Persona, Personas } from './personas.ts';
 import { Work } from './plans.ts';
 import { Problem, Projects, Sujets } from './projects.ts';
 import { Repos } from './repos.ts';
@@ -181,36 +181,81 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
 
   // ---- personas -------------------------------------------------------------------------------------------------------------
   fastify.get<{ Querystring: { archived?: string } }>('/api/v1/personas', { preHandler: user }, async (req) => ({ personas: personas.list(req.query.archived === '1') }));
-  fastify.post<{ Body: Persona }>('/api/v1/personas', { preHandler: admin }, async (req, reply) => {
-    const p = req.body;
-    delete (p as { status?: string } | undefined)?.status;
-    if (personas.get(p?.id)) return reply.code(409).send({ error: 'exists', message: 'Cet identifiant est déjà pris.' });
+  // Lot W7 : modèles de rôle, prompts et réserve de prénoms de l'éditeur ; prompt assemblé d'une fiche en cours d'édition.
+  fastify.get('/api/v1/personas/catalog', { preHandler: admin }, async () => personas.catalog());
+  fastify.post<{ Body: Persona }>('/api/v1/personas/preview', { preHandler: admin }, async (req) => {
+    const p = { ...(req.body ?? {}) } as Persona;
+    delete (p as { status?: string }).status;
+    const cur = typeof p.id === 'string' ? personas.get(p.id) : null;
+    p.version = cur?.version ?? 1;
     const problems = personas.check(p);
+    if (!problems.length) problems.push(...personas.checkAmong(p));
+    // Version qu'aurait la fiche enregistrée telle quelle : la suivante si ce que reçoit le CLI change (RG_30_14).
+    const version = cur ? cur.version + (opensNewVersion(cur, p) ? 1 : 0) : 1;
+    return { problems, prompt: problems.some((x) => x.startsWith('prompt')) ? '' : personas.systemPrompt(p), version };
+  });
+  fastify.get<{ Querystring: { archived?: string } }>('/api/v1/personas/export', { preHandler: admin }, async (req, reply) =>
+    reply.type('application/yaml; charset=utf-8').send(personas.exportYaml(req.query.archived === '1')),
+  );
+  fastify.post<{ Body: { yaml?: string; apply?: boolean } }>('/api/v1/personas/import', { preHandler: admin }, async (req, reply) => {
+    if (typeof req.body?.yaml !== 'string' || !req.body.yaml.trim()) return reply.code(400).send({ error: 'invalid', message: 'Colle au moins une fiche.' });
+    if (req.body.yaml.length > 512_000) return reply.code(413).send({ error: 'too_large', message: 'Import limité à 500 Ko.' });
+    const r = personas.importYaml(req.body.yaml, !!req.body.apply, req.user!.id);
+    if ('fatal' in r) return reply.code(400).send({ error: 'invalid', message: r.fatal });
+    if (r.applied) for (const row of r.rows) hub.broadcast({ type: 'persona.updated', persona: personas.get(row.id) });
+    return r;
+  });
+  fastify.post<{ Body: { mode?: string } }>('/api/v1/personas/restore', { preHandler: admin }, async (req, reply) => {
+    const mode = req.body?.mode;
+    if (mode !== 'add' && mode !== 'replace') return reply.code(400).send({ error: 'invalid', message: 'Mode : add ou replace.' });
+    const r = personas.restoreDefaults(mode, req.user!.id);
+    for (const id of [...r.added, ...r.replaced, ...r.archived]) hub.broadcast({ type: 'persona.updated', persona: personas.get(id) });
+    return r;
+  });
+  fastify.get<{ Params: { id: string } }>('/api/v1/personas/:id/history', { preHandler: admin }, async (req, reply) => {
+    if (!personas.get(req.params.id)) return reply.code(404).send({ error: 'not_found', message: 'Persona inconnue.' });
+    return { history: personas.history(req.params.id) };
+  });
+  fastify.post<{ Body: Persona }>('/api/v1/personas', { preHandler: admin }, async (req, reply) => {
+    const p = { ...(req.body ?? {}) } as Persona;
+    delete (p as { status?: string }).status;
+    if (typeof p.id === 'string' && personas.get(p.id)) return reply.code(409).send({ error: 'exists', message: 'Cet identifiant est déjà pris.' });
+    p.version = 1;
+    const problems = personas.check(p);
+    if (!problems.length) problems.push(...personas.checkAmong(p));
     if (problems.length) return reply.code(400).send({ error: 'invalid', message: problems.join(' ; ') });
-    personas.save(p);
-    hub.broadcast({ type: 'persona.updated', persona: p });
-    return reply.code(201).send({ persona: p });
+    const saved = personas.commit(p, req.user!.id);
+    hub.broadcast({ type: 'persona.updated', persona: personas.get(saved.id) });
+    return reply.code(201).send({ persona: personas.get(saved.id) });
   });
   fastify.put<{ Params: { id: string }; Body: Persona }>('/api/v1/personas/:id', { preHandler: admin }, async (req, reply) => {
     const cur = personas.get(req.params.id);
     if (!cur) return reply.code(404).send({ error: 'not_found', message: 'Persona inconnue.' });
     const next = { ...req.body, id: cur.id } as Persona;
     delete (next as { status?: string }).status; // l'état (active/archived) se change par /archive et /restore
-    // Une nouvelle version de fiche ouvre une nouvelle session chez le fournisseur.
-    const changed = ['provider', 'model', 'prompt', 'role'].some((k) => (cur as never)[k] !== (next as never)[k]);
-    next.version = changed ? cur.version + 1 : cur.version;
+    next.version = cur.version; // la version suit ce que reçoit le CLI (RG_30_14), pas le client
     const problems = personas.check(next);
+    if (!problems.length) problems.push(...personas.checkAmong(next));
+    if (cur.status === 'active' && isLeadRole(cur.role) && !isLeadRole(next.role) && personas.leads().length < 2) problems.push('role : la seule cheffe de projet active garde son rôle (RG_30_13)');
     if (problems.length) return reply.code(400).send({ error: 'invalid', message: problems.join(' ; ') });
-    personas.save(next, cur.status);
-    hub.broadcast({ type: 'persona.updated', persona: next });
-    return { persona: next };
+    personas.commit(next, req.user!.id);
+    hub.broadcast({ type: 'persona.updated', persona: personas.get(cur.id) });
+    return { persona: personas.get(cur.id) };
   });
   fastify.post<{ Params: { id: string; action: string } }>('/api/v1/personas/:id/:action', { preHandler: admin }, async (req, reply) => {
-    if (!personas.get(req.params.id)) return reply.code(404).send({ error: 'not_found', message: 'Persona inconnue.' });
-    if (req.params.action === 'archive') personas.setStatus(req.params.id, 'archived');
-    else if (req.params.action === 'restore') personas.setStatus(req.params.id, 'active');
-    else return reply.code(404).send({ error: 'not_found', message: 'Action inconnue.' });
-    return { persona: personas.get(req.params.id) };
+    const p = personas.get(req.params.id);
+    if (!p) return reply.code(404).send({ error: 'not_found', message: 'Persona inconnue.' });
+    if (req.params.action === 'archive') {
+      // RG_30_13 : une cheffe de projet active reste ; RG_30_15 : l'archivage attend la fin des exécutions de la persona.
+      if (p.status === 'active' && isLeadRole(p.role) && personas.leads().length < 2) return reply.code(409).send({ error: 'last_lead', message: `${p.name} est la seule cheffe de projet active : active une autre cheffe de projet avant de l’archiver.` });
+      const n = personas.busy(p.id);
+      if (n) return reply.code(409).send({ error: 'busy', message: `${p.name} a ${n} exécution${n > 1 ? 's' : ''} en file ou en cours : l’archivage attend la fin.` });
+      personas.setStatus(p.id, 'archived');
+    } else if (req.params.action === 'restore') {
+      personas.setStatus(p.id, 'active');
+    } else return reply.code(404).send({ error: 'not_found', message: 'Action inconnue.' });
+    hub.broadcast({ type: 'persona.updated', persona: personas.get(p.id) });
+    return { persona: personas.get(p.id) };
   });
 
   // ---- machines ---------------------------------------------------------------------------------------------------------------

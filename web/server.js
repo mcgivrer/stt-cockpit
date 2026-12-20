@@ -83,7 +83,8 @@
       if (res.status === 401 && S.token && !opts.anonymous) S.onExpired?.();
       throw err;
     }
-    return j;
+    // `text` : réponse gardée telle quelle (export YAML, par exemple).
+    return opts.text ? text : j;
   };
 
   // ---- événements en direct ----------------------------------------------------------------------------------------

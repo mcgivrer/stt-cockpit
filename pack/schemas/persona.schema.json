@@ -132,6 +132,11 @@
       "type": "string",
       "pattern": "^prompts/.+\\.md$"
     },
+    "consignes": {
+      "description": "Consignes propres à cette persona, ajoutées après le prompt du rôle. Les changer ouvre une nouvelle version.",
+      "type": "string",
+      "maxLength": 4000
+    },
     "review_by": {
       "description": "id de la persona qui relit obligatoirement les livrables, ou null.",
       "type": [

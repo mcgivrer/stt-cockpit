@@ -304,6 +304,17 @@ const MIGRATIONS: string[] = [
   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   ALTER TABLE enrollments ADD COLUMN owner_id TEXT REFERENCES users(id) ON DELETE SET NULL;
   `,
+  // 10 : historique des fiches de personas (RG_30_14) : chaque enregistrement garde la fiche qu'il remplace.
+  `
+  CREATE TABLE persona_history (
+    persona_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    replaced_at INTEGER NOT NULL,
+    replaced_by TEXT REFERENCES users(id) ON DELETE SET NULL
+  );
+  CREATE INDEX persona_history_id ON persona_history(persona_id, replaced_at);
+  `,
 ];
 
 export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {

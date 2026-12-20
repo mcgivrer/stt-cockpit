@@ -7,7 +7,7 @@ import type { User } from './auth.ts';
 import { type Db, now } from './db.ts';
 import type { Hub } from './hub.ts';
 import type { Notifications } from './notifications.ts';
-import { type Persona, type Personas, clampEffort } from './personas.ts';
+import { type Persona, type Personas, clampEffort, isLeadRole } from './personas.ts';
 import type { Runs, ThreadRow } from './runs.ts';
 
 /** Erreur métier : renvoyée telle quelle au client avec son code HTTP. */
@@ -42,8 +42,8 @@ const FILE_REPO = /^file:\/\/\/[^\s]+$/; // dépôt local : tests, ou serveur et
 const BRANCH = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,100}$/;
 
 const norm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
-/** La cheffe de projet est la persona dont le rôle est « cheffe de projet ». */
-export const isLead = (p: Persona) => norm(p.role ?? '') === 'cheffe de projet';
+/** La cheffe de projet est la persona dont le rôle est « cheffe de projet » (ou « chef de projet »). */
+export const isLead = (p: Persona) => isLeadRole(p.role ?? '');
 
 export class Projects {
   db: Db;
