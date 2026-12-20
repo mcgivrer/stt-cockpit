@@ -156,7 +156,8 @@ EOF
 if [ "$WSL" -eq 1 ]; then
   cat <<EOF
     Sous WSL :
-      - fenêtre blanche ou vide : WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run desktop:dev
+      - l'application passe d'elle-même GTK en X11 (icône dans la barre des tâches de Windows) et WebKitGTK sans DMA-BUF
+        (sinon fenêtre blanche avec certains pilotes) ; GDK_BACKEND ou WEBKIT_DISABLE_DMABUF_RENDERER posés à la main priment ;
       - pas d'icône dans la barre d'état (pas d'hôte sous WSLg) : fermer la fenêtre quitte l'application ;
       - « Ouvrir au réseau local » : les runners des autres machines ne joignent WSL qu'en réseau miroir
         (networkingMode=mirrored dans %UserProfile%\\.wslconfig).

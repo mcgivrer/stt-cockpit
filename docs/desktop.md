@@ -51,11 +51,15 @@ npm run desktop:build    # paquet .deb, sans les artefacts de mise à jour (desk
 Sous WSL :
 
 - **Dépôt** : le cloner dans WSL (`~/…`) plutôt que sur le disque Windows (`/mnt/c/…`), où npm et cargo sont bien plus lents.
-- **Fenêtre** : elle s'ouvre sous Windows grâce à WSLg. Si elle reste blanche, lancer `WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run desktop:dev`.
+- **Fenêtre** : elle s'ouvre sous Windows grâce à WSLg. Sous WSL, l'application passe d'elle-même GTK en X11 (`GDK_BACKEND=x11`) : WSLg montre alors son icône dans la barre des tâches de Windows, alors qu'en Wayland il la cherche dans un fichier `.desktop`, absent en développement. Elle désactive aussi le rendu DMA-BUF de WebKitGTK (`WEBKIT_DISABLE_DMABUF_RENDERER=1`), qui laisse sinon la fenêtre blanche avec certains pilotes. Ces variables, posées à la main, priment.
 - **Barre d'état** : WSLg n'a pas d'hôte pour l'icône, donc fermer la fenêtre quitte l'application.
 - **Réseau local** : les runners des autres machines ne joignent le serveur embarqué qu'en réseau miroir (`networkingMode=mirrored` dans `%UserProfile%\.wslconfig`).
 
 L'installeur Windows (NSIS) se construit sous Windows, pas dans WSL : prérequis Build Tools C++ de Visual Studio, Rust MSVC, Node 22 ; la CI le fait à chaque publication.
+
+## Icônes
+
+Le logo du cockpit (planète, orbite, lune), le même que l'interface web et la barre d'état, sur une tuile sombre aux coins arrondis : `desktop/src-tauri/icons/` en 32, 48, 64, 128, 256 et 512 pixels (Linux, fenêtre, AppImage, paquet `.deb` qui les installe dans `hicolor`), `icon.ico` (Windows, 16 à 256) et `icon.icns` (macOS, 16 à 1024). Chaque taille est dessinée à sa résolution par `scripts/icones-application.py` (cairocffi et Pillow) ; les fichiers sont versionnés. La fenêtre prend la 256 (première image PNG de `bundle.icon`).
 
 ## Démarrage du serveur embarqué
 

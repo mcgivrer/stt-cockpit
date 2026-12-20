@@ -225,7 +225,26 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     Ok(m)
 }
 
+/// Sous WSL (WSLg) : GTK en X11 plutôt qu'en Wayland, pour que la fenêtre transmette son icône à la barre des tâches de
+/// Windows (en Wayland, WSLg la cherche dans un fichier .desktop, absent en développement) ; et le rendu de WebKitGTK sans
+/// DMA-BUF, qui laisse sinon la fenêtre blanche avec certains pilotes. Un réglage déjà posé par l'utilisateur est gardé.
+#[cfg(target_os = "linux")]
+fn wsl_defaults() {
+    let wsl = std::env::var_os("WSL_DISTRO_NAME").is_some()
+        || std::fs::read_to_string("/proc/version").map(|v| v.to_lowercase().contains("microsoft")).unwrap_or(false);
+    if !wsl {
+        return;
+    }
+    for (k, v) in [("GDK_BACKEND", "x11"), ("WEBKIT_DISABLE_DMABUF_RENDERER", "1")] {
+        if std::env::var_os(k).is_none() {
+            std::env::set_var(k, v);
+        }
+    }
+}
+
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    wsl_defaults();
     let app = tauri::Builder::default()
         // Une seule instance : une seconde ouverture remet la fenêtre au premier plan, au lieu de lancer un second
         // serveur embarqué qui se disputerait les ports (et une seconde installation de mise à jour).
