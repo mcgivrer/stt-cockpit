@@ -133,6 +133,9 @@ pub enum ToServer {
         prev_version: Option<String>,
         /// v3 : le binaire embarque une clé de release et peut donc se mettre à jour seul.
         updates: bool,
+        /// v3 : dossier du runner, `~` pour le dossier personnel (le nom du compte n'en sort pas) ; le cockpit en tire le
+        /// chemin local de chaque projet, `<workdir>/<projet>`.
+        workdir: Option<String>,
     },
     /// v3 : avancement d'une mise à jour (RG_23_04 à RG_23_07).
     #[serde(rename = "update.status")]

@@ -79,7 +79,7 @@ def until(fn, t=10):
 class FakeRunner:
     """Runner simulé : il répond comme le vrai protocole (hello, battements, run.event, run.ended) ; les réponses viennent du test."""
 
-    def __init__(self, base, token, uuid, providers, slots=8, name='runner-e2e', down=(), models=None):
+    def __init__(self, base, token, uuid, providers, slots=8, name='runner-e2e', down=(), models=None, workdir=''):
         self.loop = asyncio.new_event_loop()
         threading.Thread(target=self.loop.run_forever, daemon=True).start()
         self.lock = threading.Condition()
@@ -88,6 +88,8 @@ class FakeRunner:
         self.seq = {}
         # Réponses automatiques : (prédicat sur run.start, fonction qui rend (texte, structured)) ; ces exécutions ne vont pas dans la boîte.
         self.auto = []
+        # Dossier du runner, comme l'annonce le vrai (None : runner plus ancien, qui ne l'annonce pas).
+        self.workdir = f'~/.stt-cockpit/runners/{name}' if workdir == '' else workdir
         self.run(self._connect(base.replace('http', 'ws') + '/ws/runner', token, uuid, providers, slots, name, down, models or {}))
 
     def run(self, coro, t=10):
@@ -101,7 +103,7 @@ class FakeRunner:
         probes += [{'provider': p, 'ok': False, 'version': None, 'models': [], 'error': 'commande introuvable'} for p in down]
         await self.ws.send(json.dumps({'type': 'hello', 'protocol': PROTOCOL, 'uuid': uuid, 'name': name, 'version': '0.1.0', 'os': 'linux', 'arch': 'x86_64',
                                        'labels': [], 'slots': slots, 'harnesses': probes,
-                                       'git': '2.43.0'}))
+                                       'git': '2.43.0', 'workdir': self.workdir}))
         while True:
             m = json.loads(await self.ws.recv())
             if m['type'] == 'welcome':

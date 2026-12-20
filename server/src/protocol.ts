@@ -88,6 +88,8 @@ export type RunnerToServer =
       prev_version?: string | null;
       /** v3 : le binaire embarque une clé de release et peut se mettre à jour seul. */
       updates?: boolean;
+      /** v3 : dossier du runner (`~/.stt-cockpit/runners/<nom>`, `~` pour le dossier personnel) ; les projets sont dans `<workdir>/<projet>`. */
+      workdir?: string | null;
     }
   | {
       /** v3 : avancement d'une mise à jour (RG_23_04 à RG_23_07). */

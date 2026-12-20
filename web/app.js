@@ -731,6 +731,17 @@ function srvAddThread(t) {
 const srvEnded = new Set();
 const hm = t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 function srvMachineName(uuid) { return SRV.machines.find(m => m.uuid === uuid)?.name || String(uuid || '—').slice(0, 8); }
+/** Chemin d'un projet sur une machine : <dossier du runner>/<projet>[/…], tel que le runner l'annonce (~ pour le dossier personnel). */
+function srvProjectDir(m, projectId, ...rest) {
+  if (!m?.workdir || !projectId) return null;
+  const sep = m.workdir.includes('\\') && !m.workdir.includes('/') ? '\\' : '/';
+  return [m.workdir.replace(/[\\/]+$/, ''), projectId, ...rest].join(sep);
+}
+/** Les machines où un projet peut être cloné, avec le chemin du projet sur chacune (RG_33_05). */
+function srvProjectDirs(projectId) {
+  return SRV.machines.map(m => ({ uuid: m.uuid, name: m.name, online: m.online, git: !m.online || !!m.git, path: srvProjectDir(m, projectId) }))
+    .sort((a, b) => b.online - a.online || a.name.localeCompare(b.name));
+}
 /** Message du serveur dans la forme du prototype. */
 function srvMsg(x) {
   const meta = x.meta || {};
@@ -3611,6 +3622,22 @@ function projStats(pr) {
   return { open: ts.filter(w => ['a-faire', 'en-cours', 'revue'].includes(w.t.status)).length, done: ts.filter(w => w.t.status === 'fait').length, total: ts.filter(w => w.t.status !== 'annule').length, wts: wts.length, brs: brs.length };
 }
 
+/** Chemin local d'un projet sur chaque machine (dossier du runner, puis le projet). */
+app.component('project-dirs', {
+  props: { dirs: Array, pid: String },
+  setup() { return { copy }; },
+  template: `<div class="pdirs">
+    <div v-for="d in dirs" :key="d.uuid" class="pdir">
+      <span class="row nw" style="gap:6px;min-width:0"><span class="dot" :class="{good: d.online}" aria-hidden="true"></span><b>{{ d.name }}</b><span v-if="!d.online" class="muted" style="font-size:12px">hors ligne</span></span>
+      <span v-if="d.path" class="mono path">{{ d.path }}</span>
+      <span v-else class="help" style="margin:0">dossier inconnu : runner antérieur à cette version, à mettre à jour</span>
+      <span v-if="!d.git" class="badge warn">sans git</span>
+      <button v-if="d.path" class="btn sm ghost icon" :aria-label="'Copier le chemin sur ' + d.name" title="Copier le chemin" @click="copy(d.path)">⧉</button>
+    </div>
+    <p v-if="!dirs.length" class="help" style="margin:0">Aucune machine enrôlée. Chaque runner clonera le projet dans <span class="mono">~/.stt-cockpit/runners/&lt;nom du runner&gt;/{{ pid }}</span>.</p>
+  </div>`,
+});
+
 app.component('project-form', {
   props: { pr: Object }, emits: ['close'],
   setup(props, { emit }) {
@@ -3669,7 +3696,8 @@ app.component('project-form', {
         busy.value = false;
       }
     }
-    return { f, err, isNew, idTouched, owners, users, toggle, save, me, active, P, busy, SRV };
+    const dirs = computed(() => (SRV.on ? srvProjectDirs(f.id || '<identifiant>') : []));
+    return { f, err, isNew, idTouched, owners, users, toggle, save, me, active, P, busy, SRV, dirs };
   },
   template: `<modal-box :title="isNew ? 'Nouveau projet' : 'Gérer ' + pr.name" wide @close="$emit('close')">
     <div class="form-grid" style="padding:0">
@@ -3678,6 +3706,9 @@ app.component('project-form', {
       <div class="span2"><label class="label" for="pf-desc">Description</label><input id="pf-desc" class="input" :class="{bad: err.desc}" v-model="f.desc" maxlength="200"><div v-if="err.desc" class="err">{{ err.desc }}</div></div>
       <div><label class="label" for="pf-repo">Dépôt git</label><input id="pf-repo" class="input mono" :class="{bad: err.repo}" v-model="f.repo" placeholder="https://git.exemple.fr/equipe/projet.git"><div v-if="err.repo" class="err">{{ err.repo }}</div><div v-else class="help">{{ SRV.on ? 'Tous les livrables y sont stockés. Le serveur du cockpit et les runners doivent pouvoir le cloner, et les runners y pousser.' : 'Tous les livrables y sont stockés : code, docs, maquettes.' }}</div></div>
       <div><label class="label" for="pf-br">Branche principale</label><input id="pf-br" class="input mono" :class="{bad: err.branch}" v-model="f.branch"><div v-if="err.branch" class="err">{{ err.branch }}</div></div>
+      <div v-if="SRV.on" class="span2"><span class="label">Dossier du projet sur les machines</span>
+        <project-dirs :dirs="dirs" :pid="f.id || '<identifiant>'"/>
+        <div class="help">Chaque runner y garde un clone du dépôt et un worktree par tâche : c’est là que les agents travaillent.</div></div>
       <div><label class="label" for="pf-own">Superviseur</label><select id="pf-own" class="input" v-model="f.owner" :disabled="me.role !== 'admin'"><option v-for="u in owners" :key="u.id" :value="u.id">{{ u.name }} · {{ ROLES[u.role] }}</option></select>
         <div v-if="err.owner" class="err">{{ err.owner }}</div><div v-else class="help">{{ me.role === 'admin' ? 'Seul un admin change le superviseur d’un projet.' : 'Tu supervises les projets que tu crées.' }}</div></div>
       <div><span class="label">Membres</span><div class="row" style="gap:6px"><button v-for="u in users" :key="u.id" type="button" class="chip" :class="{on: f.members.includes(u.id)}" :aria-pressed="f.members.includes(u.id)" :disabled="u.id===f.owner" @click="toggle('members', u.id)"><user-av :u="u" sm/>{{ u.first || u.name }}</button></div>
@@ -3973,7 +4004,7 @@ app.component('srv-project-view', {
     function explore(t) { ex.value.branch = t.branch; ex.value.path = t.files?.[0] || 'README.md'; tab.value = 'explorer'; }
     function openTask(t) { store.ui.openTask = t.id; tab.value = 'taches'; }
     const short = b => b.split('/').slice(2).join('/') || b;
-    return { SRV, pr, tab, form, showDiff, R, ex, main, user, stats, wts, merged, team, refresh, tree, toggleDir, content, state, fileDiff, diffObj, commits, setBranch, explore, openTask, short,
+    return { SRV, srvProjectDirs, srvProjectDir, pr, tab, form, showDiff, R, ex, main, user, stats, wts, merged, team, refresh, tree, toggleDir, content, state, fileDiff, diffObj, commits, setBranch, explore, openTask, short,
       relTime, P, SVG, copy, canManage, SRV_MERGE, SRV_TASK, ST_LABEL, srvMachineName };
   },
   template: `<div v-if="pr">
@@ -3997,6 +4028,9 @@ app.component('srv-project-view', {
         <table class="t"><thead><tr><th>Persona</th><th>Périmètre</th><th>Accès</th></tr></thead><tbody>
           <tr v-for="p in team" :key="p.id"><td><span class="row nw" style="gap:8px"><p-icon :p="p" :size="22"/>{{ p.prenom }} <span class="muted">· {{ p.role }}</span></span></td><td class="mono t2">{{ (p.paths || []).join(', ') || (p.access==='lecture' ? '—' : 'tout le dépôt') }}</td><td class="t2">{{ {lecture: 'lecture seule', docs: 'documentation', ecriture: 'écriture'}[p.access] || p.access }}</td></tr>
         </tbody></table>
+        <h3 class="h3" style="margin:16px 0 6px">Sur les machines</h3>
+        <p class="help" style="margin:0 0 8px">Les agents travaillent dans un clone du dépôt, sur la machine qui exécute la tâche : un worktree par tâche sous <span class="mono">wt/</span>.</p>
+        <project-dirs :dirs="srvProjectDirs(pr.id)" :pid="pr.id"/>
       </section>
       <div style="display:grid;gap:16px;align-content:start">
         <section class="card pad"><h2 class="h2">Équipe</h2>
@@ -4020,7 +4054,7 @@ app.component('srv-project-view', {
         <td style="max-width:300px"><span v-if="w.t.branch" class="mono" style="font-size:12.5px;overflow-wrap:anywhere">{{ w.t.branch }}</span><span v-else class="t2">lecture seule, pas de branche</span>
           <div class="help" style="margin:2px 0 0"><template v-if="w.last">{{ w.last.subject }} · {{ relTime(Date.parse(w.last.date)) }}</template><template v-else-if="w.t.branch">{{ w.t.commits ? w.t.commits + ' commit' + (w.t.commits > 1 ? 's' : '') : 'aucun commit' }}</template></div></td>
         <td class="t2" style="font-size:13px"><span class="mono">{{ w.t.code }}</span> · {{ w.t.title }}</td>
-        <td><span class="t2">{{ w.t.run_machine || w.t.wt_machine ? srvMachineName(w.t.run_machine || w.t.wt_machine) : '—' }}</span><div class="mono muted" style="font-size:11.5px">{{ w.t.wt_key }}</div></td>
+        <td style="max-width:340px"><span class="t2">{{ w.t.run_machine || w.t.wt_machine ? srvMachineName(w.t.run_machine || w.t.wt_machine) : '—' }}</span><div class="mono muted" style="font-size:11.5px;overflow-wrap:anywhere">{{ srvProjectDir(SRV.machines.find(m => m.uuid === (w.t.run_machine || w.t.wt_machine)), pr.id, 'wt', w.t.wt_key) || w.t.wt_key }}</div></td>
         <td><span class="badge" :class="{warn: ['en-cours','en-revue','bloquee'].includes(w.t.status), bad: w.t.status==='echec'}"><span class="dot"></span>{{ ST_LABEL[SRV_TASK[w.t.status]] }}</span>
           <div v-if="w.t.merge_state" class="help" style="margin:3px 0 0"><span class="badge" :class="SRV_MERGE[w.t.merge_state][1]">{{ SRV_MERGE[w.t.merge_state][0] }}</span></div></td>
         <td><div class="row nw" style="gap:6px"><button v-if="w.t.branch" class="btn sm" @click="explore(w.t)">Explorer</button><button class="btn sm ghost" @click="openTask(w.t)">Voir la tâche</button></div></td>

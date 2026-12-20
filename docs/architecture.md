@@ -39,7 +39,7 @@ Le serveur passe un schéma de sortie aux exécutions qui en attendent une : `{r
 
 | Sens | Messages |
 |---|---|
-| runner → serveur | `hello` (avec la version de `git` ; depuis v3 la cible `target`, la version gardée `prev_version` et `updates`), `heartbeat`, `run.event`, `run.ended` (avec `structured` et `git`), `merge.result`, `update.status` (v3 : `draining`, `downloading`, `installing`, `probation`, `done`, `failed`, `rolled_back`) |
+| runner → serveur | `hello` (avec la version de `git` ; depuis v3 la cible `target`, la version gardée `prev_version`, `updates` et le dossier du runner `workdir`), `heartbeat`, `run.event`, `run.ended` (avec `structured` et `git`), `merge.result`, `update.status` (v3 : `draining`, `downloading`, `installing`, `probation`, `done`, `failed`, `rolled_back`) |
 | serveur → runner | `welcome`, `reject`, `run.start` (avec `output_schema` et `workspace`), `run.cancel`, `merge.request`, `worktree.remove`, `update.offer` et `update.rollback` (v3, avec le drain et son délai) |
 
 Authentification : en-tête `Authorization: Bearer <jeton>` à l'ouverture. En `wss://` vers un serveur au certificat auto-signé, le runner n'accepte que l'empreinte enregistrée (`server_fingerprint`). Premier message : `hello` (10 s maximum). Le serveur accepte le protocole courant et le précédent (RG_22_06) : un runner v2 travaille, mais ne se met pas à jour seul. Un runner d'une autre version est rejeté, avec la consigne de mettre à jour le runner ou le serveur.

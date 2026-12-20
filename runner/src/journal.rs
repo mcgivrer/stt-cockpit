@@ -80,6 +80,21 @@ impl Redactor {
     }
 }
 
+/// Chemin avec `~` à la place du dossier personnel : il porte le nom du compte de la machine.
+pub fn tilde(p: &std::path::Path) -> String {
+    Redactor::new().home_only(&p.display().to_string())
+}
+
+impl Redactor {
+    fn home_only(&self, s: &str) -> String {
+        match &self.home {
+            Some(h) if s == h.as_str() => "~".into(),
+            Some(h) if s.starts_with(h.as_str()) && s[h.len()..].starts_with(['/', '\\']) => format!("~{}", &s[h.len()..]),
+            _ => s.to_string(),
+        }
+    }
+}
+
 /// Garde le début et la fin d'un long texte (la demande de l'utilisateur est souvent à la fin d'un prompt de contexte).
 /// `max` à 0 : texte complet.
 pub fn abridge(text: &str, max: usize) -> String {
@@ -207,6 +222,15 @@ mod tests {
         assert_eq!(red.redact(t), t);
         let pk = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----";
         assert_eq!(red.redact(pk), "[clé privée]");
+    }
+
+    #[test]
+    fn tilde_hides_the_account_folder() {
+        let red = Redactor { names: vec![], home: Some("/home/frederic".into()) };
+        assert_eq!(red.home_only("/home/frederic/.stt-cockpit/runners/atelier"), "~/.stt-cockpit/runners/atelier");
+        assert_eq!(red.home_only("/home/frederic"), "~");
+        assert_eq!(red.home_only("/home/fredericx/a"), "/home/fredericx/a", "préfixe sans séparateur : autre dossier");
+        assert_eq!(red.home_only("/srv/stt"), "/srv/stt");
     }
 
     #[test]

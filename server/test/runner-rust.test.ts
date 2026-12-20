@@ -72,7 +72,9 @@ describe('runner Rust <-> serveur', { skip: !existsSync(bin) }, () => {
       process.stdout.write(d);
     });
 
-    await until(async () => (await api('/api/v1/machines', { token })).json.machines?.find((m: any) => m.name === 'rust-e2e' && m.online));
+    const m = await until(async () => (await api('/api/v1/machines', { token })).json.machines?.find((x: any) => x.name === 'rust-e2e' && x.online));
+    // Le runner annonce son dossier, sans le nom du compte de la machine : les projets sont dans <workdir>/<projet>.
+    assert.equal(m.workdir, '~/.stt-cockpit/runners/rust-e2e');
     assert.match(readFileSync(cfg, 'utf8'), /machine_token = "sttm_/); // jeton de machine écrit, jeton d'enrôlement effacé
     assert.doesNotMatch(readFileSync(cfg, 'utf8'), /join_token = "sttj_/);
     // Dossier du runner choisi au premier démarrage et gardé dans la configuration.

@@ -675,3 +675,13 @@ kbd { font: 600 11px/1 var(--mono, ui-monospace, monospace); padding: 3px 6px; b
 .ln.hunk { background: var(--surface-2); } .ln.hunk .s { color: var(--accent); }
 .srv-diff .ln .s { padding-left: 12px; }
 .srv-wait { display: flex; flex-direction: column; gap: 14px; max-width: 760px; }
+
+/* Chemin local d'un projet sur chaque machine */
+.pdirs { display: grid; gap: 6px; }
+.pdir { display: grid; grid-template-columns: minmax(120px, auto) 1fr auto auto; gap: 10px; align-items: center; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2, transparent); }
+.pdir .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.pdir .dot.good { background: var(--good); }
+.pdir .path { font-size: 12.5px; overflow-wrap: anywhere; color: var(--text-2, inherit); }
+@media (max-width: 640px) { .pdir { grid-template-columns: 1fr auto; } .pdir .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.pdir .dot.good { background: var(--good); }
+.pdir .path { grid-column: 1 / -1; } }

@@ -37,6 +37,8 @@ export interface MachineRow {
   update: { phase: string; version: string; from: string | null; at: number; error: string | null; until: number | null; asked?: boolean } | null;
   /** Version dont la machine est revenue : elle n'y repart pas d'office. */
   blocked_version: string | null;
+  /** Dossier du runner sur la machine (`~/.stt-cockpit/runners/<nom>`) : un projet y est dans `<workdir>/<projet>`. Inconnu d'un runner plus ancien. */
+  workdir: string | null;
 }
 
 export class Machines {
@@ -86,10 +88,12 @@ export class Machines {
     return !!row && row.token_hash === sha256(machineToken);
   }
 
-  touch(uuid: string, hello: { version: string; os: string; arch: string; labels: string[]; harnesses: HarnessProbe[]; slots: number }): void {
+  touch(uuid: string, hello: { version: string; os: string; arch: string; labels: string[]; harnesses: HarnessProbe[]; slots: number; workdir?: string | null }): void {
+    // Le dossier vient du runner : un chemin court et lisible, sans retour à la ligne, sinon on l'ignore.
+    const workdir = typeof hello.workdir === 'string' && hello.workdir.length <= 400 && !/[\r\n\0]/.test(hello.workdir) ? hello.workdir : null;
     this.db
-      .prepare('UPDATE machines SET version = ?, os = ?, arch = ?, harnesses = ?, last_seen = ?, labels = CASE WHEN labels = \'[]\' THEN ? ELSE labels END WHERE uuid = ?')
-      .run(hello.version, hello.os, hello.arch, json(hello.harnesses), now(), json(hello.labels), uuid);
+      .prepare('UPDATE machines SET version = ?, os = ?, arch = ?, harnesses = ?, last_seen = ?, workdir = ?, labels = CASE WHEN labels = \'[]\' THEN ? ELSE labels END WHERE uuid = ?')
+      .run(hello.version, hello.os, hello.arch, json(hello.harnesses), now(), workdir, json(hello.labels), uuid);
   }
 
   get(uuid: string): MachineRow | null {
@@ -161,6 +165,7 @@ export class Machines {
       prev_version: (r.prev_version as string) ?? null,
       update: parse<MachineRow['update']>((r.update_state as string) ?? null, null),
       blocked_version: (r.blocked_version as string) ?? null,
+      workdir: (r.workdir as string) ?? null,
     };
   }
 }

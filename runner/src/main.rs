@@ -481,6 +481,7 @@ async fn session(cfg: &mut Config, cfg_path: &Path, ctl: &Arc<UpdateCtl>) -> Res
         target: update::TARGET.into(),
         prev_version: ctl.prev_version(),
         updates: !update::release_keys().is_empty(),
+        workdir: Some(journal::tilde(&cfg.runner_dir(&name))),
     };
     tx.send(Message::text(serde_json::to_string(&hello)?)).await?;
 

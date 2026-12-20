@@ -351,6 +351,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE machines ADD COLUMN update_state TEXT;
   ALTER TABLE machines ADD COLUMN blocked_version TEXT;
   `,
+  // 13 : dossier du runner sur sa machine (~/.stt-cockpit/runners/<nom>), annoncé dans hello : chemin local des projets.
+  `
+  ALTER TABLE machines ADD COLUMN workdir TEXT;
+  `,
 ];
 
 export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {

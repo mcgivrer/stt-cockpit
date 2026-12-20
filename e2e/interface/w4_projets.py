@@ -63,6 +63,8 @@ try:
         s.get_by_role('button', name='Nouveau projet').click()
         s.fill('#pf-name', 'STT Cockpit')
         check(s.input_value('#pf-id') == 'stt-cockpit', 'identifiant tiré du nom')
+        pdir = dlg.locator('.pdir', has_text='runner-e2e')
+        check(until(lambda: pdir.locator('.path').inner_text() == '~/.stt-cockpit/runners/runner-e2e/stt-cockpit'), 'chemin du projet sur la machine, à côté du dépôt')
         s.fill('#pf-desc', 'Le cockpit qui pilote les personas.')
         s.fill('#pf-repo', 'ftp://exemple.fr/stt.git')
         check(until(lambda: dlg.get_by_role('button', name='Ana Lopez').count() == 1 or dlg.locator('.chip', has_text='Ana').count() == 1), 'annuaire du serveur : les comptes à ajouter')
@@ -88,6 +90,7 @@ try:
         check(until(lambda: s.locator('.commit', has_text='Amorce du dépôt').count() == 1), 'derniers commits, lus dans le dépôt')
         check(s.locator('.stat', has_text='Commits sur 7 jours').locator('b').inner_text() == '1', 'commits sur 7 jours')
         check(s.locator('table.t td', has_text='Léa').count() >= 1, 'les personas et leur périmètre')
+        check(s.locator('.pdir', has_text='runner-e2e').locator('.path').inner_text() == '~/.stt-cockpit/runners/runner-e2e/stt-cockpit', 'vue d’ensemble : le dossier du projet sur la machine')
 
         # 3. Explorateur de main : dossiers lus à la demande, fichier affiché.
         s.get_by_role('tab', name='Explorer le dépôt').click()
@@ -121,6 +124,7 @@ try:
         s.get_by_role('tab', name='Worktrees · 1').click()
         row = s.locator('table.t tbody tr', has_text='Léa')
         check(until(lambda: row.count() == 1 and row.get_by_text('feat(T1): colonne persona').count() == 1), 'worktree de Léa, avec le dernier commit de sa branche')
+        check(row.get_by_text('~/.stt-cockpit/runners/runner-e2e/stt-cockpit/wt/').count() == 1, 'dossier du worktree sur la machine')
         check(row.locator('.badge', has_text='fusion en cours').count() == 1, 'état de la fusion')
         s.screenshot(path=str(V.out / '2-worktrees.png'))
         row.get_by_role('button', name='Explorer').click()
