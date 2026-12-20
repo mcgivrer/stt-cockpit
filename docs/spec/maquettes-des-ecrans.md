@@ -1,6 +1,6 @@
 # Maquettes des écrans
 
-Les vingt et un écrans du cockpit et de son application de bureau, en 1280 pixels de large : maquettes HTML pour six d’entre eux, captures du prototype et de l’application pour les autres, avec des données fictives. Le numéro de chaque écran est celui de sa famille de règles : l’écran 07 porte les règles `RG_07_01` et suivantes ; les écrans 20 et 21, ceux de l’application de bureau, portent la famille RG\_37 de la spec complète. La [spec des écrans](ecrans/index.html) détaille pour chacun les repères numérotés, les commandes, les règles et les contrôles. Chaque écran affiche son code en petit dans son coin inférieur droit, dans les maquettes comme dans le prototype : `RG_19` pour l’Accueil.
+Les vingt-deux écrans du cockpit et de son application de bureau, en 1280 pixels de large : maquettes HTML pour six d’entre eux, captures du prototype et de l’application pour les autres, avec des données fictives. Le numéro de chaque écran est celui de sa famille de règles : l’écran 07 porte les règles `RG_07_01` et suivantes ; les écrans 20 et 21, ceux de l’application de bureau, portent la famille RG\_37 de la spec complète. La [spec des écrans](ecrans/index.html) détaille pour chacun les repères numérotés, les commandes, les règles et les contrôles. Chaque écran affiche son code en petit dans son coin inférieur droit, dans les maquettes comme dans le prototype : `RG_19` pour l’Accueil.
 
 La barre du haut est commune à tous les écrans après la connexion : projet courant, fil d’Ariane, compteurs du jour, loupe de la palette de commandes, sélecteur de thème, cloche des notifications et menu du compte. La palette s’ouvre aussi par Ctrl+K (⌘K sur Mac) et donne toutes les commandes permises au rôle (`RG_00_18`) ; le sélecteur de thème (soleil, lune, écran) règle la même préférence que Mon compte (`RG_00_15`).
 
@@ -212,4 +212,14 @@ Application de bureau, menu Serveur · rôle : personne qui installe l’applica
 
 ![Panneau du serveur embarqué ouvert au réseau local : adresses, empreinte du certificat, annonce mDNS, pare-feu à autoriser, mise à jour prête, annoté de 9 repères](ecrans/img/reseau-local.webp)
 
-Figure 21. Serveur embarqué ouvert au réseau local : adresses HTTPS sur le port 7443, empreinte du certificat à comparer avec le code d’enrôlement, annonce mDNS active, pare-feu ufw à autoriser ; plus bas, une mise à jour prête, installée à la fermeture · capture de l’application de bureau.
+Figure 21. Serveur embarqué ouvert au réseau local : adresses HTTPS sur le port 7443, empreinte du certificat à comparer avec le code d’enrôlement, annonce mDNS active, pare-feu ufw à autoriser ; plus bas, une mise à jour prête, installée quand on quitte l’application · capture de l’application de bureau.
+
+## 22 · Barre d’état
+
+Dire d’un coup d’œil que l’application tourne et ce qui s’y passe pour l’utilisateur : ses tâches en cours, un de ses runners hors ligne. Le menu de l’icône ouvre une tâche ou un runner dans la fenêtre, la remontre, ou quitte l’application. Fermer la fenêtre la laisse dans la barre : le serveur embarqué continue de servir les runners.
+
+Application de bureau, icône de la barre d’état du système · rôle : utilisateur de l’application de bureau · règles `RG_37` · 8 repères · capture de l’application de bureau.
+
+![Barre d’état du bureau avec l’icône de STT Cockpit et son menu ouvert : utilisateur, mes runners, runners sur mes tâches, Afficher, Quitter ; à gauche la fiche du runner ouverte depuis le menu et les trois états de l’icône, annotée de 8 repères](ecrans/img/barre-etat.webp)
+
+Figure 22. Icône de la barre d’état en alerte avec deux tâches en cours (un runner de l’utilisateur est hors ligne) et son menu ouvert : choisir « portable-fred » ouvre la fiche du runner dans la fenêtre, à gauche ; en bas, les trois états de l’icône sur barre claire et sombre · capture de l’application de bureau.

@@ -208,7 +208,7 @@ function seedTasks() {
     t('t-103', 'Enrôlement ed25519 et attribution d’UUID', 'malik', 'medium', 90, 'fait', 7, 'Jeton à usage unique, génération de clé, UUID v7 renvoyé par le cockpit.', 198000, 17),
     t('t-104', 'Revue de sécurité de l’enrôlement', 'yann', 'high', 60, 'fait', 6, 'STRIDE sur l’enrôlement : rejeu du jeton, vol de clé, usurpation de machine.', 96000, 9),
     t('t-105', 'Tampon SQLite local et rejeu après coupure', 'lea', 'medium', 120, 'fait', 5, 'Événements tamponnés, rejeu ordonné et idempotent à la reconnexion.', 264000, 25),
-    t('t-106', 'Mises à jour signées et rollback runner.prev', 'malik', 'high', 120, 'en-cours', 2, 'Téléchargement, vérification de signature, drain, bascule et période probatoire.', 88000, 8),
+    Object.assign(t('t-106', 'Mises à jour signées et rollback runner.prev', 'malik', 'high', 120, 'en-cours', 2, 'Téléchargement, vérification de signature, drain, bascule et période probatoire.', 88000, 8), { machine: 'atelier' }),
     t('t-107', 'Adaptateur Codex : usage en delta', 'lea', 'medium', 60, 'revue', 1, 'Convertir l’usage cumulé de Codex en delta par exécution, tests à l’appui.', 71000, 6),
     t('t-108', 'Runner aarch64 sur labo-iot', 'nora', 'high', 90, 'a-faire', 0, 'Construire et valider la cible aarch64-unknown-linux-musl sur la machine du labo.', 0, 0),
   ].map(x => Object.assign(x, { project: 'stt-cockpit' })).concat([
@@ -217,7 +217,7 @@ function seedTasks() {
     Object.assign(t('m-201', 'Parcours du briefing de mission', 'oscar', 'medium', 60, 'fait', 3, 'Étapes du briefing, points de friction et libellés.', 64000, 6), { lot: 'M2 · Briefings', project: 'stt-missions', uid: 'u-paul' }),
     Object.assign(t('m-202', 'Maquette du briefing M2', 'ines', 'medium', 90, 'revue', 1, 'Carte du système, objectifs et compte à rebours de la fenêtre de lancement.', 92000, 9), { lot: 'M2 · Briefings', project: 'stt-missions', uid: 'u-paul' }),
     Object.assign(t('m-203', 'Dialogues radio de la mission M2', 'lea', 'medium', 120, 'a-faire', 0, 'Trois personnalités radio, générées par Gemini Nano dans le jeu.', 0, 0), { lot: 'M2 · Briefings', project: 'stt-missions', uid: 'u-paul' }),
-    Object.assign(t('l-301', 'Export CSV de la télémétrie', 'nora', 'high', 90, 'en-cours', 1, 'Un fichier par jour : horodatage, capteur, valeur, unité.', 51000, 5), { lot: 'T1 · Export', project: 'telemetrie-labo' }),
+    Object.assign(t('l-301', 'Export CSV de la télémétrie', 'nora', 'high', 90, 'en-cours', 1, 'Un fichier par jour : horodatage, capteur, valeur, unité.', 51000, 5), { lot: 'T1 · Export', project: 'telemetrie-labo', machine: 'labo-iot' }),
   ]);
 }
 function seedReleases() {
@@ -334,6 +334,11 @@ function migrate() {
  }
  if (!store.sujets) store.sujets = [];
  if (!store.ui.home) store.ui.home = {};
+ // Tâches en cours de la démo : la machine qui les fait tourner (barre d’état de l’application de bureau).
+ if (!store.ui.runnerSeed) {
+   store.ui.runnerSeed = 1;
+   for (const [id, m] of [['t-106', 'atelier'], ['l-301', 'labo-iot']]) { const t = store.tasks.find(x => x.id === id); if (t && t.status === 'en-cours' && !t.machine) t.machine = m; }
+ }
  if (!store.ui.sujetSeed) {
    store.ui.sujetSeed = 1;
    for (const x of seedSujets()) if (!store.sujets.some(y => y.id === x.id)) store.sujets.push(x);
@@ -377,7 +382,7 @@ addEventListener('stt-pwa', () => { pwa.canPrompt = !!window.STT_PWA?.deferred; 
 addEventListener('online', () => { pwa.online = true; });
 addEventListener('offline', () => { pwa.online = false; });
 matchMedia('(display-mode: standalone)').addEventListener?.('change', e => { if (e.matches) pwa.standalone = true; });
-const installHelp = ref(false), aboutOpen = ref(false);
+const installHelp = ref(false), aboutOpen = ref(false), runnerCard = ref(null);
 function browserKind() {
   const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   if (/Firefox\//.test(ua) || /FxiOS/.test(ua)) return /Android/.test(ua) ? 'firefox-android' : /Windows/.test(ua) ? 'firefox-windows' : ios ? 'ios' : 'firefox-autre';
@@ -438,6 +443,15 @@ function updateMachine(m, quiet) {
   setTimeout(() => { m.version = target; m.updating = false; m.probation = Date.now() + store.releases.policy.probation * 60e3; toast(`${m.name} est passée en ${m.version} : signature vérifiée, période probatoire de ${store.releases.policy.probation} min.`, 'good'); }, 2400);
 }
 function busyOn(uuid) { return Object.values(runs).filter(r => r.machine === uuid).length; }
+// Machine qui fait tourner une tâche en cours : l’exécution en direct de sa persona, sinon celle notée sur la tâche.
+function runnerOfTask(t) {
+  if (t.status !== 'en-cours') return null;
+  const live = runs[t.persona];
+  if (live) return store.machines.find(m => m.uuid === live.machine) || null;
+  return t.machine ? store.machines.find(m => m.name === t.machine) || null : null;
+}
+// Slots occupés : exécutions en direct, ou tâches en cours notées sur la machine si c’est plus.
+function machineLoad(m) { return Math.max(busyOn(m.uuid), store.tasks.filter(t => runnerOfTask(t)?.uuid === m.uuid).length); }
 function pickMachine(p, uid) { const ms = machinesFor(p, uid); return ms.sort((a, b) => busyOn(a.uuid) / a.slots - busyOn(b.uuid) / b.slots)[0]; }
 
 /* ---------- fils ---------- */
@@ -964,7 +978,7 @@ const app = createApp({
       if (v === 'compte') return rg(screenUi.compteSec);
       return SCREEN_RG[v] ? rg(SCREEN_RG[v]) : '';
     });
-    return { palette, paletteKey, paletteGroups, shown, openPalette, closePalette, runCmd, paletteKeyDown, UI_MODES, modeOpen, uiMode, modeTitle, toggleModes, setUiMode, modeKey, uiTheme, pwa, installApp, applyUpdate, installHelp, aboutOpen, screenCode, mySujets, notifOpen, nTab, unreadN, shownNotifs, readAll, openNotif, projLabel, relTime, projs, curProj, projName, needsProj, setProject, openTasks, lot, lateMachines, store, route, go, drawer, userMenu, dialog, me, isAdmin, view, crumbs, meter, logout, switchTo, resetDemo, toasts, ai, SVG, LOGO, fmtTok, fmtDur, active };
+    return { palette, paletteKey, paletteGroups, shown, openPalette, closePalette, runCmd, paletteKeyDown, UI_MODES, modeOpen, uiMode, modeTitle, toggleModes, setUiMode, modeKey, uiTheme, pwa, installApp, applyUpdate, installHelp, aboutOpen, runnerCard, screenCode, mySujets, notifOpen, nTab, unreadN, shownNotifs, readAll, openNotif, projLabel, relTime, projs, curProj, projName, needsProj, setProject, openTasks, lot, lateMachines, store, route, go, drawer, userMenu, dialog, me, isAdmin, view, crumbs, meter, logout, switchTo, resetDemo, toasts, ai, SVG, LOGO, fmtTok, fmtDur, active };
   },
   template: `
 <login-screen v-if="!me"/>
@@ -1095,6 +1109,7 @@ const app = createApp({
 <div v-else-if="pwa.manifest && !pwa.online" class="pwa-bar off" role="status"><span>Hors ligne : le cockpit continue avec les données de cet appareil.</span></div>
 <install-help v-if="installHelp" @close="installHelp=false"/>
 <about-box v-if="aboutOpen" @close="aboutOpen=false"/>
+<runner-card v-if="runnerCard" :uuid="runnerCard" @close="runnerCard=null"/>
 <div class="toasts" aria-live="polite"><div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind">{{ t.text }}</div></div>`,
 });
 
@@ -1381,6 +1396,42 @@ app.component('about-box', {
     <template #foot><button class="btn primary" @click="$emit('close')">Fermer</button></template>
   </modal-box>`,
 });
+/* ---------- fiche d’un runner ---------- */
+// Ouverte depuis la barre d’état de l’application de bureau : visible de tout utilisateur pour ses runners et ceux qui
+// font tourner ses tâches ; la gestion du parc reste dans Machines, pour les admins (RG_37_57).
+app.component('runner-card', {
+  props: { uuid: String }, emits: ['close'],
+  setup(props, { emit }) {
+    const m = computed(() => store.machines.find(x => x.uuid === props.uuid));
+    const isAdmin = computed(() => me_()?.role === 'admin');
+    const owner = computed(() => m.value?.owner ? store.users.find(u => u.id === m.value.owner) : null);
+    const busy = computed(() => (m.value ? machineLoad(m.value) : 0));
+    const others = computed(() => Object.entries(runs).filter(([, r]) => r.machine === props.uuid).map(([pid]) => P(pid)?.prenom).filter(Boolean));
+    const mine = computed(() => myRunningTasks().filter(x => x.m.uuid === props.uuid));
+    function openTask(id) { emit('close'); openFromTray('tache', id); }
+    function manage() { emit('close'); location.hash = 'machines'; }
+    return { m, isAdmin, owner, busy, others, mine, openTask, manage, ENGINES, copy, P };
+  },
+  template: `<modal-box :title="m ? 'Runner ' + m.name : 'Runner'" @close="$emit('close')">
+    <template v-if="m">
+      <div class="row" style="gap:6px"><span class="badge" :class="m.online ? 'good' : 'off'"><span class="dot"></span>{{ m.online ? 'en ligne' : 'hors ligne' }}</span><span class="badge">{{ busy }} / {{ m.slots }} slots occupés</span><span v-if="m.reserved" class="badge">réservé à {{ owner ? owner.first || owner.name : 'son utilisateur' }}</span></div>
+      <p v-if="!m.online" class="help warn" style="margin:0">Le runner ne répond plus. Relance stt-runner sur la machine : les exécutions qui l’attendent repartiront.</p>
+      <div class="sj-kv">
+        <div><span class="label">Système</span>{{ m.os }} · <span class="mono">{{ m.target }}</span></div>
+        <div><span class="label">Runner</span><span class="mono">{{ m.version }}</span> · canal {{ m.channel }}</div>
+        <div><span class="label">Rattachement</span>{{ owner ? owner.name : 'partagé' }}</div>
+        <div><span class="label">UUID</span><button class="chip mono" style="min-height:26px;padding:0 8px;font-size:11.5px" :title="'Copier ' + m.uuid" @click="copy(m.uuid)">{{ m.uuid.slice(0,8) }}…{{ m.uuid.slice(-4) }}</button></div>
+      </div>
+      <div><span class="label">Moteurs et labels</span><div class="row" style="gap:4px"><span v-for="e in m.engines" :key="e" class="prov" :class="e" :title="ENGINES[e]?.label"><i></i></span><span v-for="l in m.labels" :key="l" class="badge">{{ l }}</span></div></div>
+      <div><span class="label">Mes tâches sur ce runner</span>
+        <div v-if="mine.length" class="rc-tasks"><button v-for="x in mine" :key="x.id" class="btn sm" @click="openTask(x.id)">{{ x.t.titre }}<span class="muted"> · {{ P(x.t.persona)?.prenom }}</span></button></div>
+        <p v-else class="help" style="margin:0">Aucune de tes tâches ne tourne ici{{ others.length ? ' ; en cours : ' + others.join(', ') : '' }}.</p></div>
+    </template>
+    <p v-else class="t2" style="margin:0">Ce runner n’est plus dans le cockpit.</p>
+    <template #foot><button v-if="isAdmin && m" class="btn" @click="manage">Gérer dans Machines</button><button class="btn primary" @click="$emit('close')">Fermer</button></template>
+  </modal-box>`,
+});
+
 app.component('home-view', {
   setup() {
     const u = me_();
@@ -2706,6 +2757,8 @@ app.component('tasks-view', {
   props: { proj: String, embedded: Boolean },
   setup(props) {
     const lotF = ref(''), pF = ref(''), mine = ref(false), q = ref(''), open = ref(null), dialog = ref(null);
+    // Tâche choisie dans la barre d’état de l’application de bureau (RG_37_57).
+    watch(() => store.ui.openTask, id => { if (id) { open.value = id; store.ui.openTask = null; } }, { immediate: true });
     const me = computed(() => store.users.find(u => u.id === store.session));
     const projId = computed(() => props.proj || curProjId());
     const projName = computed(() => store.projects.find(x => x.id === projId.value)?.name || '');
@@ -3284,6 +3337,56 @@ app.component('account-view', {
   </section>
 </div>`,
 });
+
+/* ---------- application de bureau : barre d’état (lot D3, RG_37_55 à RG_37_59) ---------- */
+// Tâches de l’utilisateur connecté qui tournent sur un runner. Au lot W, ces données viendront de l’API : seules
+// myRunningTasks et traySnapshot changent, le reste du pont ne bouge pas.
+function myRunningTasks() {
+  const u = me_(); if (!u) return [];
+  const out = [];
+  for (const p of visibleProjects(u)) for (const w of allTasks(p.id)) {
+    if ((w.uid || w.t.uid) !== u.id) continue;
+    const m = runnerOfTask(w.t);
+    if (m) out.push({ id: w.id, t: w.t, m, project: p.id });
+  }
+  return out;
+}
+function traySnapshot() {
+  const u = me_();
+  if (!u) return { user: null, runners: [], tasks: [] };
+  return {
+    user: u.name,
+    runners: store.machines.filter(m => m.owner === u.id).map(m => ({ id: m.uuid, name: m.name, online: !!m.online, busy: machineLoad(m), slots: m.slots })),
+    tasks: myRunningTasks().map(x => ({ id: x.id, title: x.t.titre, runner: x.m.name })),
+  };
+}
+// Entrée choisie dans le menu de l’icône : la fiche du runner, ou la tâche dans le kanban de son projet.
+function openFromTray(kind, id) {
+  const u = me_();
+  if (!u || typeof id !== 'string') return;
+  if (kind === 'runner') {
+    if (store.machines.some(m => m.uuid === id)) runnerCard.value = id; else toast('Ce runner n’est plus dans le cockpit.', 'warn');
+  } else if (kind === 'tache') {
+    const proj = visibleProjects(u).find(p => allTasks(p.id).some(w => w.id === id));
+    if (!proj) { toast('Cette tâche n’est plus visible.', 'warn'); return; }
+    runnerCard.value = null;
+    setProject(proj.id); store.ui.openTask = id;
+    if (location.hash.slice(1) !== 'taches') location.hash = 'taches';
+  }
+}
+{
+  const tauri = window.__TAURI__;
+  if (tauri?.core?.invoke) {
+    let sent = '';
+    watch(traySnapshot, snap => {
+      const j = JSON.stringify(snap);
+      if (j === sent) return;
+      sent = j;
+      tauri.core.invoke('tray_update', { snapshot: snap }).catch(e => console.warn('barre d’état :', e));
+    }, { immediate: true });
+    tauri.event?.listen?.('stt://ouvrir', e => openFromTray(e.payload?.kind, e.payload?.id));
+  }
+}
 
 addEventListener('claude:export', e => e.detail?.setRows?.('table', store.personas.map(p => ({ Persona: p.prenom, Rôle: p.role, Moteur: ENGINES[p.engine].label + ' ' + p.model, Effort: `${p.effort} (${p.min} – ${p.max})`, Icône: D.icons[p.icon]?.label + ' · ' + D.colors[p.color]?.[0], État: p.status }))));
 app.config.compilerOptions.isCustomElement = tag => tag.startsWith('claude-');

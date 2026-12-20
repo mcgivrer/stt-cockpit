@@ -75,7 +75,8 @@ La page « Serveur et réseau local » (menu **Serveur**, `Ctrl+Maj+S`) montre �
 
 ## Sécurité
 
-- Les commandes de l'application (démarrer, arrêter, pare-feu) ne sont ouvertes qu'à son interface locale (`capabilities/default.json`, permissions générées par `build.rs`). Les pages servies par un serveur, embarqué ou distant, n'ont que `core:default` (`capabilities/remote.json`) : une page ne peut ni arrêter le serveur ni demander l'ouverture du pare-feu.
+- Les commandes de l'application (démarrer, arrêter, pare-feu, mise à jour) ne sont ouvertes qu'à son interface locale (`capabilities/default.json`, permissions générées par `build.rs`). Les pages servies par un serveur, embarqué ou distant, n'ont que `core:default` et `tray_update` (`capabilities/remote.json`, adresses `http://*:*` et `https://*:*`) : une page ne peut ni arrêter le serveur ni demander l'ouverture du pare-feu. `tray_update` vérifie en plus l'origine de la page (voir la barre d'état).
+- Avant le lot D3, `remote.json` déclarait `http://*` et `https://*` : ces motifs ne couvrent que le port par défaut, donc la page du serveur embarqué (port 7420) n'avait en réalité aucun accès, pas même `core:default`. Corrigé avec la barre d'état, qui en a besoin.
 - Le serveur embarqué n'écoute en clair que sur 127.0.0.1. Sur le réseau local, il ne parle que TLS (1.2 minimum).
 - L'épinglage remplace l'autorité de certification : le code d'enrôlement transporte l'empreinte par le canal de confiance (l'admin le copie sur la machine).
 
@@ -85,6 +86,7 @@ La page « Serveur et réseau local » (menu **Serveur**, `Ctrl+Maj+S`) montre �
 - `server/test/bundle.test.ts` : le serveur regroupé démarre sans le dépôt, sert l'interface et le pack, répond en HTTPS, s'arrête quand son entrée standard se ferme.
 - `server/test/runner-tls.test.ts` : le vrai runner se connecte en `wss://` avec la bonne empreinte et refuse une autre.
 - Parcours réel dans la fenêtre (WebDriver, Linux, sous Xvfb) : vérifié le 2026-12-19 avec `tauri-driver` et `WebKitWebDriver` : démarrage réseau local, empreinte servie identique à l'empreinte affichée, ouverture du cockpit, refus des commandes depuis la page du serveur, arrêt du serveur avec l'application.
+- Barre d'état (lot D3) : vérifiée le 2026-12-20 sous Linux, voir plus bas.
 
 ## Interface hors ligne
 
@@ -99,18 +101,50 @@ npm run vendor:web -- --check    # vérifie que web/vendor correspond à node_mo
 
 ## Mise à jour de l'application (lot D2)
 
-Décidé le 2026-12-19 : publications GitHub du dépôt, installation à la fermeture, signature Apple et Windows.
+Décidé le 2026-12-19 : publications GitHub du dépôt, installation à la fermeture, signature Apple et Windows. Depuis le lot D3, fermer la fenêtre la laisse dans la barre d'état : l'installation se fait quand on quitte l'application.
 
 **Dans l'application** (`desktop/src-tauri/src/updates.rs`) :
 
 - Module officiel `tauri-plugin-updater`. Chaque canal a une release fixe qui porte son manifeste : `app-stable` et `app-canary` (`…/releases/download/app-<canal>/latest.json`). Leur adresse ne change jamais, et les releases des runners ne peuvent pas les masquer.
 - Vérification 20 s après le lancement, puis toutes les six heures (option « Vérifier automatiquement »), ou sur « Vérifier maintenant ». Le paquet trouvé est téléchargé en arrière-plan, sa signature vérifiée, puis gardé dans `<données>/mises-a-jour/`.
-- **Installation à la fermeture** de l'application, après l'arrêt propre du serveur embarqué, sans relance. Windows : l'installeur NSIS prend le relais (élévation UAC, l'installation étant pour tous les utilisateurs) ; macOS : l'archive `.app` remplace l'application ; Linux : l'AppImage est remplacée, et un paquet `.deb` ou `.rpm` est installé avec l'accord de l'administrateur (`pkexec`).
+- **Installation quand on quitte** l'application (« Quitter » dans le menu de l'icône ou de l'application ; fermer la fenêtre ne fait que la cacher, sauf sans barre d'état), après l'arrêt propre du serveur embarqué, sans relance. « Quitter » devient « Quitter et installer la version X » dans le menu de l'icône. Windows : l'installeur NSIS prend le relais (élévation UAC, l'installation étant pour tous les utilisateurs) ; macOS : l'archive `.app` remplace l'application ; Linux : l'AppImage est remplacée, et un paquet `.deb` ou `.rpm` est installé avec l'accord de l'administrateur (`pkexec`).
 - Canal et option dans la section « Mise à jour » de la page d'accueil et du panneau « Serveur et réseau local » ; le menu **Serveur → Mise à jour…** annonce une version prête. Journal des installations : `<données>/mise-a-jour.log`.
-- Une seule instance de l'application (`tauri-plugin-single-instance`) : une seconde ouverture remet la fenêtre au premier plan, au lieu de lancer un second serveur embarqué et une seconde installation.
+- Une seule instance de l'application (`tauri-plugin-single-instance`, RG_37_54) : une seconde ouverture remet la fenêtre au premier plan, même cachée dans la barre d'état, au lieu de lancer un second serveur embarqué et une seconde installation.
 - Sans clé publique (construction de développement), la mise à jour est désactivée et la page le dit. `STT_UPDATE_ENDPOINT` remplace l'adresse du manifeste (miroir interne, essais ; `{canal}` y est remplacé) : les paquets restent vérifiés avec la clé de l'application.
 
 **Côté serveur** : avant d'appliquer une migration, le serveur copie la base (`VACUUM INTO`) dans `sauvegardes/` à côté d'elle et garde les cinq copies les plus récentes ; une base plus récente que le serveur est refusée avec un message clair (`server/test/sauvegarde.test.ts`).
+
+## Icône de la barre d'état (lot D3)
+
+Demandé le 2026-12-20 ; décidé le même jour : fermer la fenêtre la laisse dans la barre, icône qui change selon l'état. Règles RG_37_55 à RG_37_59, code dans `desktop/src-tauri/src/tray.rs`.
+
+**L'icône** dit que l'application tourne, et son état d'un coup d'œil (RG_37_55) :
+
+| Icône | État |
+| --- | --- |
+| logo gris | au repos : aucune tâche de l'utilisateur ne tourne, ou personne n'est connecté |
+| logo en couleurs, pastille verte N | N tâches de l'utilisateur en cours (1 à 9, puis « 9+ ») |
+| point rouge (et pastille s'il y a des tâches) | un runner rattaché à l'utilisateur est hors ligne |
+
+L'info-bulle le dit en toutes lettres (« STT Cockpit — 2 tâches en cours · 1 runner hors ligne »). Les 22 icônes (64 × 64) sont dans `desktop/src-tauri/icons/barre/`, faites par `scripts/icones-barre.py` (cairocffi) à partir du logo du cockpit.
+
+**Le menu** (RG_37_56) : le nom de l'utilisateur ; **Mes runners**, les machines qui lui sont rattachées, avec leur état (● en ligne, occupé n/m, ○ hors ligne) ; **Runners sur mes tâches**, chaque tâche de l'utilisateur en cours avec le runner qui la fait tourner ; puis **Afficher STT Cockpit** et **Quitter STT Cockpit**. Huit entrées par section, puis « … et N autres ». Personne de connecté : « Non connecté », Afficher et Quitter.
+
+**Choisir une entrée** (RG_37_57) remontre la fenêtre et ouvre la tâche dans le kanban de son projet, ou la fiche du runner (état, slots, système, version, rattachement, mes tâches sur ce runner). La fiche est visible de l'utilisateur pour ses runners et ceux qui font tourner ses tâches ; « Gérer dans Machines » reste réservé aux admins. Un clic gauche sur l'icône remontre la fenêtre (Windows, Linux) ; sous macOS, le clic ouvre le menu, comme les autres icônes de la barre des menus, et l'icône du Dock remontre la fenêtre.
+
+**Fermer la fenêtre la cache** (RG_37_58) : l'application et le serveur embarqué continuent, les runners du réseau local gardent leur serveur. On quitte par « Quitter » (menu de l'icône, ou menu de l'application) ; c'est à ce moment que s'installe une mise à jour prête. Une seconde ouverture de l'application remontre aussi la fenêtre.
+
+**D'où viennent les données** (RG_37_59) : de la page du cockpit, la seule à connaître l'utilisateur connecté. Elle appelle `tray_update` à chaque changement (jamais deux fois la même chose), et écoute `stt://ouvrir` pour les entrées choisies. L'application n'accepte `tray_update` que de la fenêtre principale, quand elle montre le serveur choisi dans l'application (`open_server`), et ne garde ni jeton ni session. Quand la fenêtre change de page (déconnexion, autre adresse), la barre repasse à « non connecté » jusqu'au prochain envoi. Les identifiants sont filtrés, les textes nettoyés et raccourcis, 200 entrées au plus par section.
+
+Dans le prototype (`web/app.js`), `traySnapshot` lit les machines rattachées à l'utilisateur et ses tâches en cours (`runnerOfTask` : l'exécution en direct de la persona, sinon la machine notée sur la tâche). Au lot W, ces deux fonctions liront l'API ; le reste du pont ne change pas.
+
+**Selon le système** :
+
+- Windows : zone de notification ; clic gauche = fenêtre, clic droit = menu.
+- macOS : barre des menus, icône en couleurs (pas en modèle monochrome, pour garder l'état) ; le Dock reste.
+- Linux : protocole StatusNotifierItem par D-Bus (`linux-ksni`, sans bibliothèque à installer) : KDE, Xfce, Cinnamon, Budgie, et GNOME avec l'extension AppIndicator (installée d'office sous Ubuntu). L'application vérifie toutes les 15 s qu'un hôte de barre d'état est là ; sans hôte (GNOME sans l'extension), fermer la fenêtre quitte l'application, sinon elle tournerait sans rien de visible.
+
+**Vérifié ici** (Linux, 2026-12-20, sous Xvfb, avec un hôte StatusNotifier minimal écrit pour le test) : icône enregistrée, info-bulle et pixels de l'icône « alerte, 2 tâches » conformes, menu lu par dbusmenu dans l'ordre attendu ; clic sur une tâche → kanban ouvert sur la tâche ; clic sur un runner → fiche ouverte ; fermer → fenêtre cachée, application et serveur en marche ; « Afficher » et clic sur l'icône → fenêtre remontrée ; une page d'une autre origine est refusée et la barre repasse à « non connecté » ; retour au cockpit → barre à jour ; « Quitter » → application et serveur arrêtés. Sans hôte : fermer quitte. Le pont côté page est vérifié à part dans Chromium (faux `__TAURI__`). Windows et macOS ne sont pas testés ici : la CI les construit.
 
 ## Publier une version
 

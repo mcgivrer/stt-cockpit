@@ -213,14 +213,31 @@ Ensuite, le runner se reconnecte avec son jeton de machine, et relance la décou
 
 `RG_37_10` Décidé le 19 décembre 2026 : le module de mise à jour de Tauri, alimenté par les publications GitHub du dépôt (un fichier latest.json par canal), avec des paquets signés et deux canaux, `stable` et `canary`, comme pour les runners (`RG_23_03`). Le paquet entier est remplacé : Node, serveur, interface et pack gardent la version de l’application, et les données comme le certificat ne bougent pas. Chaque canal a une release fixe qui porte son manifeste (app-stable, app-canary) ; une version se publie en poussant une étiquette app-v\<version>.
 
-- `RG_37_11` La mise à jour se télécharge en arrière-plan et s’installe à la fermeture de l’application, jamais pendant des exécutions : le serveur s’arrête d’abord proprement (RG\_37\_07).
+- `RG_37_11` La mise à jour se télécharge en arrière-plan et s’installe quand on quitte l’application (fermer la fenêtre la laisse dans la barre d’état, RG\_37\_58), jamais pendant des exécutions : le serveur s’arrête d’abord proprement (RG\_37\_07).
 - `RG_37_12` Avant d’appliquer une migration, le serveur copie la base dans sauvegardes/, à côté d’elle, et garde les cinq copies les plus récentes. Une base plus récente que le serveur est refusée, avec un message qui le dit.
 - `RG_37_13` Pendant une transition, le serveur accepte le protocole courant et le précédent (`RG_22_06`), et une nouvelle version de l’application déclenche la mise à jour des runners (`RG_23_04`).
 - Formats : installeur NSIS sous Windows (élévation à chaque mise à jour, l’installation étant pour tous), archive `.app` signée et notarisée sous macOS ; sous Linux, l’AppImage, ou le paquet `.deb` (ou .rpm) installé avec l’accord de l’administrateur.
 
 `RG_37_14` L’application et les runners sont signés : Developer ID et notarisation sous macOS, Authenticode sous Windows. La clé qui signe les mises à jour reste hors du dépôt, dans les secrets de la CI.
 
-`RG_37_15` Une seule instance de l’application tourne : une seconde ouverture remet la fenêtre au premier plan, au lieu de lancer un second serveur embarqué qui se disputerait les ports et installerait une seconde fois la mise à jour.
+`RG_37_54` Une seule instance de l’application tourne : une seconde ouverture remet la fenêtre au premier plan, au lieu de lancer un second serveur embarqué qui se disputerait les ports et installerait une seconde fois la mise à jour.
+
+### Icône de la barre d’état
+
+Demandée et décidée le 20 décembre 2026 (lot D3) : l’application reste dans la barre d’état du système quand on ferme sa fenêtre, avec une icône qui change selon l’état.
+
+`RG_37_55` Une icône dans la barre d’état dit que l’application tourne, et son état d’un coup d’œil : logo gris au repos, logo en couleurs avec une pastille du nombre de tâches de l’utilisateur en cours (1 à 9, puis 9+), point rouge quand un runner rattaché à l’utilisateur est hors ligne. L’info-bulle le dit en toutes lettres.
+
+- `RG_37_56` Son menu donne le nom de l’utilisateur, puis « Mes runners » (les machines qui lui sont rattachées, avec leur état : en ligne, occupé n/m, hors ligne) et « Runners sur mes tâches » (chaque tâche de l’utilisateur en cours, avec le runner qui la fait tourner), huit entrées par section au plus, puis « Afficher STT Cockpit » et « Quitter STT Cockpit ». Personne de connecté : seulement ces deux dernières.
+- `RG_37_57` Choisir une entrée remontre la fenêtre et y ouvre la tâche, dans le kanban de son projet, ou la fiche du runner. La fiche est visible de l’utilisateur pour ses runners et ceux qui font tourner ses tâches ; la gestion du parc reste aux admins, dans Machines.
+- `RG_37_58` Fermer la fenêtre la cache : l’application et le serveur embarqué continuent, et les runners du réseau local gardent leur serveur. On quitte par « Quitter », qui devient « Quitter et installer la version X » quand une mise à jour attend. Sans hôte de barre d’état (GNOME sans l’extension AppIndicator), fermer la fenêtre quitte l’application.
+- `RG_37_59` Seule la page du serveur choisi dans l’application, affichée dans la fenêtre principale, alimente la barre ; l’application ne garde ni jeton ni session de l’utilisateur. Quand la fenêtre change de page, la barre repasse à « non connecté » jusqu’au prochain envoi.
+
+| Système | Où et comment |
+| --- | --- |
+| Windows | Zone de notification ; clic gauche : la fenêtre, clic droit : le menu |
+| macOS | Barre des menus, icône en couleurs ; le clic ouvre le menu, l’icône du Dock remontre la fenêtre |
+| Linux | Protocole StatusNotifierItem par D-Bus, sans bibliothèque à installer : KDE, Xfce, Cinnamon, Budgie, GNOME avec l’extension AppIndicator |
 
 ## Adaptateurs CLI (dans le runner)
 
@@ -544,7 +561,8 @@ Le MVP complet, lots 0 à 5 avec les lots 0b et 0c, représente environ 13,5 jou
 | 5 · Mesure fine | Temps humain, tableaux et indicateurs, budgets et alertes | 1 j | Faible | Un pilotage par la donnée, avec le levier mesuré |
 | 6 · Options | Adaptateur Ollama/API, mise à jour des CLI à distance, mode automatique | 1 à 2 j | Variable | Un coût réduit pour les personas qui ne codent pas |
 | D · Serveur embarqué | Application de bureau avec Node embarqué, écoute HTTPS sur le réseau local, certificat épinglé, découverte mDNS, pare-feu, interface hors ligne. Fait, vérifié sous Linux | 1,5 j | Faible | Un cockpit sans serveur à héberger : le poste du DP suffit |
-| D2 · Mise à jour de l’application | Publications GitHub (option A retenue), paquets signés, canaux stable et canary, installation à la fermeture, copie de la base, instance unique. Fait et vérifié sous Linux ; runners mis à jour avec le lot 4 | 2 j | Signature Apple 99 $/an et certificat Windows | Une application et un parc à jour sans réinstallation |
+| D2 · Mise à jour de l’application | Publications GitHub (option A retenue), paquets signés, canaux stable et canary, installation quand on quitte l’application, copie de la base, instance unique. Fait et vérifié sous Linux ; runners mis à jour avec le lot 4 | 2 j | Signature Apple 99 $/an et certificat Windows | Une application et un parc à jour sans réinstallation |
+| D3 · Barre d’état | Icône d’état dans la barre du système, menu des runners de l’utilisateur et des runners sur ses tâches, ouverture de la tâche ou du runner, fermer la fenêtre la cache. Fait et vérifié sous Linux | 0,5 j | Faible | Voir d’un coup d’œil si ses tâches tournent et si un runner est tombé, sans ouvrir le cockpit |
 
 ## Risques et questions ouvertes
 

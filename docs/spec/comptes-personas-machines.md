@@ -183,7 +183,7 @@ Ces tables complètent celles de l’onglet principal, où `runners` devient `ma
 
 ## Maquettes des écrans
 
-Les vingt et un écrans du cockpit et de son application de bureau, avec leur capture, sont dans l’onglet Maquettes des écrans. La [spec des écrans](ecrans/index.html) en détaille les repères et les règles codées de `RG_00` à `RG_19`, plus RG\_37 pour l’application de bureau.
+Les vingt-deux écrans du cockpit et de son application de bureau, avec leur capture, sont dans l’onglet Maquettes des écrans. La [spec des écrans](ecrans/index.html) en détaille les repères et les règles codées de `RG_00` à `RG_19`, plus RG\_37 pour l’application de bureau.
 
 ## Questions ouvertes
 

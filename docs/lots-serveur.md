@@ -11,7 +11,8 @@ Décision du 2026-12-19 : étendre d'abord le serveur aux objets du prototype (p
 | S4 | Notifications (assignation, plan validé, revue), cartes de décision et de revue dans les fils | RG_36_02 (notification), RG_36_08 (notification), cartes | à faire |
 | S5 | Releases des runners, déploiement, épinglage | RG_23_xx | à faire |
 | D | Serveur embarqué dans l'application de bureau : Node en sidecar, écoute sur le réseau local, ouverture des ports demandée à l'OS, annonce mDNS (`stt-runner --discover`), TLS auto-signé épinglé (empreinte dans le jeton d'enrôlement), interface hors ligne (`web/vendor`) | RG_37_01 à 09 | fait (Linux vérifié ; Windows et macOS à vérifier) |
-| D2 | Mise à jour automatique de l'application : publications GitHub (`latest.json` par canal), paquets signés, installation à la fermeture, copie de la base, signature Apple et Windows, instance unique | RG_37_10 à 15 | fait (chaîne vérifiée sous Linux ; workflow à lancer une première fois avec les secrets) |
+| D2 | Mise à jour automatique de l'application : publications GitHub (`latest.json` par canal), paquets signés, installation quand on quitte l'application, copie de la base, signature Apple et Windows, instance unique | RG_37_10 à 14, RG_37_54 | fait (chaîne vérifiée sous Linux ; workflow à lancer une première fois avec les secrets) |
+| D3 | Icône de la barre d'état : état d'un coup d'œil (repos, tâches en cours, runner hors ligne), menu des runners de l'utilisateur et des runners sur ses tâches, ouverture de la tâche ou du runner, fermer = cacher, Quitter | RG_37_55 à 59 | fait (vérifié sous Linux avec un hôte StatusNotifier ; Windows et macOS par la CI) |
 | W | Branchement du prototype sur l'API, écran par écran (connexion, accueil et sujets, projets, fils, personas, machines, consommation, puis le reste au fil des lots) | — | à faire |
 
 Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTasks()`) sont branchés par S2 sur les tables `lots` et `tasks`.
@@ -63,4 +64,4 @@ Détail dans `docs/desktop.md`.
 - **Arrêt lié à l'application** : le serveur s'arrête quand son entrée standard se ferme (`STT_STOP_ON_STDIN_CLOSE`), y compris si l'application plante.
 - **Commandes de l'application réservées à son interface locale** : les pages servies par un serveur n'ont que `core:default`.
 - **Hors ligne** : l'interface `web/` embarque ses bibliothèques et ses polices (`web/vendor`, `npm run vendor:web`), aux versions corrigées des failles connues (Vue 3.5.48, js-yaml 4.3.3, marked 18, DOMPurify 3.5.1, Mermaid 13, Temml 0.14, three.js r128). Un test refuse toute ressource externe.
-- **Mise à jour de l'application** (décidé le 2026-12-19) : option A, publications GitHub du dépôt ; installation à la fermeture ; signature Apple et Windows. Voir `docs/desktop.md`.
+- **Mise à jour de l'application** (décidé le 2026-12-19) : option A, publications GitHub du dépôt ; installation à la fermeture (depuis le lot D3 : quand on quitte l’application, fermer la fenêtre la laissant dans la barre d’état) ; signature Apple et Windows. Voir `docs/desktop.md`.

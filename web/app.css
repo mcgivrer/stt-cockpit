@@ -644,3 +644,6 @@ kbd { font: 600 11px/1 var(--mono, ui-monospace, monospace); padding: 3px 6px; b
 .inst-row:last-child { border-bottom: 0; }
 .about-logo svg { width: 44px; height: 44px; }
 @media (display-mode: standalone) { .install-link { display: none; } }
+/* Fiche d'un runner (ouverte depuis la barre d'état de l'application de bureau) */
+.rc-tasks { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.rc-tasks .btn { max-width: 100%; justify-content: flex-start; text-align: left; white-space: normal; }

@@ -16,7 +16,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon", "linux-ksni", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
@@ -25,3 +25,7 @@ url = "2"
 stt-net = { path = "../../crates/stt-net" }
 tauri-plugin-updater = "2"
 tauri-plugin-single-instance = "2"
+
+# Barre d'état sous Linux : l'hôte StatusNotifier est-il là pour afficher l'icône ? (même zbus que ksni)
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }

@@ -11,3 +11,4 @@ desktop/src-tauri/target/
 # Lot D : produits par npm run desktop:prepare
 desktop/src-tauri/binaries/
 desktop/src-tauri/resources/
+__pycache__/

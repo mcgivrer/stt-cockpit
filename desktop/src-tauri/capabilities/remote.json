@@ -1,8 +1,18 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "remote",
-  "description": "Interface servie par le serveur du cockpit (embarqué ou distant) : aucune commande de l'application",
-  "windows": ["main"],
-  "remote": { "urls": ["http://*", "https://*"] },
-  "permissions": ["core:default"]
+  "description": "Interface servie par le serveur du cockpit (embarqué ou distant) : une seule commande, tray_update, pour la barre d'état",
+  "windows": [
+    "main"
+  ],
+  "remote": {
+    "urls": [
+      "http://*:*",
+      "https://*:*"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "allow-tray-update"
+  ]
 }

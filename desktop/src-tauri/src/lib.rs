@@ -5,10 +5,14 @@
 //!      l'ouvrir au réseau local en HTTPS (certificat auto-signé, empreinte épinglée par les runners), l'annonce en mDNS,
 //!      et demande au système d'ouvrir le pare-feu. En développement, il peut lancer le serveur d'un dépôt cloné.
 //!
-//! Seule l'interface locale (`ui/`) peut appeler ces commandes : les pages servies par un serveur n'ont que `core:default`
-//! (voir `build.rs` et `capabilities/`).
+//! Seule l'interface locale (`ui/`) peut appeler ces commandes. Les pages servies par un serveur n'ont que `core:default`
+//! et `tray_update`, qui alimente l'icône de la barre d'état (voir `build.rs`, `capabilities/` et `tray.rs`).
+//!
+//! L'icône de la barre d'état (lot D3) dit que l'application tourne : fermer la fenêtre la cache, le serveur embarqué
+//! continue de servir les runners, et on quitte par le menu de l'icône (ou le menu de l'application).
 
 mod embedded;
+mod tray;
 mod updates;
 
 use embedded::{EmbeddedInfo, FirewallStatus, LanInfo, Layout, Running, LAN_PORT, LOCAL_PORT};
@@ -78,6 +82,10 @@ async fn open_server(app: AppHandle, window: tauri::WebviewWindow, url: String) 
     let info = probe(&normalize(&url)?).await?;
     let target: url::Url = info.url.parse().map_err(|e: url::ParseError| e.to_string())?;
     let main = app.get_webview_window("main").ok_or("fenêtre principale introuvable")?;
+    // Seule la page de ce serveur pourra alimenter la barre d'état (RG_37_59).
+    if let Some(barre) = app.try_state::<tray::Barre>() {
+        *barre.server.lock().unwrap() = Some(info.url.clone());
+    }
     main.navigate(target).map_err(|e| e.to_string())?;
     if window.label() != "main" {
         let _ = window.close();
@@ -221,25 +229,40 @@ pub fn run() {
     let app = tauri::Builder::default()
         // Une seule instance : une seconde ouverture remet la fenêtre au premier plan, au lieu de lancer un second
         // serveur embarqué qui se disputerait les ports (et une seconde installation de mise à jour).
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
-        }))
+        // Elle remontre aussi la fenêtre cachée dans la barre d'état.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)))
         .manage(Embedded::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .menu(menu)
         .setup(|app| {
+            tray::setup(app.handle());
             app.manage(updates::Updates::new(app.handle()));
             updates::start(app.handle().clone());
             Ok(())
         })
+        // Les menus de l'application et de la barre d'état arrivent ici.
         .on_menu_event(|app, ev| match ev.id().as_ref() {
             "serveur" => show_server_window(app, "serveur"),
             "maj" => show_server_window(app, "maj"),
-            _ => {}
+            id => {
+                tray::on_menu(app, id);
+            }
+        })
+        // Fermer la fenêtre principale la cache quand l'icône est visible (RG_37_58) ; sinon l'application se ferme.
+        .on_window_event(|window, ev| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
+                let present = window.app_handle().try_state::<tray::Barre>().is_some_and(|b| b.present());
+                if window.label() == "main" && present {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        // Nouvelle page dans la fenêtre principale : ce que l'ancienne avait envoyé à la barre ne vaut plus.
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
+                tray::page_changed(webview.app_handle());
+            }
         })
         .invoke_handler(tauri::generate_handler![
             check_server,
@@ -251,11 +274,17 @@ pub fn run() {
             open_firewall,
             updates::update_state,
             updates::set_update_settings,
-            updates::check_update_now
+            updates::check_update_now,
+            tray::tray_update
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de STT Cockpit");
     app.run(|app, ev| {
+        // macOS : un clic sur l'icône du Dock remontre la fenêtre cachée.
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { has_visible_windows: false, .. } = ev {
+            tray::show_main(app);
+        }
         if let RunEvent::Exit = ev {
             // Arrêt propre du serveur embarqué : entrée standard fermée, attente, puis arrêt forcé.
             if let Some(r) = app.try_state::<Embedded>().and_then(|s| s.0.try_lock().ok().and_then(|mut g| g.take())) {

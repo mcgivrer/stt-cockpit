@@ -5,7 +5,7 @@
 //! peuvent pas la masquer. Les paquets sont signés ; la clé publique est injectée à la construction par la CI
 //! (`plugins.updater.pubkey`), vide en développement, ce qui désactive la mise à jour.
 //!
-//! Le paquet est téléchargé en arrière-plan et gardé sur disque, puis installé à la fermeture de l'application, après
+//! Le paquet est téléchargé en arrière-plan et gardé sur disque, puis installé quand on quitte l'application (fermer la fenêtre la laisse dans la barre d'état), après
 //! l'arrêt du serveur embarqué : jamais pendant des exécutions, et sans relancer l'application.
 
 use serde::{Deserialize, Serialize};
@@ -145,7 +145,7 @@ fn configured(app: &AppHandle) -> bool {
 
 pub fn menu_text(s: &UpdateState) -> String {
     match (s.status, &s.version) {
-        ("prete", Some(v)) => format!("Mise à jour {v} prête (installée à la fermeture)…"),
+        ("prete", Some(v)) => format!("Mise à jour {v} prête (installée en quittant)…"),
         _ => "Mise à jour…".into(),
     }
 }
@@ -161,6 +161,8 @@ fn set(app: &AppHandle, f: impl FnOnce(&mut UpdateState)) -> UpdateState {
     if let Some(m) = app.try_state::<UpdateMenu>() {
         let _ = m.0.set_text(menu_text(&snap));
     }
+    // « Quitter » dans la barre d'état dit qu'une version attend (RG_37_58).
+    crate::tray::set_update(app, if snap.status == "prete" { snap.version.clone() } else { None });
     snap
 }
 
@@ -177,7 +179,7 @@ async fn find(app: &AppHandle, channel: Channel) -> Result<Option<Update>, Strin
     updater.check().await.map_err(|e| e.to_string())
 }
 
-/// Télécharge et vérifie le paquet, puis le garde sur disque jusqu'à la fermeture.
+/// Télécharge et vérifie le paquet, puis le garde sur disque jusqu'à ce qu'on quitte l'application.
 async fn download(dir: &Path, update: &Update) -> Result<PathBuf, String> {
     let bytes = update.download(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -235,7 +237,7 @@ pub async fn check(app: &AppHandle) -> UpdateState {
                     }
                     set(app, |s| {
                         s.status = "prete";
-                        s.detail = format!("La version {version} s’installera à la fermeture de l’application.");
+                        s.detail = format!("La version {version} s’installera quand vous quitterez l’application.");
                     })
                 }
                 Err(e) => set(app, |s| {
@@ -261,7 +263,7 @@ pub fn start(app: AppHandle) {
     });
 }
 
-/// À la fermeture, après l'arrêt du serveur embarqué (RG_37_11). Windows : l'installeur prend le relais et
+/// En quittant, après l'arrêt du serveur embarqué (RG_37_11). Windows : l'installeur prend le relais et
 /// l'application se termine ; macOS et Linux : le paquet remplace l'application, la prochaine ouverture lance la
 /// nouvelle version.
 pub fn install_pending(app: &AppHandle) {
@@ -353,6 +355,6 @@ mod tests {
         assert_eq!(menu_text(&s), "Mise à jour…");
         s.status = "prete";
         s.version = Some("0.2.0".into());
-        assert_eq!(menu_text(&s), "Mise à jour 0.2.0 prête (installée à la fermeture)…");
+        assert_eq!(menu_text(&s), "Mise à jour 0.2.0 prête (installée en quittant)…");
     }
 }
