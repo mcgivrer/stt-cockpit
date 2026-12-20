@@ -154,4 +154,8 @@ export type ClientEvent =
   | { type: 'project.deleted'; project_id: string }
   | { type: 'sujet.updated'; sujet: unknown }
   | { type: 'plan.updated'; plan: unknown }
-  | { type: 'task.updated'; task: unknown };
+  | { type: 'task.updated'; task: unknown }
+  // Lot S4 : notifications (au seul destinataire) et réponses aux cartes des fils.
+  | { type: 'notification.created'; notification: unknown; unread: number }
+  | { type: 'notification.read'; ids: string[] | 'all'; unread: number }
+  | { type: 'card.answered'; message_id: string; card: number; answer: unknown };

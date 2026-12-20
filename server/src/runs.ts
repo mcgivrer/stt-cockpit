@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { type CardAnswer, extractCards } from './cards.ts';
 import { type Db, json, now, parse } from './db.ts';
 import type { Hub, RunnerConn } from './hub.ts';
 import type { Machines } from './machines.ts';
+import type { Notifications } from './notifications.ts';
 import { type Persona, type Personas, clampEffort, parseMentions } from './personas.ts';
 import type { Projects } from './projects.ts';
 import type { Effort, GitResult, Provider, RunnerToServer, Usage, Workspace } from './protocol.ts';
@@ -81,6 +83,8 @@ export interface MessageRow {
   run_id: string | null;
   meta: unknown;
   created_at: number;
+  /** Réponses données aux cartes du message (RG_34_08), par rang de carte. */
+  answers?: Record<number, CardAnswer>;
 }
 
 export class Runs {
@@ -91,6 +95,8 @@ export class Runs {
   /** Branché après construction (les sujets dépendent eux-mêmes des exécutions). */
   projects: Projects | null = null;
   hooks: RunHooks = {};
+  /** Notifications (lot S4) : budget du jour des personas après chaque exécution. */
+  notes: Notifications | null = null;
 
   constructor(db: Db, hub: Hub, machines: Machines, personas: Personas) {
     this.db = db;
@@ -172,7 +178,27 @@ export class Runs {
 
   messages(threadId: string): MessageRow[] {
     const rows = this.db.prepare('SELECT * FROM messages WHERE thread_id = ? ORDER BY created_at, rowid').all(threadId) as Array<Record<string, unknown>>;
-    return rows.map((r) => ({ ...(r as unknown as MessageRow), meta: parse(r.meta as string | null, null) }));
+    return this.messagesWithAnswers(rows.map((r) => ({ ...(r as unknown as MessageRow), meta: parse(r.meta as string | null, null) })));
+  }
+
+  message(id: string): MessageRow | null {
+    const r = this.db.prepare('SELECT * FROM messages WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return r ? { ...(r as unknown as MessageRow), meta: parse(r.meta as string | null, null) } : null;
+  }
+
+  /** Ajoute aux messages qui portent des cartes les réponses qu'elles ont reçues : qui, quoi et quand (RG_34_08). */
+  messagesWithAnswers(rows: MessageRow[]): MessageRow[] {
+    const ids = rows.filter((m) => (m.meta as { cards?: unknown[] } | null)?.cards?.length).map((m) => m.id);
+    if (!ids.length) return rows;
+    const found = this.db
+      .prepare(
+        `SELECT a.message_id, a.card, a.action, a.label, a.by_id, u.name AS by_name, a.note, a.at FROM card_answers a JOIN users u ON u.id = a.by_id
+         WHERE a.message_id IN (${ids.map(() => '?').join(',')})`,
+      )
+      .all(...ids) as unknown as Array<CardAnswer & { message_id: string; card: number }>;
+    const by = new Map<string, Record<number, CardAnswer>>();
+    for (const { message_id, card, ...a } of found) by.set(message_id, { ...(by.get(message_id) ?? {}), [card]: { ...a } });
+    return rows.map((m) => (ids.includes(m.id) ? { ...m, answers: by.get(m.id) ?? {} } : m));
   }
 
   // Message d'un utilisateur : une exécution par persona mentionnée, ou la persona du fil privé.
@@ -403,6 +429,8 @@ export class Runs {
     }
     const shown = this.hooks.render ? this.hooks.render(updated, msg.text, msg.structured ?? null) : msg.text;
     const body = msg.status === 'done' ? shown : msg.status === 'cancelled' ? 'Exécution interrompue.' : `Échec : ${msg.error ?? 'erreur inconnue'}`;
+    // RG_34_07 : les cartes de décision de la persona, nettoyées (actions choose et goto, quatre au plus) ; null : bloc illisible.
+    const cards = msg.status === 'done' ? extractCards(body) : [];
     this.addMessage(
       {
         thread_id: run.thread_id,
@@ -410,11 +438,21 @@ export class Runs {
         from_id: msg.status === 'done' ? run.persona_id : null,
         text: body,
         run_id: run.id,
-        meta: { tokens: msg.usage.input + msg.usage.output, usage: msg.usage, ms: msg.wall_ms, machine: uuid, effort: run.effort, model: run.model, provider: run.provider },
+        meta: {
+          tokens: msg.usage.input + msg.usage.output,
+          usage: msg.usage,
+          ms: msg.wall_ms,
+          machine: uuid,
+          effort: run.effort,
+          model: run.model,
+          provider: run.provider,
+          ...(cards.length ? { cards } : {}),
+        },
       },
     );
     this.hub.broadcast({ type: 'machine.updated', machine: this.machines.get(uuid) });
     this.hooks.finished?.(updated);
+    this.notes?.afterRun(updated);
     this.drainQueue();
   }
 

@@ -80,7 +80,35 @@ Lecture seule, depuis le clone du cockpit (mis à jour au plus toutes les 30 s).
 | GET, POST | `/threads/:id/messages` | lecture ; envoi (`@nom`, `@nom!effort`) ; refusé (409) dans un projet archivé |
 | GET · POST `/runs/:id/cancel` | `/runs/:id` | détail et événements d'une exécution, annulation |
 | GET | `/usage?days=` | consommation agrégée (superviseur, admin) |
+| POST | `/messages/:id/cards/:n` | `{action}` : répond à la carte `n` du message par son action de rang `action` (lot S4, RG_34_08) ; 409 `answered` si la carte a déjà sa réponse, 400 pour une action qui ne fait que naviguer |
+
+Un message de persona peut porter des cartes de décision (bloc ```` ```card ```` en JSON) : `meta.cards` les donne nettoyées, dans l'ordre des blocs, `null` pour un bloc illisible. Le cockpit publie aussi ses cartes (`from_kind: system`) : revue prête, échec, livrable, dans le fil qui suit le lot (celui du plan validé, ou le fil de la demande directe), avec `meta.task_id`. Une carte : `kind` (`decision`, `alerte`, `info`, `revue`, `tache`, `livrable`, `echec`), `level`, `title`, `text`, `fields` (`[libellé, valeur]`, six au plus), `actions` (quatre au plus : `{label, act, arg, primary?}`). Actions : `choose` (`arg` : texte écrit dans le fil au nom de qui répond ; la persona répond), `goto` (`arg` : `accueil`, `equipe`, `taches`, `consommation`, `projet`, `projets` ou `compte`) ; pour le cockpit seulement, `open-doc` (`arg` : `{project_id, branch, path}`) et `merge` (`arg` : `{task_id}` : valide la revue, ou fusionne une revue déjà validée). Seules `choose` et `merge` comptent comme réponse : `answers` donne, par rang de carte, `{action, label, by_id, by_name, note, at}`.
+
+## Notifications (lot S4, RG_35)
+
+| Méthode | Chemin | Usage |
+|---|---|---|
+| GET | `/notifications` | les quarante plus récentes du compte (`kind`, `level` : `info`, `good`, `warn`, `bad`, `title`, `text`, `project_id`, `link`, `created_at`, `read_at`) et `unread` |
+| POST | `/notifications/:id/read` | marque lue une notification du compte ; renvoie `unread` ; 404 si elle n'est pas la sienne |
+| POST | `/notifications/read-all` | marque tout lu |
+
+`link` dit où mener : `screen` (`accueil`, `equipe`, `taches`, `projet`, `consommation`, `machines`…), et selon le cas `tab`, `thread_id`, `task_id`, `plan_id`, `sujet_id`, `machine_uuid`, `persona_id`. Gardées 30 jours, 200 au plus par compte.
+
+| Événement (`kind`) | Public | Niveau |
+|---|---|---|
+| `plan.a-valider` : plan proposé | personne qui a fait la demande | info |
+| `tache.revue` : revue demandée | membres du projet (superviseur et membres) | info |
+| `tache.terminee` : tâche de plan terminée sans fusion | membres du projet | good |
+| `fusion` : branche fusionnée | membres du projet | good |
+| `fusion.a-faire` : revue validée par un membre, fusion attendue | superviseur du projet | info |
+| `tache.echec` : tâche en échec ou bloquée | membres du projet ; demande directe : la personne qui l'a faite | bad |
+| `budget` : budget du jour d'une persona à 80 %, puis 100 % | admins et comptes des projets actifs dont elle est dans l'équipe | warn, puis bad |
+| `machine.hors-ligne`, `machine.retour` | admins | bad, good |
+| `sujet.assigne` : sujet confié ou réassigné par quelqu'un d'autre | personne assignée | info |
+| `sujet.plan-valide` : plan d'un sujet validé | créateur du sujet, s'il n'en est pas l'assigné | good |
 
 ## Événements (`/ws/client?token=…`)
 
-`message.created`, `run.updated`, `run.event`, `machine.updated`, `persona.updated`, `project.updated`, `project.deleted`, `sujet.updated`, `plan.updated`, `task.updated`. Chaque événement ne part qu'aux comptes concernés (propriétaire du fil, membres du projet pour le fil de réunion et le projet, assigné, créateur et superviseur pour un sujet) ; les admins reçoivent tout.
+`message.created`, `run.updated`, `run.event`, `machine.updated`, `persona.updated`, `project.updated`, `project.deleted`, `sujet.updated`, `plan.updated`, `task.updated`, `card.answered` (`message_id`, `card`, `answer`). Chaque événement ne part qu'aux comptes concernés (propriétaire du fil, membres du projet pour le fil de réunion et le projet, assigné, créateur et superviseur pour un sujet) ; les admins reçoivent tout.
+
+`notification.created` (`notification`, `unread`) et `notification.read` (`ids` ou `"all"`, `unread`) ne partent qu'au compte destinataire, admins compris (RG_35_01).

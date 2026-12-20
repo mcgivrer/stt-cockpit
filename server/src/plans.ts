@@ -17,8 +17,10 @@ import { join } from 'node:path';
 import type { ValidateFunction } from 'ajv';
 import AjvModule from 'ajv/dist/2020.js';
 import type { User } from './auth.ts';
+import { type Card, type CardAction, cleanCard } from './cards.ts';
 import { type Db, json, now, parse } from './db.ts';
 import type { Hub } from './hub.ts';
+import type { Link, Notifications } from './notifications.ts';
 import type { Persona, Personas } from './personas.ts';
 import { isLead, Problem, type Project, type Projects, type Sujets } from './projects.ts';
 import { EFFORTS, type Effort, type Person, type RunnerToServer, type Usage, type Workspace } from './protocol.ts';
@@ -186,6 +188,8 @@ export class Work {
   runs: Runs;
   personas: Personas;
   repos: Repos | null = null;
+  /** Lot S4 : notifications (RG_35). */
+  notes: Notifications | null = null;
   validatePlan: ValidateFunction;
   validateReport: ValidateFunction;
   validateLead: ValidateFunction;
@@ -504,6 +508,15 @@ export class Work {
       meta: { card: 'plan', plan_id: id },
     });
     this.announcePlan(this.plan(id)!);
+    // RG_35 : la personne qui a fait la demande est prévenue qu'un plan l'attend.
+    this.notes?.notify([run.user_id], {
+      kind: 'plan.a-valider',
+      level: 'info',
+      title: 'Plan à valider',
+      text: `${this.personas.get(run.persona_id)?.name ?? run.persona_id} propose ${data.tasks.length} tâche(s) : ${data.lot.title}.`,
+      project_id: p.id,
+      link: { screen: 'equipe', thread_id: thread.id, plan_id: id },
+    });
   }
 
   /** RG_25_03 : la personne du fil (ou le superviseur, un admin) valide, amende ou refuse ; le temps de réponse est mesuré. */
@@ -588,7 +601,21 @@ export class Work {
     for (const r of this.db.prepare('SELECT id FROM tasks WHERE lot_id = ?').all(lotId) as Array<{ id: string }>) this.announceTask(r.id);
     const after = this.plan(pl.id)!;
     this.announcePlan(after);
-    if (sujet) this.touchSujet(sujet.id);
+    if (sujet) {
+      this.touchSujet(sujet.id);
+      // RG_36_08 : le créateur du sujet, s'il n'en est pas l'assigné, apprend que le plan est validé.
+      const s = this.db.prepare('SELECT created_by, assignee_id, title FROM sujets WHERE id = ?').get(sujet.id) as { created_by: string; assignee_id: string; title: string };
+      if (s.created_by !== s.assignee_id) {
+        this.notes?.notify([s.created_by], {
+          kind: 'sujet.plan-valide',
+          level: 'good',
+          title: `Sujet en réalisation : ${s.title}`,
+          text: `${u.name} a validé le plan : ${data.tasks.length} tâche(s) dans le kanban de ${p.name}.`,
+          project_id: p.id,
+          link: { screen: 'accueil', sujet_id: sujet.id },
+        });
+      }
+    }
     this.dispatch();
     return after;
   }
@@ -612,11 +639,166 @@ export class Work {
   }
 
   private setTask(id: string, patch: Record<string, unknown>): TaskRow {
+    const before = this.task(id);
     const keys = Object.keys(patch);
     const vals = keys.map((k) => (patch[k] !== null && typeof patch[k] === 'object' ? json(patch[k]) : patch[k]));
     this.db.prepare(`UPDATE tasks SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...(vals as never[]), now(), id);
     this.announceTask(id);
-    return this.task(id)!;
+    const after = this.task(id)!;
+    if (before) this.transition(before, after);
+    return after;
+  }
+
+  // ---- notifications et cartes du cockpit (lot S4, RG_35, RG_34_07) ---------------------------------------------------------
+
+  /** Fil où suivre une tâche : celui du plan validé de son lot, sinon le sien (demande directe). */
+  private followThread(t: TaskRow): string | null {
+    const plan = this.db.prepare("SELECT thread_id FROM plans WHERE lot_id = ? AND status = 'validee' ORDER BY decided_at DESC").get(t.lot_id) as { thread_id: string } | undefined;
+    return plan?.thread_id ?? t.thread_id;
+  }
+
+  /** Une tâche de revue (de la persona qui relit l'auteur) dépend-elle de `t` ? */
+  private hasReviewTask(t: TaskRow): boolean {
+    return (this.db.prepare('SELECT * FROM tasks WHERE lot_id = ? AND deps LIKE ?').all(t.lot_id, `%${t.id}%`) as Array<Record<string, unknown>>)
+      .map((r) => this.taskOf(r))
+      .some((r) => r.deps.includes(t.id) && this.isReviewOf(r, t));
+  }
+
+  /** La revue attend un humain : la persona relectrice a approuvé, ou il n'y a pas de tâche de revue. */
+  private humanReady(t: TaskRow): boolean {
+    if (t.status !== 'en-revue' || !t.needs_review || t.resolves) return false;
+    if (t.merge_state === 'revue-approuvee') return true;
+    return (t.merge_state === 'ouverte' || t.merge_state === null) && !this.hasReviewTask(t);
+  }
+
+  private postCard(t: TaskRow, card: Card): void {
+    const thread = this.followThread(t);
+    const clean = cleanCard(card, true);
+    if (!thread || !clean) return;
+    this.runs.addMessage({ thread_id: thread, from_kind: 'system', from_id: null, text: `${clean.title}. ${clean.text}`.trim(), meta: { cards: [clean], task_id: t.id } });
+  }
+
+  private static filesField(files: string[]): string {
+    return files.slice(0, 3).join(', ') + (files.length > 3 ? ` et ${files.length - 3} autre(s)` : '');
+  }
+
+  /** Changement d'état d'une tâche : notifications à son public et cartes dans le fil qui la suit. */
+  private transition(b: TaskRow, a: TaskRow): void {
+    const p = this.projects.get(a.project_id);
+    if (!p) return;
+    const persona = this.personas.get(a.assignee);
+    const who = persona?.name ?? a.assignee;
+    const label = `${a.code} · ${a.title}`;
+    const link: Link = { screen: 'taches', task_id: a.id };
+    const members = this.projects.audience(p);
+    const notify = (to: string[], n: Parameters<Notifications['notify']>[1]) => this.notes?.notify(to, { project_id: p.id, ...n });
+    const failed = (s: TaskStatus) => s === 'echec' || s === 'bloquee';
+
+    if (b.status !== a.status) {
+      if (a.status === 'en-revue' && a.needs_review && !a.resolves) {
+        const reviewer = persona?.review_by && this.hasReviewTask(a) ? this.personas.get(persona.review_by)?.name : null;
+        notify(members, {
+          kind: 'tache.revue',
+          level: 'info',
+          title: `Revue demandée : ${label}`,
+          text: `${who} a terminé ; ${reviewer ? `${reviewer} relit avant fusion.` : 'un membre du projet valide la revue.'}`,
+          link,
+        });
+      }
+      if (a.status === 'terminee' && a.origin === 'plan') {
+        if (a.merge_state === 'fusionnee') {
+          const by = a.merged_by ? this.userPerson(a.merged_by)?.name : null;
+          notify(members, {
+            kind: 'fusion',
+            level: 'good',
+            title: `Fusion : ${a.branch}`,
+            text: `${label}, fusionnée dans ${p.main_branch}${by ? ` par ${by}` : ' d’office (pas de relecteur)'}.`,
+            link: { screen: 'projet', tab: 'worktrees', task_id: a.id },
+          });
+          const actions: CardAction[] = [];
+          if (a.files[0]) actions.push({ label: 'Voir le livrable', act: 'open-doc', arg: { project_id: p.id, branch: p.main_branch, path: a.files[0] } });
+          actions.push({ label: 'Ouvrir le kanban', act: 'goto', arg: 'taches' });
+          this.postCard(a, {
+            kind: 'livrable',
+            level: 'good',
+            title: `Livré : ${label}`,
+            text: `${who} a livré ; ${a.branch} est fusionnée dans ${p.main_branch}${by ? ` par ${by}` : ''}.`,
+            fields: [
+              ['Commit', a.merge_note?.slice(0, 12) || a.head?.slice(0, 12) || ''],
+              ['Fichiers', Work.filesField(a.files)],
+            ].filter((f) => f[1]) as Array<[string, string]>,
+            actions,
+          });
+        } else {
+          notify(members, { kind: 'tache.terminee', level: 'good', title: `Terminé : ${label}`, text: a.report?.summary ?? `${who} a terminé.`, link });
+        }
+      }
+      if (failed(a.status) && !failed(b.status)) {
+        const why = (a.feedback ?? a.report?.summary ?? '').split('\n')[0] || `${who} n’a pas abouti.`;
+        const title = `${a.status === 'echec' ? 'Échec' : 'Bloquée'} : ${label}`;
+        if (a.origin === 'direct') {
+          // Une demande directe se suit dans son fil privé : seule la personne qui l'a faite est prévenue.
+          notify(a.created_by ? [a.created_by] : [], { kind: 'tache.echec', level: 'bad', title, text: why, link: { screen: 'equipe', thread_id: a.thread_id ?? undefined, task_id: a.id } });
+        } else {
+          notify(members, { kind: 'tache.echec', level: 'bad', title, text: why, link });
+          this.postCard(a, {
+            kind: 'echec',
+            level: 'bad',
+            title,
+            text: why,
+            fields: [
+              ['Persona', who],
+              ['Tentatives', String(a.attempts)],
+            ],
+            actions: [{ label: 'Ouvrir le kanban', act: 'goto', arg: 'taches' }],
+          });
+        }
+      }
+    }
+    if (!this.humanReady(b) && this.humanReady(a)) {
+      const approved = a.merge_state === 'revue-approuvee' && persona?.review_by ? this.personas.get(persona.review_by)?.name : null;
+      const actions: CardAction[] = [];
+      if (a.branch && a.files[0]) actions.push({ label: 'Voir les changements', act: 'open-doc', arg: { project_id: p.id, branch: a.branch, path: a.files[0] } });
+      actions.push({ label: 'Valider la revue', act: 'merge', arg: { task_id: a.id }, primary: true });
+      actions.push({ label: 'Ouvrir le kanban', act: 'goto', arg: 'taches' });
+      this.postCard(a, {
+        kind: 'revue',
+        level: 'warn',
+        title: `Revue prête : ${label}`,
+        text: `${who} a terminé${approved ? ` ; ${approved} a approuvé` : ''}. Valide la revue : le superviseur du projet ou un admin fusionne ensuite la branche.`,
+        fields: [
+          ['Branche', a.branch ?? ''],
+          ['Commits', a.commits ? String(a.commits) : ''],
+          ['Fichiers', Work.filesField(a.files)],
+        ].filter((f) => f[1]) as Array<[string, string]>,
+        actions,
+      });
+    }
+    if (b.merge_state !== 'revue-validee' && a.merge_state === 'revue-validee') {
+      // La revue validée par un membre attend la fusion : le superviseur est prévenu.
+      notify([p.supervisor_id], {
+        kind: 'fusion.a-faire',
+        level: 'info',
+        title: `Fusion à faire : ${label}`,
+        text: `Revue validée par ${this.userPerson(a.review_ok_by)?.name ?? 'un membre'} ; la branche ${a.branch} attend ta fusion.`,
+        link,
+      });
+    }
+  }
+
+  /** Action « merge » d'une carte de revue : valide la revue, ou fusionne une revue déjà validée (superviseur, admin). */
+  cardMerge(u: User, arg: unknown): string {
+    const id = String((arg as { task_id?: unknown } | null)?.task_id ?? '');
+    const t = this.task(id);
+    if (!t) throw new Problem(404, 'not_found', 'Tâche introuvable.');
+    if (t.merge_state === 'revue-validee') {
+      this.merge(u, id);
+      return `Fusion lancée par ${u.name}.`;
+    }
+    const after = this.validateReview(u, id);
+    if (after.merge_state === 'revue-validee') return `Revue validée par ${u.name} : la fusion attend le superviseur du projet.`;
+    if (after.status === 'terminee') return `Revue validée par ${u.name} : tâche terminée.`;
+    return `Revue validée par ${u.name} : fusion lancée.`;
   }
 
   /** La tâche `t` est-elle la revue de `dep` ? Oui si elle revient à la persona qui relit l'auteur de `dep` (review_by). */

@@ -7,10 +7,12 @@ import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { Auth, type Role, bearer, passwordProblem, requireRole } from './auth.ts';
+import { Cards } from './cards.ts';
 import { type Config, loadConfig } from './config.ts';
 import { type Db, now, openDb } from './db.ts';
 import { Hub } from './hub.ts';
 import { Machines } from './machines.ts';
+import { Notifications, Presence } from './notifications.ts';
 import { type Persona, Personas } from './personas.ts';
 import { Work } from './plans.ts';
 import { Problem, Projects, Sujets } from './projects.ts';
@@ -32,6 +34,9 @@ export interface App {
   sujets: Sujets;
   work: Work;
   repos: Repos;
+  notifications: Notifications;
+  cards: Cards;
+  presence: Presence;
   /** Écoute réseau local en cours (lot D), ou null. */
   lan: LanInfo | null;
   /** Démarre l'écoute HTTPS du réseau local (config.lanPort, tlsCert, tlsKey), après `fastify.listen`. */
@@ -60,6 +65,14 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   const reposDir = config.dataDir === ':memory:' ? mkdtempSync(join(tmpdir(), 'stt-repos-')) : join(config.dataDir, 'repos');
   const repos = new Repos(reposDir);
   work.repos = repos;
+  // Lot S4 : notifications (RG_35), présence des machines (RG_35_05), cartes des fils (RG_34_07, RG_34_08).
+  const notifications = new Notifications(db, hub, projects, personas);
+  runs.notes = notifications;
+  work.notes = notifications;
+  sujets.notes = notifications;
+  const presence = new Presence(notifications, machines, hub, config.heartbeatSeconds);
+  const cards = new Cards(db, hub, runs, projects);
+  cards.handlers = { merge: (u, arg) => work.cardMerge(u, arg) };
 
   const fastify = Fastify({ logger: process.env.STT_LOG === '1' ? { level: 'info' } : false, bodyLimit: 1_000_000 });
   fastify.decorateRequest('user', null);
@@ -356,6 +369,22 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     if (!r || (r.user_id !== req.user!.id && req.user!.role !== 'admin')) return reply.code(404).send({ error: 'not_found', message: 'Exécution introuvable.' });
     return { run: runs.cancel(r.id) };
   });
+  // RG_34_08 : réponse à une carte d'un fil, une seule par carte.
+  fastify.post<{ Params: { id: string; n: string }; Body: { action?: number } }>('/api/v1/messages/:id/cards/:n', { preHandler: user }, async (req) => {
+    const n = Number(req.params.n);
+    const action = Number(req.body?.action);
+    if (!Number.isInteger(n) || n < 0 || !Number.isInteger(action) || action < 0) throw new Problem(400, 'invalid', 'Carte et action : des rangs (0, 1, 2…).');
+    return cards.answer(req.user!, req.params.id, n, action);
+  });
+
+  // ---- notifications (RG_35) ------------------------------------------------------------------------------------------------
+  fastify.get('/api/v1/notifications', { preHandler: user }, async (req) => notifications.list(req.user!.id));
+  fastify.post('/api/v1/notifications/read-all', { preHandler: user }, async (req) => ({ unread: notifications.readAll(req.user!.id) }));
+  fastify.post<{ Params: { id: string } }>('/api/v1/notifications/:id/read', { preHandler: user }, async (req, reply) => {
+    if (!notifications.read(req.user!.id, req.params.id)) return reply.code(404).send({ error: 'not_found', message: 'Notification introuvable.' });
+    return { unread: notifications.unread(req.user!.id) };
+  });
+
   fastify.get<{ Querystring: { days?: string } }>('/api/v1/usage', { preHandler: supervisor }, async (req) => {
     const days = Math.min(365, Math.max(1, Number(req.query.days ?? 7)));
     return runs.usage(now() - days * 86400_000);
@@ -420,6 +449,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
         hub.runners.set(uuid, { uuid, name: msg.name, socket, labels: msg.labels, slots: msg.slots, harnesses: msg.harnesses, git: msg.git ?? null, running: new Set(), lastSeen: now() });
         socket.send(JSON.stringify({ type: 'welcome', machine_uuid: uuid, machine_token: machineToken, heartbeat_s: config.heartbeatSeconds }));
         hub.broadcast({ type: 'machine.updated', machine: machines.get(uuid) });
+        presence.back(uuid);
         runs.drainQueue();
         work.drainMerges();
         return;
@@ -443,6 +473,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
       if (conn && conn.socket === socket) {
         hub.runners.delete(uuid);
         runs.onRunnerGone(uuid, conn.running);
+        presence.gone(uuid);
       }
     };
     socket.on('close', gone);
@@ -456,7 +487,10 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     return reply.code(404).send('Introuvable');
   });
 
-  const purge = setInterval(() => auth.purgeExpired(), 3600_000);
+  const purge = setInterval(() => {
+    auth.purgeExpired();
+    notifications.purge(); // RG_35_06 : 30 jours au plus
+  }, 3600_000);
   purge.unref();
 
   return {
@@ -472,6 +506,9 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     projects,
     sujets,
     work,
+    notifications,
+    cards,
+    presence,
     get lan() {
       return lan.info;
     },
@@ -486,6 +523,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     async close() {
       closing = true;
       clearInterval(purge);
+      presence.stop();
       for (const r of hub.runners.values()) r.socket.close(1001, 'arrêt');
       for (const c of hub.clients) c.socket.close(1001, 'arrêt');
       if (lan.server) {

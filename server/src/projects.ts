@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { User } from './auth.ts';
 import { type Db, now } from './db.ts';
 import type { Hub } from './hub.ts';
+import type { Notifications } from './notifications.ts';
 import { type Persona, type Personas, clampEffort } from './personas.ts';
 import type { Runs } from './runs.ts';
 
@@ -234,6 +235,8 @@ export class Sujets {
   hub: Hub;
   projects: Projects;
   runs: Runs;
+  /** Lot S4 : la personne à qui l'on confie un sujet est prévenue (RG_36_02, RG_36_09). */
+  notes: Notifications | null = null;
 
   constructor(db: Db, hub: Hub, projects: Projects, runs: Runs) {
     this.db = db;
@@ -357,7 +360,20 @@ export class Sujets {
       .run(id, p.id, title, String(body.description ?? '').trim(), priority, assignee, u.id, t, t);
     const s = this.row(id)!;
     this.log(s, u, assignee === u.id ? 'Sujet créé' : `Sujet créé et assigné à ${this.userName(assignee)}`);
+    if (assignee !== u.id) this.notifyAssigned(s, u, p, 'Nouveau sujet');
     return this.announce(id);
+  }
+
+  private notifyAssigned(s: SujetRow, u: User, p: Project, what: string): void {
+    const lead = this.projects.lead(p);
+    this.notes?.notify([s.assignee_id], {
+      kind: 'sujet.assigne',
+      level: 'info',
+      title: `${what} : ${s.title}`,
+      text: `${u.name} te confie ce sujet dans ${p.name}. Cadre-le avec ${lead?.name ?? 'la cheffe de projet'} depuis l’accueil.`,
+      project_id: p.id,
+      link: { screen: 'accueil', sujet_id: s.id },
+    });
   }
 
   /** Modifie, réassigne (RG_36_09), clôt, abandonne ou rouvre (RG_36_10). */
@@ -422,7 +438,10 @@ export class Sujets {
     for (const c of changes) this.log(s, u, c);
     // L'ancien assigné garde la vue de ce qu'il a cadré : il reçoit la mise à jour lui aussi.
     const after = this.announce(id);
-    if (sets.assignee_id) this.hub.broadcast({ type: 'sujet.updated', sujet: after }, { userId: s.assignee_id });
+    if (sets.assignee_id) {
+      this.hub.broadcast({ type: 'sujet.updated', sujet: after }, { userId: s.assignee_id });
+      if (sets.assignee_id !== u.id) this.notifyAssigned(this.row(id)!, u, p, 'Sujet réassigné');
+    }
     return after;
   }
 
@@ -462,7 +481,7 @@ export class Sujets {
     this.runs.addMessage({ thread_id: thread.id, from_kind: 'system', from_id: null, text: fiche, meta: { card: 'sujet', sujet_id: s.id } }, [u.id]);
     const prompt =
       `${fiche}\n\n---\n\nOuvre le cadrage de ce sujet avec ${this.userName(u.id)}. ` +
-      'Tant que le périmètre, le critère de fin ou une contrainte importante manquent, pose au plus trois questions et ne propose pas de plan. ' +
+      'Tant que le périmètre, le critère de fin ou une contrainte importante manquent, pose au plus trois questions, au besoin avec une carte de choix (bloc card), et ne propose pas de plan. ' +
       `Une fois le besoin clair, propose un plan dont l’objectif est le titre du sujet : « ${s.title} ».`;
     const eff = clampEffort(lead, null);
     const run = this.runs.createRun(u.id, thread.id, lead, eff.effort, prompt);

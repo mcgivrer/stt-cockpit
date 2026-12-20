@@ -24,11 +24,23 @@ export class FakeRunner {
   uuid: string;
   inbox: any[] = [];
   waiters: Array<{ pred: (m: any) => boolean; resolve: (m: any) => void }> = [];
+  /** Jeton de machine reçu à l'enrôlement (pour se reconnecter). */
+  machineToken: string | null = null;
+  /** Exécutions en cours, déclarées à chaque battement comme le ferait le vrai runner (RG_35_05). */
+  running = new Set<string>();
+  private beat: ReturnType<typeof setInterval> | null = null;
   constructor(ws: WebSocket, uuid: string) {
     this.ws = ws;
     this.uuid = uuid;
+    ws.on('close', () => this.beat && clearInterval(this.beat));
     ws.on('message', (raw) => {
       const m = JSON.parse(raw.toString());
+      if (m.type === 'run.start') this.running.add(m.run_id);
+      if (m.type === 'welcome') {
+        this.machineToken = m.machine_token;
+        this.beat = setInterval(() => this.ws.readyState === 1 && this.ws.send(JSON.stringify({ type: 'heartbeat', running: [...this.running] })), Math.max(100, (m.heartbeat_s * 1000) / 2));
+        this.beat.unref();
+      }
       const w = this.waiters.find((x) => x.pred(m));
       if (w) {
         this.waiters.splice(this.waiters.indexOf(w), 1);
@@ -73,6 +85,7 @@ export class FakeRunner {
     text: string,
     opts: { status?: string; session?: string; usage?: Partial<Record<string, number>>; structured?: unknown; git?: unknown } = {},
   ) {
+    this.running.delete(runId);
     this.ws.send(
       JSON.stringify({
         type: 'run.ended',
@@ -100,6 +113,7 @@ export class FakeRunner {
   }
 }
 
+/** Runner simulé connecté ; `token` : jeton d'enrôlement (`sttj_…`) ou jeton de machine pour une reconnexion. */
 export async function connectRunner(wsBase: string, token: string, uuid: string, providers: string[] = ['ollama'], slots = 1, git: string | null = '2.43.0'): Promise<FakeRunner> {
   const ws = new WebSocket(`${wsBase}/ws/runner`, { headers: { authorization: `Bearer ${token}` } });
   await new Promise((r, j) => {

@@ -250,6 +250,34 @@ const MIGRATIONS: string[] = [
   ALTER TABLE tasks ADD COLUMN merged_at INTEGER;
   ALTER TABLE tasks ADD COLUMN resolves TEXT;
   `,
+  // 6 : notifications (RG_35) et réponses aux cartes des fils (RG_34_08), lot S4.
+  `
+  CREATE TABLE notifications (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    level TEXT NOT NULL CHECK (level IN ('info','good','warn','bad')),
+    title TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    project_id TEXT,
+    link TEXT NOT NULL DEFAULT '{}',
+    dedup TEXT,
+    created_at INTEGER NOT NULL,
+    read_at INTEGER
+  );
+  CREATE INDEX notifications_user ON notifications(user_id, created_at);
+  CREATE UNIQUE INDEX notifications_dedup ON notifications(user_id, dedup) WHERE dedup IS NOT NULL;
+  CREATE TABLE card_answers (
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    card INTEGER NOT NULL,
+    action INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    by_id TEXT NOT NULL REFERENCES users(id),
+    note TEXT,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (message_id, card)
+  );
+  `,
 ];
 
 export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {

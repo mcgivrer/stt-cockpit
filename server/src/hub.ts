@@ -43,6 +43,13 @@ export class Hub {
     }
   }
 
+  /** Aux seuls comptes nommés, admins compris : une notification ne part qu'à son public (RG_35_01). */
+  sendTo(userIds: string[], ev: ClientEvent): void {
+    const data = JSON.stringify(ev);
+    const to = new Set(userIds);
+    for (const c of this.clients) if (c.socket.readyState === 1 && to.has(c.userId)) c.socket.send(data);
+  }
+
   isOnline(uuid: string): boolean {
     const r = this.runners.get(uuid);
     return !!r && r.socket.readyState === 1;
