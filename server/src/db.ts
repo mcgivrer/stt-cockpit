@@ -282,6 +282,23 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE projects ADD COLUMN description TEXT NOT NULL DEFAULT '';
   `,
+  // 8 : comptes (lot W) : dernière connexion, liens à usage unique d'invitation et de réinitialisation (RG_29_04, RG_29_05).
+  `
+  ALTER TABLE users ADD COLUMN last_login_at INTEGER;
+  CREATE TABLE account_links (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('invitation','reinit')),
+    token_hash TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL,
+    role TEXT CHECK (role IS NULL OR role IN ('user','superviseur','admin')),
+    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+    created_by TEXT NOT NULL REFERENCES users(id),
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER
+  );
+  CREATE INDEX account_links_email ON account_links(email);
+  `,
 ];
 
 export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {

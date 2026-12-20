@@ -6,7 +6,8 @@ import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { Auth, type Role, bearer, passwordProblem, requireRole } from './auth.ts';
+import { Auth, type Role, bearer, passwordProblem, requireRole, sha256 } from './auth.ts';
+import { Comptes } from './comptes.ts';
 import { Cards } from './cards.ts';
 import { type Config, loadConfig } from './config.ts';
 import { type Db, now, openDb } from './db.ts';
@@ -36,6 +37,7 @@ export interface App {
   repos: Repos;
   notifications: Notifications;
   cards: Cards;
+  comptes: Comptes;
   presence: Presence;
   /** Écoute réseau local en cours (lot D), ou null. */
   lan: LanInfo | null;
@@ -73,6 +75,8 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   const presence = new Presence(notifications, machines, hub, config.heartbeatSeconds);
   const cards = new Cards(db, hub, runs, projects);
   cards.handlers = { merge: (u, arg) => work.cardMerge(u, arg) };
+  // Lot W : comptes, invitations, liens de réinitialisation, profil (RG_28_09, RG_28_16, RG_29_04, RG_29_05, RG_29_14).
+  const comptes = new Comptes(db, hub, auth);
 
   const fastify = Fastify({ logger: process.env.STT_LOG === '1' ? { level: 'info' } : false, bodyLimit: 1_000_000 });
   fastify.decorateRequest('user', null);
@@ -130,9 +134,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   fastify.get('/api/v1/auth/me', { preHandler: user }, async (req) => ({ user: req.user }));
 
   // ---- utilisateurs (admin) ---------------------------------------------------------------------------------------------
-  fastify.get('/api/v1/users', { preHandler: admin }, async () => ({
-    users: db.prepare('SELECT id, email, name, role, status, created_at FROM users ORDER BY created_at').all(),
-  }));
+  fastify.get('/api/v1/users', { preHandler: admin }, async () => ({ users: comptes.list() }));
   // Annuaire des comptes actifs (nom et rôle, sans e-mail) : ce qu'il faut pour choisir les membres d'un projet.
   fastify.get('/api/v1/users/directory', { preHandler: supervisor }, async () => ({
     users: db.prepare("SELECT id, name, role FROM users WHERE status = 'actif' ORDER BY name").all(),
@@ -148,13 +150,34 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
       return reply.code(409).send({ error: 'exists', message: 'Cet e-mail est déjà utilisé.' });
     }
   });
-  fastify.patch<{ Params: { id: string }; Body: { role?: Role; status?: string } }>('/api/v1/users/:id', { preHandler: admin }, async (req, reply) => {
-    const { role, status } = req.body ?? {};
-    if (req.params.id === req.user!.id && (role && role !== 'admin' || status && status !== 'actif')) return reply.code(400).send({ error: 'self', message: 'Tu ne peux pas retirer tes propres droits.' });
-    if (role) db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, req.params.id);
-    if (status) db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, req.params.id);
+  fastify.patch<{ Params: { id: string }; Body: { role?: Role; status?: string } }>('/api/v1/users/:id', { preHandler: admin }, async (req) => ({
+    user: comptes.update(req.user!, req.params.id, req.body ?? {}),
+  }));
+  fastify.post<{ Params: { id: string } }>('/api/v1/users/:id/sessions/revoke', { preHandler: admin }, async (req) => {
+    if (req.params.id === req.user!.id) throw new Problem(400, 'self', 'Pour tes propres sessions, passe par Mon compte.');
+    return { closed: comptes.revokeSessions(req.params.id) };
+  });
+  // RG_29_05 : lien de réinitialisation du mot de passe, transmis par l'admin (pas de SMTP).
+  fastify.post<{ Params: { id: string } }>('/api/v1/users/:id/reset-link', { preHandler: admin }, async (req, reply) => reply.code(201).send(comptes.resetLink(req.user!, req.params.id)));
+  // RG_29_04 : invitations, lien à usage unique valable 72 h.
+  fastify.get('/api/v1/invitations', { preHandler: admin }, async () => ({ invitations: comptes.invitations() }));
+  fastify.post<{ Body: { email?: string; role?: string } }>('/api/v1/invitations', { preHandler: admin }, async (req, reply) => reply.code(201).send(comptes.invite(req.user!, req.body ?? {})));
+  fastify.post<{ Params: { id: string } }>('/api/v1/invitations/:id/renew', { preHandler: admin }, async (req) => comptes.renew(req.user!, req.params.id));
+  fastify.delete<{ Params: { id: string } }>('/api/v1/invitations/:id', { preHandler: admin }, async (req) => {
+    comptes.revoke(req.params.id);
     return { ok: true };
   });
+  // Page d'arrivée d'un lien (public) : ce qu'il ouvre, puis son usage (création du compte, ou nouveau mot de passe).
+  fastify.get<{ Params: { token: string } }>('/api/v1/links/:token', async (req) => ({ link: comptes.peek(req.params.token) }));
+  fastify.post<{ Params: { token: string }; Body: { name?: string; password?: string } }>('/api/v1/links/:token', async (req) => comptes.use(req.params.token, req.body ?? {}));
+
+  // ---- compte connecté (Mon compte) ------------------------------------------------------------------------------------------------
+  fastify.patch<{ Body: { name?: string } }>('/api/v1/auth/me', { preHandler: user }, async (req) => ({ user: comptes.rename(req.user!, String(req.body?.name ?? '')) }));
+  fastify.post<{ Body: { current?: string; password?: string } }>('/api/v1/auth/password', { preHandler: user }, async (req) => ({
+    closed: await comptes.changePassword(req.user!, bearer(req)!, String(req.body?.current ?? ''), String(req.body?.password ?? '')),
+  }));
+  // RG_29_14 : fermer toutes ses autres sessions.
+  fastify.post('/api/v1/auth/sessions/close-others', { preHandler: user }, async (req) => ({ closed: comptes.revokeSessions(req.user!.id, sha256(bearer(req)!)) }));
 
   // ---- personas -------------------------------------------------------------------------------------------------------------
   fastify.get<{ Querystring: { archived?: string } }>('/api/v1/personas', { preHandler: user }, async (req) => ({ personas: personas.list(req.query.archived === '1') }));
@@ -414,6 +437,10 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     const floor = now() - 366 * 86400_000;
     return runs.usageOf(req.user!.id, Math.max(floor, Number(req.query.since) || now() - 86400_000));
   });
+  // Activité du compte par jour local, pour Mon compte : prompts, tokens et temps machine (six mois au plus).
+  fastify.get<{ Querystring: { since?: string; tz?: string } }>('/api/v1/usage/me/days', { preHandler: user }, async (req) => ({
+    days: comptes.days(req.user!.id, Math.max(now() - 190 * 86400_000, Number(req.query.since) || now() - 190 * 86400_000), Number(req.query.tz) || 0),
+  }));
   fastify.get<{ Querystring: { days?: string } }>('/api/v1/usage', { preHandler: supervisor }, async (req) => {
     const days = Math.min(365, Math.max(1, Number(req.query.days ?? 7)));
     return runs.usage(now() - days * 86400_000);
@@ -426,7 +453,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
       socket.close(4401, 'unauthenticated');
       return;
     }
-    const conn = { socket, userId: u.id, role: u.role };
+    const conn = { socket, userId: u.id, role: u.role, tokenHash: sha256(String(req.query.token)) };
     hub.clients.add(conn);
     socket.send(JSON.stringify({ type: 'hello', user: u, protocol: PROTOCOL_VERSION }));
     socket.on('close', () => hub.clients.delete(conn));
@@ -537,6 +564,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     work,
     notifications,
     cards,
+    comptes,
     presence,
     get lan() {
       return lan.info;

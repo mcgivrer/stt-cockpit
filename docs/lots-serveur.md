@@ -13,7 +13,7 @@ Décision du 2026-12-19 : étendre d'abord le serveur aux objets du prototype (p
 | D | Serveur embarqué dans l'application de bureau : Node en sidecar, écoute sur le réseau local, ouverture des ports demandée à l'OS, annonce mDNS (`stt-runner --discover`), TLS auto-signé épinglé (empreinte dans le jeton d'enrôlement), interface hors ligne (`web/vendor`) | RG_37_01 à 09 | fait (Linux vérifié ; Windows et macOS à vérifier) |
 | D2 | Mise à jour automatique de l'application : publications GitHub (`latest.json` par canal), paquets signés, installation quand on quitte l'application, copie de la base, signature Apple et Windows, instance unique | RG_37_10 à 14, RG_37_54 | fait (chaîne vérifiée sous Linux ; workflow à lancer une première fois avec les secrets) |
 | D3 | Icône de la barre d'état : état d'un coup d'œil (repos, tâches en cours, runner hors ligne), menu des runners de l'utilisateur et des runners sur ses tâches, ouverture de la tâche ou du runner, fermer = cacher, Quitter | RG_37_55 à 59 | fait (vérifié sous Linux avec un hôte StatusNotifier ; Windows et macOS par la CI) |
-| W | Branchement du prototype sur l'API, écran par écran : W1 connexion (premier compte admin, session reprise, déconnexion), accueil et sujets, notifications ; puis fils de l'équipe (W2), projets, tâches, personas, machines, consommation, comptes | RG_30_13, RG_25_01 (réunion), RG_21_01, RG_25_03, RG_25_08, RG_25_09, RG_33_07, RG_33_12, RG_37_57 | en cours : W1 à W4 faits |
+| W | Branchement du prototype sur l'API, écran par écran : W1 connexion (premier compte admin, session reprise, déconnexion), accueil et sujets, notifications ; puis fils de l'équipe (W2), projets, tâches, personas, machines, consommation, comptes | RG_30_13, RG_25_01 (réunion), RG_21_01, RG_25_03, RG_25_08, RG_25_09, RG_33_07, RG_33_12, RG_37_57 | en cours : W1 à W5 faits |
 
 Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTasks()`) sont branchés par S2 sur les tables `lots` et `tasks`.
 
@@ -51,6 +51,15 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 - **Fusion en attente** : sans machine qui a git, la fusion attend ; elle repart à la connexion d'un runner, y compris si la machine qui la faisait a disparu.
 - **Dépôts locaux** : `STT_ALLOW_FILE_REPOS=1` accepte `file:///…` pour les tests et le poste unique (serveur embarqué, lot D).
 - **Protocole v2** : un runner v1 est refusé avec la consigne de se mettre à jour.
+
+## Décisions prises en W5
+
+- **Écrans Utilisateurs et accès, et Mon compte, branchés.** L'admin voit les comptes du serveur (rôle, méthode de connexion, machines, dernière connexion, sessions ouvertes, état) et les invitations en attente ; il change un rôle, suspend, réactive, génère un lien de réinitialisation, ferme les sessions d'un compte, invite, relance ou révoque une invitation.
+- **Invitations et liens de réinitialisation** (RG_29_04, RG_29_05, ajouts au serveur, migration 8) : liens à usage unique valables 72 h, dont le serveur ne garde que le condensat ; le lien n'est montré qu'une fois, à sa création (« Relancer » en crée un autre et rend l'ancien inutilisable). Sans SMTP, l'admin le transmet lui-même. Le lien (`#invitation/<jeton>`, `#reinitialisation/<jeton>`) est retiré de l'adresse dès l'ouverture ; la page dit pour qui il est. Un admin déjà connecté qui l'ouvre peut revenir au cockpit sans être déconnecté ; accepter une invitation ouvre la session du nouveau compte.
+- **Droits** (RG_28_16) : le serveur valide rôle et état, refuse qu'on retire ses propres droits et garde un admin actif. Suspendre ferme les sessions et les événements en direct du compte, qui revient aussitôt à l'écran de connexion ; changer le rôle ferme ses événements en direct, la page se reconnecte et relit tout avec ses nouveaux droits.
+- **Mot de passe** : 12 caractères au minimum côté serveur aussi (RG_29_02, il en demandait 10). Changer le sien ferme ses autres sessions ; « Fermer mes autres sessions » le fait à la demande (RG_29_14).
+- **Mon compte** : nom enregistré sur le serveur ; l'e-mail, identifiant de connexion, n'y change pas, et le prototype n'a pas d'équivalent serveur au nom d'utilisateur. Avatar, couleur et préférences d'affichage restent propres au navigateur. L'activité (six mois) vient du serveur, sans l'historique simulé de la démo ; le temps humain, que le serveur ne mesure pas, n'est pas montré.
+- **Pas encore** : SSO Google et GitHub, inscriptions libres, délai après des échecs de connexion (RG_29_03), journal d'audit (RG_28_10). La carte Authentification le dit en mode serveur.
 
 ## Décisions prises en W4
 

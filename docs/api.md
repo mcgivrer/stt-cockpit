@@ -9,7 +9,16 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 | GET | `/info` | public | nom, version, protocole, `setup_required` ; `lan` : `{port, urls, fingerprint}` quand l'écoute réseau local tourne, sinon null |
 | POST | `/setup` | public, une fois | premier compte (admin) |
 | POST | `/auth/login`, `/auth/logout` · GET `/auth/me` | — | session |
-| GET, POST · PATCH `/users/:id` | `/users` | admin | comptes, rôles (`user`, `superviseur`, `admin`), statut |
+| PATCH | `/auth/me` | connecté | `{name}` : son nom |
+| POST | `/auth/password` | connecté | `{current, password}` : nouveau mot de passe (12 caractères au moins, RG_29_02) ; ses autres sessions sont fermées (`closed`) |
+| POST | `/auth/sessions/close-others` | connecté | ferme ses autres sessions (RG_29_14) ; `closed` |
+| GET · POST | `/users` | admin | comptes : `role`, `status` (`actif`, `suspendu`), `last_login_at`, `has_password`, `sessions` (ouvertes) ; création directe avec mot de passe |
+| PATCH | `/users/:id` | admin | `{role?, status?}` ; personne ne retire ses propres droits, et le cockpit garde un admin actif (RG_28_16). Suspendre ferme les sessions et les événements en direct du compte (code 4401) ; changer le rôle ferme ses événements en direct (code 4000) : la page se reconnecte avec ses nouveaux droits |
+| POST | `/users/:id/sessions/revoke` | admin | ferme les sessions d'un autre compte (RG_29_14) |
+| POST | `/users/:id/reset-link` | admin | lien de réinitialisation du mot de passe (RG_29_05) : `token` (`sttr_…`), montré une seule fois, valable 72 h, à usage unique |
+| GET · POST | `/invitations` | admin | invitations en attente ; `{email, role}` : nouvelle invitation (RG_29_04), `token` (`stti_…`) montré une seule fois, 72 h, à usage unique ; elle remplace celle qui attendait pour le même e-mail |
+| POST · DELETE | `/invitations/:id/renew` · `/invitations/:id` | admin | relance (nouveau lien, l'ancien ne sert plus) ; révocation |
+| GET · POST | `/links/:token` | public | ce qu'ouvre un lien (`kind` : `invitation` ou `reinit`, `email`, `role`, `name`, `expires_at`) ; son usage : invitation `{name, password}` → compte créé et session ouverte (`token`, `user`) ; réinitialisation `{password}` → nouveau mot de passe, toutes les sessions du compte fermées. 404 lien inconnu, 410 `used_link` ou `expired_link` |
 | GET | `/users/directory` | superviseur, admin | annuaire des comptes actifs (`id`, `name`, `role`, sans e-mail) : pour choisir les membres et le superviseur d'un projet |
 
 ## Personas et machines
@@ -87,6 +96,7 @@ Une branche absente du clone le fait relire une fois (une tâche vient peut-êtr
 | GET, POST | `/threads/:id/messages` | lecture ; envoi (`@nom`, `@nom!effort`, ou `!effort` seul pour les personas visées sans effort propre, retiré du prompt) ; sans mention, la persona du fil répond, ou la cheffe de projet dans la réunion (RG_30_13) ; refusé (409) dans un projet archivé |
 | GET · POST `/runs/:id/cancel` | `/runs/:id` | détail et événements d'une exécution, annulation |
 | GET | `/usage?days=` | consommation agrégée (superviseur, admin) |
+| GET | `/usage/me/days?since=&tz=` | activité du compte par jour local (`tz` : décalage du navigateur en minutes, comme `getTimezoneOffset`) : `days` → `{p, t, m}` (prompts, tokens, temps machine), six mois au plus |
 | GET | `/usage/me?since=` | consommation du compte connecté depuis `since` (ms ; 24 h par défaut, un an au plus) : `runs`, `tokens`, `machine_ms`, `cost_usd` |
 | POST | `/messages/:id/cards/:n` | `{action}` : répond à la carte `n` du message par son action de rang `action` (lot S4, RG_34_08) ; 409 `answered` si la carte a déjà sa réponse, 400 pour une action qui ne fait que naviguer |
 

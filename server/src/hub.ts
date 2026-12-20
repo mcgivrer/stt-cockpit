@@ -18,6 +18,8 @@ export interface ClientConn {
   socket: WebSocket;
   userId: string;
   role: string;
+  /** Condensat du jeton de session de la connexion : pour fermer les autres sessions d'un compte et garder celle-ci. */
+  tokenHash?: string;
 }
 
 // Registre des connexions : runners (une par machine) et clients (navigateur, appli Tauri).
@@ -48,6 +50,19 @@ export class Hub {
     const data = JSON.stringify(ev);
     const to = new Set(userIds);
     for (const c of this.clients) if (c.socket.readyState === 1 && to.has(c.userId)) c.socket.send(data);
+  }
+
+  /** Ferme les événements en direct d'un compte (suspension, sessions fermées, droits changés), sauf ceux d'une session. */
+  closeUser(userId: string, code: number, reason: string, keepTokenHash: string | null = null): void {
+    for (const c of [...this.clients]) {
+      if (c.userId !== userId || (keepTokenHash && c.tokenHash === keepTokenHash)) continue;
+      this.clients.delete(c);
+      try {
+        c.socket.close(code, reason);
+      } catch {
+        /* déjà fermée */
+      }
+    }
   }
 
   isOnline(uuid: string): boolean {

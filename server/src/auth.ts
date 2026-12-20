@@ -34,7 +34,8 @@ export async function verifyPassword(pw: string, stored: string | null): Promise
 
 // Règle minimale ; le cockpit affiche une jauge de robustesse côté interface.
 export function passwordProblem(pw: string): string | null {
-  if (pw.length < 10) return 'Le mot de passe doit contenir au moins 10 caractères.';
+  // RG_29_02 : 12 caractères au minimum.
+  if (pw.length < 12) return 'Le mot de passe doit contenir au moins 12 caractères.';
   if (!/[a-z]/.test(pw) || !/[A-Z0-9]/.test(pw)) return 'Mélange minuscules et majuscules ou chiffres.';
   return null;
 }
@@ -67,12 +68,18 @@ export class Auth {
     // Même coût de calcul que l'utilisateur existe ou non, pour ne pas révéler les comptes.
     const ok = await verifyPassword(password, row?.password_hash ?? 'scrypt$AAAAAAAAAAAAAAAAAAAAAA==$' + 'A'.repeat(86) + '==');
     if (!row || !ok || row.status !== 'actif') return null;
+    return { token: this.openSession(row.id), user: { id: row.id, email: row.email, name: row.name, role: row.role, status: row.status } };
+  }
+
+  /** Nouvelle session pour un compte (connexion, ou compte tout juste créé par une invitation) ; note la dernière connexion. */
+  openSession(userId: string): string {
     const token = newToken('stts');
     const t = now();
     this.db
       .prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?,?,?,?)')
-      .run(sha256(token), row.id, t, t + this.sessionHours * 3600_000);
-    return { token, user: { id: row.id, email: row.email, name: row.name, role: row.role, status: row.status } };
+      .run(sha256(token), userId, t, t + this.sessionHours * 3600_000);
+    this.db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(t, userId);
+    return token;
   }
 
   logout(token: string): void {

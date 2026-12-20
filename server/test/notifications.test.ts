@@ -319,8 +319,8 @@ describe('lot S4 : notifications et cartes', () => {
     app.db.prepare('UPDATE notifications SET created_at = created_at - ? WHERE user_id = ? AND title IN (?, ?)').run(31 * 86_400_000, uid.eve, 'Essai 229', 'Essai 228');
     assert.equal(app.notifications.purge(), 2);
     assert.equal((await notes('eve')).unread, 198);
-    // Un compte désactivé ne reçoit plus rien.
-    await api(`/api/v1/users/${uid.eve}`, { method: 'PATCH', token: tok.admin, body: { status: 'desactive' } });
+    // Un compte suspendu ne reçoit plus rien.
+    await api(`/api/v1/users/${uid.eve}`, { method: 'PATCH', token: tok.admin, body: { status: 'suspendu' } });
     assert.deepEqual(app.notifications.notify([uid.eve], { kind: 'essai', level: 'info', title: 'Après', link: { screen: 'accueil' } }), []);
   });
 });

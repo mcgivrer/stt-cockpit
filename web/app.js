@@ -411,12 +411,12 @@ function toast(text, kind = '') { const t = { id: Math.random(), text, kind }; t
    navigateur sauf les préférences d'affichage. Les écrans pas encore branchés montrent un panneau d'attente plutôt que
    les données de la démo. Hors serveur, rien ne change : c'est la démo du prototype. */
 const SRVX = window.STTServer || null;
-const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
+const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', link: null, tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
 /** État des fils (W2) : fils connus par id, id par clé du prototype, exécutions en cours, projets chargés, consommation, fichiers lus. */
 function srvThreadState() { return { threads: {}, keys: {}, runs: {}, loaded: {}, asked: {}, msgs: {}, usage: null, files: {}, repo: {}, dir: null }; }
 const SRV_UI = 'stt-cockpit-serveur-v1';
 /** Écrans branchés sur le serveur ; les autres attendent la suite du lot W. */
-const SRV_WIRED = ['accueil', 'equipe', 'taches', 'projets', 'projet'];
+const SRV_WIRED = ['accueil', 'equipe', 'taches', 'projets', 'projet', 'acces', 'compte'];
 const SRV_TASK = { 'a-faire': 'a-faire', prete: 'a-faire', 'en-cours': 'en-cours', 'en-revue': 'revue', terminee: 'fait', bloquee: 'bloquee', echec: 'echec', annulee: 'annule' };
 /** État de la demande de fusion d'une tâche (S3), pour le kanban et sa fiche. */
 const SRV_MERGE = { ouverte: ['revue ouverte', 'warn'], 'revue-approuvee': ['relue, à valider', 'warn'], 'revue-validee': ['revue validée, fusion attendue', 'warn'],
@@ -431,7 +431,9 @@ function srvSaveUi() {
   try {
     const saved = srvSaved(), me = me_();
     const prefs = Object.assign({}, saved.prefs || {}, me ? { [me.id]: me.prefs } : {});
-    localStorage.setItem(SRV_UI, JSON.stringify({ ui: store.ui, prefs }));
+    // Avatar et couleur des initiales : propres à ce navigateur, comme les préférences.
+    const looks = Object.assign({}, saved.looks || {}, me ? { [me.id]: { avatar: me.avatar, grad: me.grad } } : {});
+    localStorage.setItem(SRV_UI, JSON.stringify({ ui: store.ui, prefs, looks }));
   } catch (e) { /* stockage indisponible */ }
 }
 /** Données vides du mode serveur : rien de la démo, sauf les personas du pack pour l'écran de connexion. */
@@ -452,12 +454,14 @@ function srvReset() {
 
 // ---- correspondances serveur -> prototype ----
 function srvUser(x, i = 0) {
-  const prev = store.users.find(u => u.id === x.id);
+  const prev = store.users.find(u => u.id === x.id), look = srvSaved().looks?.[x.id];
   const [first, ...rest] = String(x.name || x.email || '?').split(' ');
   return Object.assign(prev || {}, {
     id: x.id, name: x.name, first, last: rest.join(' '), email: x.email || prev?.email || '', username: String(x.email || x.name).split('@')[0].toLowerCase(),
-    role: x.role, status: !x.status || x.status === 'actif' ? 'actif' : 'suspendu', methods: ['mdp'], seen: prev?.seen || '—',
-    grad: prev?.grad || GRAD[i % GRAD.length], prefs: prev?.prefs || srvSaved().prefs?.[x.id] || defPrefs(), avatar: prev?.avatar || { kind: 'initiales' },
+    role: x.role, status: !x.status || x.status === 'actif' ? 'actif' : 'suspendu',
+    methods: x.has_password === false ? [] : ['mdp'], seen: 'last_login_at' in x ? (x.last_login_at ? relTime(x.last_login_at) : 'jamais') : prev?.seen || '—',
+    sessions: x.sessions ?? prev?.sessions ?? 0, created: x.created_at || prev?.created,
+    grad: prev?.grad || look?.grad || GRAD[i % GRAD.length], prefs: prev?.prefs || srvSaved().prefs?.[x.id] || defPrefs(), avatar: prev?.avatar || look?.avatar || { kind: 'initiales' },
   });
 }
 function srvProject(x) {
@@ -547,6 +551,26 @@ async function srvLogin(email, password) {
   SRVX.connect();
   toast(`Bienvenue, ${r.user.name.split(' ')[0]}.`);
   if (!SRV_WIRED.includes(location.hash.slice(1))) location.hash = 'accueil';
+}
+/**
+ * Lien d'invitation ou de réinitialisation (`#invitation/<jeton>`, `#reinitialisation/<jeton>`) : retiré de l'adresse
+ * aussitôt, pour qu'il ne reste ni dans l'historique ni à l'écran, puis montré par l'écran de connexion.
+ */
+function srvTakeLink() {
+  const m = /^#(invitation|reinitialisation)\/(stt[ir]_[\w-]{20,})$/.exec(location.hash);
+  if (!m || !SRV.on) return false;
+  SRV.link = { kind: m[1] === 'invitation' ? 'invitation' : 'reinit', token: m[2] };
+  history.replaceState(null, '', location.pathname + location.search + (store.session ? '#accueil' : ''));
+  return true;
+}
+/** Session ouverte par le serveur pour un compte tout juste créé (invitation acceptée) : elle remplace la session en cours. */
+async function srvAdopt(token) {
+  SRVX.disconnect();
+  srvReset();
+  SRVX.setToken(token);
+  await srvHydrate();
+  SRVX.connect();
+  location.hash = 'accueil';
 }
 async function srvSetup(f) {
   await SRVX.api('/setup', { body: { email: f.email, name: f.name, password: f.pwd }, anonymous: true });
@@ -1309,7 +1333,7 @@ async function executePlan(plan) {
 const app = createApp({
   setup() {
     const route = ref((location.hash || '').slice(1) || 'accueil');
-    addEventListener('hashchange', () => { route.value = location.hash.slice(1) || 'accueil'; drawer.value = false; });
+    addEventListener('hashchange', () => { if (srvTakeLink()) return; route.value = location.hash.slice(1) || 'accueil'; drawer.value = false; });
     const go = r => { if (location.hash.slice(1) !== r) location.hash = r; else route.value = r; };
     const drawer = ref(false), userMenu = ref(false), dialog = ref(null);
     const me = computed(() => store.users.find(u => u.id === store.session));
@@ -1530,7 +1554,7 @@ const app = createApp({
     return { palette, paletteKey, paletteGroups, shown, openPalette, closePalette, runCmd, paletteKeyDown, UI_MODES, modeOpen, uiMode, modeTitle, toggleModes, setUiMode, modeKey, uiTheme, pwa, installApp, applyUpdate, installHelp, aboutOpen, runnerCard, screenCode, mySujets, notifOpen, nTab, unreadN, shownNotifs, readAll, openNotif, projLabel, relTime, projs, curProj, projName, needsProj, setProject, openTasks, lot, lateMachines, store, route, go, drawer, userMenu, dialog, me, isAdmin, view, view0, crumbs, meter, logout, switchTo, resetDemo, toasts, ai, SVG, LOGO, fmtTok, fmtDur, active, SRV };
   },
   template: `
-<login-screen v-if="!me"/>
+<login-screen v-if="!me || (SRV.on && SRV.link)"/>
 <div v-else class="app">
   <aside class="side" :class="{open: drawer}" aria-label="Navigation">
     <div class="brand"><span v-html="LOGO"></span><div><b>STT Cockpit</b><small>Projet STT</small></div></div>
@@ -1556,7 +1580,7 @@ const app = createApp({
       <b>Serveur</b>
       <span class="mono">{{ SRV.info.name }} {{ SRV.info.version }}</span>
       <span class="srv-live" :class="SRV.live"><span class="dot"></span>{{ SRV.live==='en-ligne' ? 'en direct' : SRV.live==='reconnexion' ? 'reconnexion…' : SRV.live==='connexion' ? 'connexion…' : 'hors connexion' }}</span>
-      <span class="help" style="margin:0">Branchés : connexion, accueil, notifications, fils de l’équipe, tâches, projets. Les autres écrans suivent dans le lot W.</span>
+      <span class="help" style="margin:0">Branchés : connexion, accueil, notifications, fils de l’équipe, tâches, projets, comptes. Les autres écrans suivent dans le lot W.</span>
     </div>
     <div v-else class="foot">
       <b>Prototype</b>
@@ -1729,6 +1753,31 @@ app.component('login-screen', {
     const setup = reactive({ name: '', email: '', pwd: '', pwd2: '' }), setupErr = ref('');
     const setupStrength = computed(() => pwdStrength(setup.pwd, [setup.email.split('@')[0], ...setup.name.split(' ')]));
     if (SRV.on && SRV.info?.setup_required) mode.value = 'setup';
+    // Lien d'invitation ou de réinitialisation (RG_29_04, RG_29_05) : ce qu'il ouvre est lu sur le serveur.
+    const lk = reactive({ info: null, err: '', name: '', pwd: '', pwd2: '', ferr: '' });
+    const lkStrength = computed(() => pwdStrength(lk.pwd, [lk.info?.email?.split('@')[0] || '', ...lk.name.split(' ')]));
+    watch(() => SRV.link, async l => {
+      Object.assign(lk, { info: null, err: '', name: '', pwd: '', pwd2: '', ferr: '' });
+      if (!l) return;
+      mode.value = 'lien';
+      try { lk.info = (await SRVX.api(`/links/${l.token}`, { anonymous: true })).link; }
+      catch (x) { lk.err = x.message; }
+    }, { immediate: true });
+    function leaveLink() { SRV.link = null; mode.value = 'login'; }
+    async function submitLink() {
+      lk.ferr = '';
+      const inv = lk.info.kind === 'invitation';
+      if (inv && (lk.name.trim().length < 2 || lk.name.trim().length > 80)) return (lk.ferr = 'Nom : 2 à 80 caractères.');
+      if (lk.pwd.length < 12 || lkStrength.value.grade < 2) return (lk.ferr = 'Mot de passe : 12 caractères au moins, niveau « Moyen » ou mieux.');
+      if (lk.pwd2 !== lk.pwd) return (lk.ferr = 'Les deux mots de passe diffèrent.');
+      busy.value = true;
+      try {
+        const r = await SRVX.api(`/links/${SRV.link.token}`, { body: inv ? { name: lk.name.trim(), password: lk.pwd } : { password: lk.pwd }, anonymous: true });
+        SRV.link = null;
+        if (inv) { await srvAdopt(r.token); toast(`Bienvenue, ${r.user.name.split(' ')[0]}. Ton compte est créé.`, 'good'); }
+        else { email.value = lk.info.email; mode.value = 'login'; toast('Mot de passe changé : connecte-toi avec le nouveau.', 'good'); }
+      } catch (x) { lk.ferr = x.message; } finally { busy.value = false; }
+    }
     async function submitSetup() {
       setupErr.value = '';
       const e = setup.email.trim().toLowerCase(), n = setup.name.trim().replace(/\s+/g, ' ');
@@ -1794,7 +1843,8 @@ app.component('login-screen', {
       catch (e) { /* sans WebGL : le fond dégradé reste */ }
     });
     onBeforeUnmount(() => { gone = true; planet?.dispose(); });
-    return { pwa, installApp, sky, store, email, pwd, err, submit, sso, enter, crew, LOGO, SVG, mode, reg, regErr, register, done, ssoRegister, strength, GRADES, SRV, busy, host, setup, setupErr, setupStrength, submitSetup };
+    return { pwa, installApp, sky, store, email, pwd, err, submit, sso, enter, crew, LOGO, SVG, mode, reg, regErr, register, done, ssoRegister, strength, GRADES, SRV, busy, host, setup, setupErr, setupStrength, submitSetup,
+      lk, lkStrength, leaveLink, submitLink, me: computed(() => me_()) };
   },
   template: `<div class="login">
   <section class="hero">
@@ -1824,6 +1874,26 @@ app.component('login-screen', {
       </div>
       <div v-if="!SRV.on" class="between" style="border-top:1px solid var(--border);padding-top:14px"><span class="muted">Pas encore de compte ?</span><button type="button" class="btn" @click="mode='register'">S’enregistrer</button></div>
       <button v-if="pwa.manifest && !pwa.standalone" type="button" class="btn ghost sm install-link" @click="installApp"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.install"></svg>Installer l’application</button>
+    </form>
+    <form v-else-if="mode==='lien'" class="form" @submit.prevent="submitLink" novalidate>
+      <template v-if="lk.err"><h2>Lien inutilisable</h2><p class="help warn" role="alert" style="margin:0">{{ lk.err }}</p></template>
+      <p v-else-if="!lk.info" class="help" style="margin:0">Lecture du lien…</p>
+      <template v-else-if="lk.info.kind==='invitation'">
+        <h2>Créer ton compte</h2>
+        <p class="help" style="margin:-6px 0 0">Invitation pour <b>{{ lk.info.email }}</b>, rôle {{ ROLES[lk.info.role] }}. Lien valable jusqu’au {{ new Date(lk.info.expires_at).toLocaleString('fr-FR', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit'}) }}, à usage unique.</p>
+        <div><label class="label" for="lk-name">Nom complet</label><input id="lk-name" class="input" v-model="lk.name" autocomplete="name"></div>
+      </template>
+      <template v-else>
+        <h2>Nouveau mot de passe</h2>
+        <p class="help" style="margin:-6px 0 0">Pour {{ lk.info.name }} (<b>{{ lk.info.email }}</b>). Tes sessions ouvertes seront fermées.</p>
+      </template>
+      <template v-if="lk.info">
+        <div><label class="label" for="lk-pwd">Mot de passe</label><input id="lk-pwd" class="input" type="password" v-model="lk.pwd" autocomplete="new-password"><pwd-meter :s="lkStrength"/></div>
+        <div><label class="label" for="lk-pwd2">Confirmation</label><input id="lk-pwd2" class="input" type="password" v-model="lk.pwd2" autocomplete="new-password"></div>
+        <div v-if="lk.ferr" class="err" role="alert" style="margin:0">{{ lk.ferr }}</div>
+        <button class="btn primary" type="submit" :disabled="busy">{{ lk.info.kind==='invitation' ? 'Créer mon compte' : 'Changer le mot de passe' }}</button>
+      </template>
+      <div class="between" style="border-top:1px solid var(--border);padding-top:14px"><span class="muted">{{ me ? 'Connecté en tant que ' + me.name + '.' : 'Déjà un compte ?' }}</span><button type="button" class="btn ghost" @click="leaveLink">{{ me ? 'Revenir au cockpit' : 'Se connecter' }}</button></div>
     </form>
     <form v-else-if="mode==='setup'" class="form" @submit.prevent="submitSetup" novalidate>
       <h2>Premier démarrage</h2>
@@ -2038,7 +2108,7 @@ app.component('srv-pending', {
   template: `<div class="srv-wait">
   <h1 class="h1">{{ name }}</h1>
   <div class="card pad">
-    <p class="t2" style="margin:0">Cet écran n’est pas encore branché sur le serveur. Le lot W branche l’interface écran par écran : la connexion, l’accueil, les notifications, les fils de l’équipe, les tâches et les projets sont faits ; viennent ensuite les comptes, les personas, les machines et le reste. D’ici là, la démo du prototype, ouverte hors serveur, le montre avec des données fictives.</p>
+    <p class="t2" style="margin:0">Cet écran n’est pas encore branché sur le serveur. Le lot W branche l’interface écran par écran : la connexion, l’accueil, les notifications, les fils de l’équipe, les tâches, les projets et les comptes sont faits ; viennent ensuite les machines, les personas et la consommation. D’ici là, la démo du prototype, ouverte hors serveur, le montre avec des données fictives.</p>
     <p style="margin:14px 0 0"><a class="btn" href="#accueil">Revenir à l’accueil</a></p>
   </div>
 </div>`,
@@ -2999,11 +3069,37 @@ app.component('machines-view', {
 /* ---------- utilisateurs et accès ---------- */
 app.component('access-view', {
   setup() {
-    const inv = reactive({ email: '', role: 'user' }), invErr = ref(''), modal = ref(null), dialog = ref(null), newDomain = ref(''), newOrg = ref('');
-    const admins = computed(() => store.users.filter(u => u.role === 'admin' && u.status === 'actif'));
-    const owned = id => store.machines.filter(m => m.owner === id).length;
+    const inv = reactive({ email: '', role: 'user' }), invErr = ref(''), modal = ref(null), dialog = ref(null), newDomain = ref(''), newOrg = ref(''), menu = ref(null);
+    // Mode serveur : comptes et invitations du serveur ; les gestes passent par l'API (RG_28_09, RG_28_16, RG_29_04, RG_29_05).
+    const accounts = ref([]), invites = ref([]);
+    async function srvLoad() {
+      try {
+        const [u, i] = await Promise.all([SRVX.api('/users'), SRVX.api('/invitations')]);
+        u.users.forEach((x, k) => srvUpsert(store.users, srvUser(x, k)));
+        accounts.value = u.users.map(x => x.id);
+        invites.value = i.invitations;
+      } catch (e) { toast(e.message, 'bad'); }
+    }
+    if (SRV.on) srvLoad();
+    const nameOf = e => e.split('@')[0].split(/[._-]/).map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(' ');
+    const rows = computed(() => (!SRV.on ? store.users : accounts.value.map(id => store.users.find(u => u.id === id)).filter(Boolean)
+      .concat(invites.value.map((x, k) => ({ id: x.id, srvInv: true, name: nameOf(x.email), first: nameOf(x.email), email: x.email, role: x.role, status: 'invite', methods: [], seen: '—', expires: x.expires_at, grad: GRAD[k % GRAD.length], avatar: { kind: 'initiales' } })))));
+    const admins = computed(() => rows.value.filter(u => u.role === 'admin' && u.status === 'actif'));
+    const owned = id => (SRV.on ? SRV.machines.filter(m => m.owner_id === id).length : store.machines.filter(m => m.owner === id).length);
     const METH = { google: 'Google', github: 'GitHub', mdp: 'Mot de passe' };
+    const linkUrl = (kind, token) => `${location.origin}${location.pathname}#${kind}/${token}`;
+    async function srvPatch(u, body, ok) {
+      const r = await srvTry(() => SRVX.api(`/users/${u.id}`, { method: 'PATCH', body }), ok);
+      if (r) srvUpsert(store.users, srvUser(r.user));
+      return r;
+    }
     function setRole(u, r) {
+      if (SRV.on) {
+        const sup = store.projects.filter(p => p.owner === u.id && p.status === 'actif');
+        return srvPatch(u, { role: r }, `${u.name} est maintenant ${ROLES[r].toLowerCase()}.`).then(x => {
+          if (x && r === 'user' && sup.length) toast(`${u.name} supervise encore ${sup.length} projet(s) : un admin doit en réattribuer la supervision.`, 'warn');
+        });
+      }
       if (u.role === 'admin' && r !== 'admin' && admins.value.length < 2) { toast('Il faut garder au moins un admin actif.', 'bad'); return; }
       const owned = store.projects.filter(p => p.owner === u.id && p.status === 'actif');
       u.role = r; toast(`${u.name} est maintenant ${ROLES[r].toLowerCase()}.`);
@@ -3012,19 +3108,48 @@ app.component('access-view', {
     function suspend(u) {
       if (u.id === store.session) return toast('Tu ne peux pas suspendre ton propre compte.', 'bad');
       if (u.role === 'admin' && admins.value.length < 2) return toast('Il faut garder au moins un admin actif.', 'bad');
-      dialog.value = { title: `Suspendre ${u.name}`, text: 'Ses sessions sont fermées et ses connexions refusées. Ses fils et ses machines restent en place.', ok: 'Suspendre', danger: true, run: () => { u.status = 'suspendu'; toast(`${u.name} suspendu.`); } };
+      dialog.value = { title: `Suspendre ${u.name}`, text: 'Ses sessions sont fermées et ses connexions refusées. Ses fils et ses machines restent en place.', ok: 'Suspendre', danger: true,
+        run: () => { if (SRV.on) return srvPatch(u, { status: 'suspendu' }, `${u.name} suspendu.`); u.status = 'suspendu'; toast(`${u.name} suspendu.`); } };
     }
-    function invite() {
+    function reactivate(u) { if (SRV.on) return srvPatch(u, { status: 'actif' }, `${u.name} réactivé.`); u.status = 'actif'; }
+    async function resetLink(u) {
+      menu.value = null;
+      const r = await srvTry(() => SRVX.api(`/users/${u.id}/reset-link`, { body: {} }));
+      if (r) modal.value = { kind: 'reinit', email: u.email, name: u.name, link: linkUrl('reinitialisation', r.token) };
+    }
+    async function revokeSessions(u) {
+      menu.value = null;
+      const r = await srvTry(() => SRVX.api(`/users/${u.id}/sessions/revoke`, { body: {} }));
+      if (r) { toast(r.closed ? `${r.closed} session${r.closed > 1 ? 's' : ''} de ${u.name} fermée${r.closed > 1 ? 's' : ''}.` : `${u.name} n’avait pas de session ouverte.`); srvLoad(); }
+    }
+    function revokeInvite(u) {
+      dialog.value = { title: `Révoquer l’invitation de ${u.email}`, text: 'Le lien ne sert plus. Tu pourras inviter cette adresse à nouveau.', ok: 'Révoquer', danger: true,
+        run: async () => { if (await srvTry(() => SRVX.api(`/invitations/${u.id}`, { method: 'DELETE' }), 'Invitation révoquée.')) srvLoad(); } };
+    }
+    async function invite() {
       invErr.value = '';
       const e = inv.email.trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) || e.length > 254) return (invErr.value = 'Adresse e-mail invalide.');
       if (store.users.some(u => u.email === e)) return (invErr.value = 'Un compte existe déjà avec cette adresse.');
+      if (SRV.on) {
+        try {
+          const r = await SRVX.api('/invitations', { body: { email: e, role: inv.role } });
+          inv.email = ''; modal.value = { kind: 'invitation', email: e, link: linkUrl('invitation', r.token) }; srvLoad();
+        } catch (x) { invErr.value = x.message; }
+        return;
+      }
       const name = e.split('@')[0].split(/[._-]/).map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(' ');
       const nm = name.split(' ');
       const u = { id: 'u-' + hex(4), username: e.split('@')[0], first: nm[0], last: nm.slice(1).join(' '), prefs: defPrefs(), avatar: { kind: 'initiales' }, name, email: e, role: inv.role, methods: [], status: 'invite', seen: '—', grad: GRAD[store.users.length % GRAD.length], expires: Date.now() + 72 * 3600e3, link: `https://cockpit.exemple.fr/invitation/${hex(16)}` };
       store.users.push(u); inv.email = ''; modal.value = u;
     }
-    function resend(u) { u.expires = Date.now() + 72 * 3600e3; u.link = `https://cockpit.exemple.fr/invitation/${hex(16)}`; modal.value = u; }
+    async function resend(u) {
+      if (SRV.on) {
+        const r = await srvTry(() => SRVX.api(`/invitations/${u.id}/renew`, { body: {} }));
+        if (r) { modal.value = { kind: 'invitation', email: u.email, link: linkUrl('invitation', r.token) }; srvLoad(); }
+        return;
+      }
+      u.expires = Date.now() + 72 * 3600e3; u.link = `https://cockpit.exemple.fr/invitation/${hex(16)}`; modal.value = u; }
     function approve(u) { u.status = 'actif'; u.seen = '—'; toast(`Inscription de ${u.name} validée.`, 'good'); }
     function reject(u) { dialog.value = { title: `Refuser ${u.name}`, text: 'La demande est supprimée. La personne pourra s’enregistrer à nouveau.', ok: 'Refuser', danger: true, run: () => { store.users.splice(store.users.indexOf(u), 1); toast('Demande refusée.'); } }; }
     function accept(u) { u.status = 'actif'; u.methods = ['mdp']; u.seen = 'à l’instant'; delete u.link; toast(`${u.name} a accepté l’invitation.`, 'good'); }
@@ -3040,27 +3165,30 @@ app.component('access-view', {
     }
     function addDomain() { const v = newDomain.value.trim().toLowerCase(); if (/^[a-z0-9.-]+\.[a-z]{2,}$/.test(v) && !store.auth.google.domains.includes(v)) store.auth.google.domains.push(v); else if (v) toast('Domaine invalide.', 'bad'); newDomain.value = ''; }
     function addOrg() { const v = newOrg.value.trim(); if (/^[A-Za-z0-9-]{1,39}$/.test(v) && !store.auth.github.orgs.includes(v)) store.auth.github.orgs.push(v); else if (v) toast('Organisation invalide.', 'bad'); newOrg.value = ''; }
-    return { store, inv, invErr, modal, dialog, newDomain, newOrg, admins, owned, METH, setRole, suspend, invite, resend, accept, approve, reject, left, toggle, addDomain, addOrg, copy, SVG };
+    return { store, inv, invErr, modal, dialog, newDomain, newOrg, admins, owned, METH, setRole, suspend, invite, resend, accept, approve, reject, left, toggle, addDomain, addOrg, copy, SVG,
+      SRV, rows, menu, reactivate, resetLink, revokeSessions, revokeInvite };
   },
-  template: `<div>
-  <div><h1 class="h1">Utilisateurs et accès</h1><p class="sub">{{ store.users.length }} comptes · {{ admins.length }} admin{{ admins.length>1?'s':'' }} · {{ store.users.filter(u=>u.status==='invite').length }} invitation(s) · {{ store.users.filter(u=>u.status==='demande').length }} demande(s) d’inscription</p></div>
+  template: `<div @click="menu=null">
+  <div><h1 class="h1">Utilisateurs et accès</h1><p class="sub">{{ rows.filter(u=>!u.srvInv).length }} comptes · {{ admins.length }} admin{{ admins.length>1?'s':'' }} · {{ rows.filter(u=>u.status==='invite').length }} invitation(s)<template v-if="!SRV.on"> · {{ store.users.filter(u=>u.status==='demande').length }} demande(s) d’inscription</template></p></div>
   <div class="cols" style="margin-top:16px">
     <div style="display:grid;gap:16px">
-      <div class="card scroll">
+      <div class="card scroll" :class="{'menu-open': menu}">
         <table class="t stack">
           <thead><tr><th>Utilisateur</th><th>Rôle</th><th>Connexion</th><th>Machines</th><th>Dernière connexion</th><th>État</th></tr></thead>
-          <tbody><tr v-for="u in store.users" :key="u.id">
+          <tbody><tr v-for="u in rows" :key="u.id">
             <td class="lead"><div class="who"><user-av :u="u"/><div><b>{{ u.name }}<span v-if="u.id===store.session" class="muted" style="font-weight:500"> (toi)</span></b><small>{{ u.email }}</small></div></div></td>
-            <td><select class="input" style="width:auto;min-height:34px;font-size:14px" :value="u.role" @change="setRole(u, $event.target.value); $event.target.value=u.role" :aria-label="'Rôle de ' + u.name"><option value="admin">Admin</option><option value="superviseur">Superviseur</option><option value="user">Utilisateur</option></select></td>
+            <td><select class="input" style="width:auto;min-height:34px;font-size:14px" :value="u.role" :disabled="u.srvInv || (SRV.on && u.id===store.session)" :title="u.srvInv ? 'Rôle donné par l’invitation' : SRV.on && u.id===store.session ? 'Tu ne peux pas changer ton propre rôle' : ''" @change="setRole(u, $event.target.value); $event.target.value=u.role" :aria-label="'Rôle de ' + u.name"><option value="admin">Admin</option><option value="superviseur">Superviseur</option><option value="user">Utilisateur</option></select></td>
             <td><div class="row" style="gap:4px"><span v-for="m in u.methods" :key="m" class="badge">{{ METH[m] }}</span><span v-if="!u.methods.length" class="muted">—</span></div></td>
             <td class="mono">{{ owned(u.id) }}</td>
             <td class="t2 nowrap">{{ u.seen }}</td>
             <td><div class="row" style="gap:6px">
               <span class="badge" :class="u.status==='actif' ? 'good' : u.status==='invite' || u.status==='demande' ? 'warn' : 'bad'"><span class="dot"></span>{{ u.status==='actif' ? 'Actif' : u.status==='invite' ? 'Invité · ' + left(u) + ' h' : u.status==='demande' ? 'Demande d’inscription' : 'Suspendu' }}</span>
               <template v-if="u.status==='demande'"><button class="btn sm primary" @click="approve(u)">Valider</button><button class="btn sm ghost" @click="reject(u)">Refuser</button></template>
-              <button v-if="u.status==='actif'" class="btn sm ghost" @click="suspend(u)">Suspendre</button>
-              <button v-if="u.status==='suspendu'" class="btn sm" @click="u.status='actif'">Réactiver</button>
-              <template v-if="u.status==='invite'"><button class="btn sm" @click="resend(u)">Relancer</button><button class="btn sm ghost" @click="accept(u)" title="Simule l’acceptation">Simuler l’acceptation</button></template>
+              <button v-if="u.status==='actif' && !(SRV.on && u.id===store.session)" class="btn sm ghost" @click="suspend(u)">Suspendre</button>
+              <button v-if="u.status==='suspendu'" class="btn sm" @click="reactivate(u)">Réactiver</button>
+              <template v-if="u.status==='invite'"><button class="btn sm" @click="resend(u)">Relancer</button><button v-if="SRV.on" class="btn sm ghost" @click="revokeInvite(u)">Révoquer</button><button v-else class="btn sm ghost" @click="accept(u)" title="Simule l’acceptation">Simuler l’acceptation</button></template>
+              <div v-if="SRV.on && u.status==='actif' && u.id!==store.session" class="menu-wrap" @click.stop><button class="btn sm icon ghost" :aria-label="'Plus d’actions pour ' + u.name" @click="menu = menu===u.id ? null : u.id"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" v-html="SVG.dots"></svg></button>
+                <div v-if="menu===u.id" class="menu" role="menu"><button role="menuitem" @click="resetLink(u)">Lien de réinitialisation du mot de passe</button><button role="menuitem" :disabled="!u.sessions" @click="revokeSessions(u)">Fermer ses sessions{{ u.sessions ? ' (' + u.sessions + ')' : '' }}</button></div></div>
             </div></td>
           </tr></tbody>
         </table>
@@ -3073,7 +3201,14 @@ app.component('access-view', {
         <div class="help">Lien valable 72 heures. Utilisateur : travaille dans les projets où il est membre. Superviseur : crée, gère et archive ses projets. Admin : voit tout et configure le cockpit.</div>
       </form>
     </div>
-    <div class="card pad">
+    <div v-if="SRV.on" class="card pad">
+      <b>Authentification</b>
+      <div class="setting"><b style="font-weight:650">Connexion par mot de passe</b><div class="help" style="margin:2px 0 0">Seule méthode de ce serveur pour l’instant : 12 caractères au minimum, sessions de durée limitée.</div></div>
+      <div class="setting"><b style="font-weight:650">Création des comptes</b><div class="help" style="margin:2px 0 0">Sur invitation d’un admin uniquement : un lien à usage unique, valable 72 heures, que tu transmets toi-même.</div></div>
+      <div class="setting"><b style="font-weight:650">Mot de passe oublié</b><div class="help" style="margin:2px 0 0">Un admin génère un lien de réinitialisation depuis le menu du compte ; il ferme toutes les sessions du compte.</div></div>
+      <div class="setting"><b style="font-weight:650">SSO Google et GitHub, inscriptions libres</b><div class="help" style="margin:2px 0 0">Pas encore disponibles sur ce serveur.</div></div>
+    </div>
+    <div v-else class="card pad">
       <b>Authentification</b>
       <div class="setting"><label class="between nw"><span><b style="font-weight:650">Inscriptions</b><span class="help" style="display:block;margin:2px 0 0">Bouton « S’enregistrer » de la page de connexion</span></span>
         <select class="input" style="width:auto" v-model="store.auth.signup"><option value="validation">Sur validation d’un admin</option><option value="ouvert">Ouvertes (rôle Utilisateur)</option><option value="ferme">Fermées (invitation seule)</option></select></label></div>
@@ -3087,8 +3222,9 @@ app.component('access-view', {
       <div class="setting"><label class="between nw"><span><b style="font-weight:650">Durée des sessions</b><span class="help" style="display:block;margin:2px 0 0">Reconnexion demandée au-delà</span></span><select class="input" style="width:auto" v-model.number="store.auth.sessionHours"><option :value="8">8 h</option><option :value="12">12 h</option><option :value="24">24 h</option><option :value="168">7 jours</option></select></label></div>
     </div>
   </div>
-  <modal-box v-if="modal" title="Invitation créée" @close="modal=null">
-    <p class="t2" style="margin:0">Envoie ce lien à {{ modal.email }}. Il est valable 72 heures et ne sert qu’une fois.</p>
+  <modal-box v-if="modal" :title="modal.kind==='reinit' ? 'Lien de réinitialisation' : 'Invitation créée'" @close="modal=null">
+    <p v-if="modal.kind==='reinit'" class="t2" style="margin:0">Envoie ce lien à {{ modal.name }} ({{ modal.email }}). Il est valable 72 heures et ne sert qu’une fois ; à son usage, toutes ses sessions sont fermées. Tu ne le reverras pas : copie-le maintenant.</p>
+    <p v-else class="t2" style="margin:0">Envoie ce lien à {{ modal.email }}. Il est valable 72 heures et ne sert qu’une fois.<template v-if="SRV.on"> Tu ne le reverras pas : copie-le maintenant (« Relancer » en crée un autre).</template></p>
     <div class="codebox">{{ modal.link }}</div>
     <template #foot><button class="btn primary" @click="copy(modal.link)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" v-html="SVG.copy"></svg>Copier le lien</button></template>
   </modal-box>
@@ -4087,7 +4223,7 @@ function activityDays(u, weeks) {
     const d = new Date(start); d.setDate(start.getDate() + i);
     const k = dayKey(d), future = d > now;
     let v = { p: 0, h: 0, t: 0, m: 0 };
-    if (!future && k !== todayK) {
+    if (!SRV.on && !future && k !== todayK) {
       const r = rng(u.id + k), we = (d.getDay() + 6) % 7 >= 5, ramp = .5 + .5 * i / (weeks * 7);
       if (r() < (we ? .16 : .8)) { const x = (.3 + r() * r() * 1.8) * lvl * ramp; v = { p: Math.round(3 + x * 20), h: Math.round((15 + x * 160) * 60e3), t: 0, m: 0 }; v.t = Math.round(v.p * (6000 + r() * 9000)); v.m = Math.round(v.p * (25 + r() * 70) * 1000); }
     }
@@ -4126,9 +4262,23 @@ app.component('account-view', {
     const ferr = reactive({}), avTab = ref(me.value.avatar.kind), metric = ref('t'), heat = ref('p'), editing = ref(null), importBox = ref(false), importTxt = ref(''), importErr = ref('');
     const pw = reactive({ open: false, cur: '', n1: '', n2: '' }), pwErr = ref('');
     const loc = computed(() => LOCALE[me.value.prefs.lang] || 'fr-FR');
-    const dirty = computed(() => ['username', 'first', 'last', 'email'].some(k => f[k] !== me.value[k]));
+    const dirty = computed(() => (SRV.on ? ['first', 'last'] : ['username', 'first', 'last', 'email']).some(k => f[k] !== me.value[k]));
+    // Mode serveur : le nom est enregistré sur le serveur ; l'e-mail, identifiant de connexion, ne change pas ici.
+    async function srvSaveProfile() {
+      if (!f.first.trim()) return (ferr.first = 'Prénom requis.');
+      const name = [f.first.trim(), f.last.trim()].filter(Boolean).join(' ');
+      const r = await srvTry(() => SRVX.api('/auth/me', { method: 'PATCH', body: { name } }), 'Profil enregistré.');
+      if (r) { srvUpsert(store.users, srvUser({ ...r.user })); Object.assign(f, { first: me.value.first, last: me.value.last }); }
+    }
+    async function closeOthers() {
+      const r = await srvTry(() => SRVX.api('/auth/sessions/close-others', { body: {} }));
+      if (r) toast(r.closed ? `${r.closed} autre${r.closed > 1 ? 's' : ''} session${r.closed > 1 ? 's' : ''} fermée${r.closed > 1 ? 's' : ''}.` : 'Aucune autre session ouverte.', 'good');
+    }
+    // Activité du compte : six mois d'après le serveur (prompts, tokens, temps machine), par jour local.
+    if (SRV.on) SRVX.api(`/usage/me/days?since=${Date.now() - 190 * 86400e3}&tz=${new Date().getTimezoneOffset()}`).then(r => { store.activity[me.value.id] = r.days; }).catch(() => {});
     function saveProfile() {
       Object.keys(ferr).forEach(k => delete ferr[k]);
+      if (SRV.on) return srvSaveProfile();
       const un = f.username.trim().toLowerCase(), e = f.email.trim().toLowerCase();
       if (!/^[a-z0-9._-]{3,32}$/.test(un)) ferr.username = '3 à 32 caractères : lettres minuscules, chiffres, point, tiret.';
       else if (store.users.some(u => u.id !== me.value.id && u.username === un)) ferr.username = 'Identifiant déjà pris.';
@@ -4144,6 +4294,16 @@ app.component('account-view', {
     }
     async function changePwd() {
       pwErr.value = '';
+      if (SRV.on) {
+        if (pw.n1.length < 12 || newStrength.value.grade < 2) return (pwErr.value = 'Nouveau mot de passe trop faible : 12 caractères et niveau « Moyen » au minimum.');
+        if (pw.n1 !== pw.n2) return (pwErr.value = 'Les deux saisies diffèrent.');
+        try {
+          const r = await SRVX.api('/auth/password', { body: { current: pw.cur, password: pw.n1 } });
+          Object.assign(pw, { open: false, cur: '', n1: '', n2: '' });
+          toast(`Mot de passe changé.${r.closed ? ` ${r.closed} autre${r.closed > 1 ? 's' : ''} session${r.closed > 1 ? 's' : ''} fermée${r.closed > 1 ? 's' : ''}.` : ''}`, 'good');
+        } catch (x) { pwErr.value = x.message; }
+        return;
+      }
       const u = me.value, ok = u.pwHash ? (await hashPwd(u.email, pw.cur)) === u.pwHash : pw.cur === 'demo';
       if (!ok) return (pwErr.value = 'Mot de passe actuel incorrect.');
       if (pw.n1.length < 12 || newStrength.value.grade < 2) return (pwErr.value = 'Nouveau mot de passe trop faible : 12 caractères et niveau « Moyen » au minimum.');
@@ -4164,6 +4324,8 @@ app.component('account-view', {
     const days = computed(() => activityDays(me.value, WEEKS));
     const weeks = computed(() => Array.from({ length: WEEKS }, (_, i) => { const w = days.value.slice(i * 7, i * 7 + 7); return { start: w[0].d, p: w.reduce((a, x) => a + x.p, 0), h: w.reduce((a, x) => a + x.h, 0), t: w.reduce((a, x) => a + x.t, 0), m: w.reduce((a, x) => a + x.m, 0) }; }));
     const METRICS = { t: ['Tokens', v => fmtTok(v)], m: ['Temps machine', v => fmtDur(v)], h: ['Temps humain', v => fmtDur(v)], p: ['Prompts', v => String(v)] };
+    // Le serveur ne mesure pas le temps humain : pas de courbe vide.
+    if (SRV.on) delete METRICS.h;
     const wmax = computed(() => Math.max(1, ...weeks.value.map(w => w[metric.value])));
     const kpi = computed(() => {
       const k = metric.value, w = weeks.value, cur = w[w.length - 1][k], avg = w.slice(0, -1).reduce((a, x) => a + x[k], 0) / (w.length - 1);
@@ -4205,7 +4367,7 @@ app.component('account-view', {
       } catch (e) { importErr.value = 'Thème illisible : ' + e.message + '. Attendu : name, font (' + Object.keys(FONTS).join(', ') + '), size 12–22, lh 1.2–2, bg, fg, accent en #rrggbb.'; }
     }
     const sample = '@Camille prépare un plan pour l’export CSV de la télémétrie.\n– colonnes : horodatage, capteur, valeur, unité ;\n– revue de sécurité par @Yann avant la mise en production.';
-    return { me, f, ferr, dirty, saveProfile, pw, pwErr, changePwd, newStrength, avTab, setAv, onPhoto, portraits, GRAD, D, weeks, metric, METRICS, wmax, kpi, weekMonths, heat, days, lvl, heatStats, dayTitle, dows, themes, curTheme, pickTheme, copyTheme, delTheme, editing, edited, ratio, exportTheme, importBox, importTxt, importErr, importTheme, sample, ptVars, FONTS, LANGS, fmtTok, fmtDur, SVG, WEEKS, loc };
+    return { SRV, closeOthers, me, f, ferr, dirty, saveProfile, pw, pwErr, changePwd, newStrength, avTab, setAv, onPhoto, portraits, GRAD, D, weeks, metric, METRICS, wmax, kpi, weekMonths, heat, days, lvl, heatStats, dayTitle, dows, themes, curTheme, pickTheme, copyTheme, delTheme, editing, edited, ratio, exportTheme, importBox, importTxt, importErr, importTheme, sample, ptVars, FONTS, LANGS, fmtTok, fmtDur, SVG, WEEKS, loc };
   },
   template: `<div class="acct">
   <div class="between"><div><h1 class="h1">Mon compte</h1><p class="sub">Ton profil, ton activité et tes préférences d’affichage.</p></div><span class="badge" :class="roleCls(me.role)">{{ ROLES[me.role] }}</span></div>
@@ -4226,15 +4388,15 @@ app.component('account-view', {
       </div>
     </div>
     <form class="form-grid" style="padding:0" @submit.prevent="saveProfile" novalidate>
-      <div><label class="label" for="ac-user">Nom d’utilisateur</label><div class="affix"><input id="ac-user" class="input" :class="{bad: ferr.username}" v-model="f.username" autocomplete="username" style="padding-left:28px"><span style="left:12px;right:auto">@</span></div><div v-if="ferr.username" class="err">{{ ferr.username }}</div><div v-else class="help">Sert à te mentionner dans les fils partagés.</div></div>
-      <div><label class="label" for="ac-mail">Adresse e-mail</label><input id="ac-mail" class="input" :class="{bad: ferr.email}" type="email" v-model="f.email" autocomplete="email"><div v-if="ferr.email" class="err">{{ ferr.email }}</div></div>
+      <div v-if="!SRV.on"><label class="label" for="ac-user">Nom d’utilisateur</label><div class="affix"><input id="ac-user" class="input" :class="{bad: ferr.username}" v-model="f.username" autocomplete="username" style="padding-left:28px"><span style="left:12px;right:auto">@</span></div><div v-if="ferr.username" class="err">{{ ferr.username }}</div><div v-else class="help">Sert à te mentionner dans les fils partagés.</div></div>
+      <div><label class="label" for="ac-mail">Adresse e-mail</label><input id="ac-mail" class="input" :class="{bad: ferr.email}" type="email" v-model="f.email" autocomplete="email" :readonly="SRV.on"><div v-if="ferr.email" class="err">{{ ferr.email }}</div><div v-else-if="SRV.on" class="help">Sert à te connecter ; elle ne change pas ici.</div></div>
       <div><label class="label" for="ac-first">Prénom</label><input id="ac-first" class="input" :class="{bad: ferr.first}" v-model="f.first" autocomplete="given-name"><div v-if="ferr.first" class="err">{{ ferr.first }}</div></div>
       <div><label class="label" for="ac-last">Nom</label><input id="ac-last" class="input" :class="{bad: ferr.last}" v-model="f.last" autocomplete="family-name"><div v-if="ferr.last" class="err">{{ ferr.last }}</div></div>
-      <div class="span2 between"><div class="row" style="gap:6px"><span class="help" style="margin:0">Connexion</span><span v-for="m in me.methods" :key="m" class="badge">{{ {google:'Google', github:'GitHub', mdp:'Mot de passe'}[m] }}</span><button type="button" class="btn sm ghost" @click="pw.open=!pw.open">{{ pw.open ? 'Fermer' : 'Changer de mot de passe' }}</button></div>
+      <div class="span2 between"><div class="row" style="gap:6px"><span class="help" style="margin:0">Connexion</span><span v-for="m in me.methods" :key="m" class="badge">{{ {google:'Google', github:'GitHub', mdp:'Mot de passe'}[m] }}</span><button type="button" class="btn sm ghost" @click="pw.open=!pw.open">{{ pw.open ? 'Fermer' : 'Changer de mot de passe' }}</button><button v-if="SRV.on" type="button" class="btn sm ghost" @click="closeOthers" title="Ferme les sessions de tes autres navigateurs et appareils (RG_29_14)">Fermer mes autres sessions</button></div>
         <button class="btn primary" type="submit" :disabled="!dirty">Enregistrer le profil</button></div>
       <div v-if="pw.open" class="span2 card pad" style="display:grid;gap:10px;background:var(--bg-2)">
         <div class="form-grid" style="padding:0">
-          <div class="span2"><label class="label" for="pw-cur">Mot de passe actuel</label><input id="pw-cur" class="input" type="password" v-model="pw.cur" autocomplete="current-password"><div class="help" v-if="!me.pwHash">Comptes de démo : demo</div></div>
+          <div class="span2"><label class="label" for="pw-cur">Mot de passe actuel</label><input id="pw-cur" class="input" type="password" v-model="pw.cur" autocomplete="current-password"><div class="help" v-if="!SRV.on && !me.pwHash">Comptes de démo : demo</div></div>
           <div><label class="label" for="pw-n1">Nouveau mot de passe</label><input id="pw-n1" class="input" type="password" v-model="pw.n1" autocomplete="new-password"><pwd-meter :s="newStrength"/></div>
           <div><label class="label" for="pw-n2">Confirmation</label><input id="pw-n2" class="input" type="password" v-model="pw.n2" autocomplete="new-password"><div v-if="pw.n2" class="help" :style="{color: pw.n2===pw.n1 ? 'var(--good)' : 'var(--warn)'}">{{ pw.n2===pw.n1 ? '✓ Les deux saisies correspondent.' : 'Les deux saisies ne correspondent pas encore.' }}</div></div>
         </div>
@@ -4245,7 +4407,7 @@ app.component('account-view', {
   </section>
 
   <section class="card pad">
-    <div class="between"><div><h2 class="h2">Ma consommation, semaine par semaine</h2><p class="help" style="margin:2px 0 0">Six derniers mois · historique antérieur simulé pour la démo, aujourd’hui réel.</p></div>
+    <div class="between"><div><h2 class="h2">Ma consommation, semaine par semaine</h2><p class="help" style="margin:2px 0 0">{{ SRV.on ? 'Six derniers mois, d’après le serveur.' : 'Six derniers mois · historique antérieur simulé pour la démo, aujourd’hui réel.' }}</p></div>
       <div class="seg" role="group" aria-label="Mesure"><button v-for="(m,k) in METRICS" :key="k" :class="{on: metric===k}" @click="metric=k">{{ m[0] }}</button></div></div>
     <div class="kpis4">
       <div><small>Cette semaine</small><b>{{ METRICS[metric][1](kpi.cur) }}</b></div>
@@ -4261,7 +4423,7 @@ app.component('account-view', {
 
   <section class="card pad">
     <div class="between"><div><h2 class="h2">Intensité de mes séances</h2><p class="help" style="margin:2px 0 0">{{ heatStats.active }} jours actifs · plus longue série {{ heatStats.best }} jours<span v-if="heatStats.peak"> · pic le {{ heatStats.peak.d.toLocaleDateString(loc, {day:'numeric', month:'long'}) }}</span></p></div>
-      <div class="seg" role="group" aria-label="Séances"><button :class="{on: heat==='p'}" @click="heat='p'">Séances de prompt</button><button :class="{on: heat==='h'}" @click="heat='h'">Travail</button></div></div>
+      <div class="seg" role="group" aria-label="Séances"><button :class="{on: heat==='p'}" @click="heat='p'">Séances de prompt</button><button v-if="!SRV.on" :class="{on: heat==='h'}" @click="heat='h'">Travail</button></div></div>
     <div class="heat-wrap">
       <div class="heat" :style="{gridTemplateColumns: '30px repeat(' + WEEKS + ', minmax(0,1fr))'}">
         <span></span><span v-for="(m,i) in weekMonths" :key="'m'+i" class="hm">{{ m }}</span>
@@ -4387,6 +4549,7 @@ Object.assign(app.config.globalProperties, { ROLES, roleCls, teamOf, curProjId, 
   if (on) {
     Object.assign(SRV, { on: true, info: SRVX.info });
     srvReset();
+    srvTakeLink();
     SRVX.onEvent = srvEvent;
     SRVX.onLive = v => { SRV.live = v; };
     SRVX.onExpired = () => srvSignedOut('Session expirée : reconnecte-toi.');
