@@ -41,6 +41,10 @@ struct Cli {
     /// Nom de la machine dans le cockpit.
     #[arg(long)]
     name: Option<String>,
+    /// Modèles accessibles sur cette machine pour un fournisseur, gardés dans la configuration :
+    /// `--models vibe=mistral-5-0-nano,devstral-small` (répétable ; `vibe=` rend la main à l'adaptateur).
+    #[arg(long = "models", value_name = "FOURNISSEUR=MODÈLES")]
+    models: Vec<String>,
     /// Active l'adaptateur factice (tests de bout en bout).
     #[arg(long)]
     mock: bool,
@@ -134,6 +138,15 @@ async fn main() -> Result<()> {
     if cli.name.is_some() {
         cfg.name = cli.name;
     }
+    for m in &cli.models {
+        let (provider, list) = m.split_once('=').with_context(|| format!("--models {m} : attendu fournisseur=modèle1,modèle2"))?;
+        let list: Vec<String> = list.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+        if list.is_empty() {
+            cfg.models.remove(provider.trim());
+        } else {
+            cfg.models.insert(provider.trim().to_string(), list);
+        }
+    }
     cfg.mock |= cli.mock;
     if cfg.uuid.is_none() {
         cfg.uuid = Some(uuid::Uuid::new_v4().to_string());
@@ -142,8 +155,9 @@ async fn main() -> Result<()> {
 
     if cli.probe {
         for (a, bin) in adapters::registry(&cfg.clis, cfg.mock) {
-            let p = adapters::probe(a.as_ref(), &bin).await;
-            println!("{:<8} {}  {}", p.provider, if p.ok { "ok " } else { "ABS" }, p.version.or(p.error).unwrap_or_default());
+            let p = adapters::with_models(adapters::probe(a.as_ref(), &bin).await, &cfg.models);
+            let models = if p.models.is_empty() { String::new() } else { format!("  modèles : {}", p.models.join(", ")) };
+            println!("{:<8} {}  {}{models}", p.provider, if p.ok { "ok " } else { "ABS" }, p.version.or(p.error).unwrap_or_default());
         }
         return Ok(());
     }
@@ -230,7 +244,7 @@ async fn session(cfg: &mut Config, cfg_path: &Path) -> Result<Outcome> {
     let registry = Arc::new(adapters::registry(&cfg.clis, cfg.mock));
     let mut harnesses = vec![];
     for (a, bin) in registry.iter() {
-        harnesses.push(adapters::probe(a.as_ref(), bin).await);
+        harnesses.push(adapters::with_models(adapters::probe(a.as_ref(), bin).await, &cfg.models));
     }
     let git_version = git::version().await;
     let name = cfg.name.clone().unwrap_or_else(hostname);

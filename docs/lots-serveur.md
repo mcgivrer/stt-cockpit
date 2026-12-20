@@ -54,6 +54,11 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 
 ## Décisions prises en W8
 
+- **Mistral Vibe** (après W8, à la demande du DP) :
+  - Modèles : Vibe n'annonce plus d'office `mistral-large-4-0`, que l'abonnement de Frédéric refuse ; chaque machine déclare ses modèles (`stt-runner --models vibe=…`, section `[models]` de sa configuration), annoncés au cockpit à la connexion. Sans déclaration, rien n'est annoncé et la persona garde le modèle actif de Vibe.
+  - Coût : un CLI qui déclare 0 $ pour des tokens consommés est au forfait d'un abonnement (`cost_source: forfait`, RG_26_04). L'équivalent API est calculé d'après `pricing.yaml` si le modèle y a un tarif, sinon l'écran dit « abonnement » au lieu de 0,00 $. Cet équivalent compte aussi dans le budget du jour en dollars.
+  - Couleur : Vibe passe au jaune de Mistral (`#ffd800`, `#d9a800` en thème clair), loin de l'orange de Claude.
+
 - **Écran Consommation branché**, sur le projet courant ou sur tous les projets visibles (choix du DP) : tokens, équivalent coût, part du cache, temps machine et temps humain actif ; tokens par jour et par moteur sur 30 jours ; par persona avec le budget du jour ; par utilisateur, par projet, par machine. La période (aujourd'hui, 7 ou 30 jours) se choisit sans requête : le serveur renvoie 30 jours locaux d'un coup. L'écran se met à jour à la fin de chaque exécution, et toutes les minutes.
 - **Ce que chacun voit** (RG_28_04) : les totaux de l'équipe sur les projets qu'il voit (membre, superviseur, ou tous pour un admin) et sa propre part ; le détail par utilisateur est réservé aux admins. « Tous les projets » d'un admin comprend aussi les fils hors projet.
 - **Équivalent coût** (RG_26_02, RG_26_03) : celui que rapporte le CLI (`cost_source: reported`), sinon calculé d'après `config/pricing.yaml` à la fin de l'exécution (`computed` : entrée hors cache, cache lu, cache écrit et sortie à leur prix, à défaut celui de l'entrée), sinon inconnu. Les tarifs du pack sont presque tous vides : l'écran compte les exécutions sans prix et renvoie vers ce fichier, plutôt que d'afficher 0 $.

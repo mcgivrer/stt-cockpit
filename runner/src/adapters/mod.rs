@@ -185,6 +185,17 @@ pub fn resolve_binary(bin: &str) -> String {
     bin.to_string()
 }
 
+/// Modèles annoncés : ceux que la configuration de la machine déclare pour ce fournisseur, sinon ceux de l'adaptateur.
+/// Une liste vide dans la configuration rend la main à l'adaptateur.
+pub fn with_models(mut p: HarnessProbe, declared: &HashMap<String, Vec<String>>) -> HarnessProbe {
+    if p.ok {
+        if let Some(m) = declared.get(&p.provider).filter(|m| !m.is_empty()) {
+            p.models = m.iter().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+        }
+    }
+    p
+}
+
 /// Sonde un harness : le binaire répond-il à `--version` ? Une machine n'annonce que ce qui marche.
 pub async fn probe(adapter: &dyn Adapter, binary: &str) -> HarnessProbe {
     if adapter.provider() == "ollama" && binary == "mock" {
@@ -251,6 +262,17 @@ mod version_tests {
         assert!(!version_at_least("vibe 2.25.4", "3.2.7"));
         assert!(!version_at_least("codex-cli 0.99.0", "0.179.0"));
         assert!(version_at_least("version inconnue", "3.0.0"));
+    }
+
+    #[test]
+    fn declared_models_replace_the_adapter_list() {
+        let probe = |provider: &str, ok: bool| HarnessProbe { provider: provider.into(), ok, version: None, models: vec!["opus".into()], error: None };
+        let declared = HashMap::from([("vibe".to_string(), vec!["mistral-5-0-nano".to_string(), " devstral-small ".to_string()]), ("claude".to_string(), vec![])]);
+        assert_eq!(with_models(probe("vibe", true), &declared).models, vec!["mistral-5-0-nano", "devstral-small"]);
+        assert_eq!(with_models(probe("claude", true), &declared).models, vec!["opus"], "liste vide : celle de l'adaptateur");
+        assert_eq!(with_models(probe("codex", true), &declared).models, vec!["opus"]);
+        assert!(with_models(HarnessProbe { models: vec![], ..probe("vibe", false) }, &declared).models.is_empty(), "un CLI absent n'annonce rien");
+        assert!(vibe::Vibe.models().is_empty(), "Vibe : modèles selon l'abonnement, à déclarer par machine");
     }
 }
 

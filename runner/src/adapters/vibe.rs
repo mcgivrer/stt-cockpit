@@ -55,8 +55,10 @@ impl Adapter for Vibe {
         "vibe"
     }
     fn models(&self) -> Vec<String> {
-        // Modèle par défaut de Vibe 3.2.7 ; les alias disponibles dépendent de la configuration de chaque machine.
-        vec!["mistral-large-4-0".into()]
+        // Les modèles accessibles dépendent de l'abonnement de chaque compte : le modèle par défaut de Vibe 3.2.7,
+        // mistral-large-4-0, est refusé sans abonnement supérieur. Rien n'est donc annoncé d'office : la machine déclare
+        // les siens dans sa configuration (`[models] vibe = [...]`), sinon la persona garde le modèle actif de Vibe.
+        vec![]
     }
     fn stop_signal(&self) -> StopSignal {
         StopSignal::Term

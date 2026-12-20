@@ -280,7 +280,7 @@ L'équipe se compose depuis l'interface : un admin ajoute, modifie, duplique ou 
 
 - **Spec Markdown** : [Personas configurables](spec/comptes-personas-machines.md#personas-configurables) · [Créer une persona](spec/comptes-personas-machines.md#créer-une-persona) · [Proposition de prénom](spec/comptes-personas-machines.md#proposition-de-prénom) · [Règles](spec/comptes-personas-machines.md#règles) · [Personas : modèle et effort](spec/harness-multi-personas.md#personas--modèle-et-effort) · maquettes [12](spec/maquettes-des-ecrans.md#12--configuration--personas), [13](spec/maquettes-des-ecrans.md#13--éditeur-de-persona)
 - **Spec HTML** : [Personas](spec/ecrans/index.html#personas) · [Éditeur](spec/ecrans/index.html#editeur)
-- **Vérification** : `e2e/interface/w7_personas.py` (38 contrôles, un runner simulé qui annonce ses modèles) · décisions [W7](lots-serveur.md#décisions-prises-en-w7)
+- **Vérification** : `e2e/interface/w7_personas.py` (41 contrôles, un runner simulé qui annonce ses modèles Claude et Vibe) · décisions [W7](lots-serveur.md#décisions-prises-en-w7)
 
 ### W8 · Consommation
 
@@ -301,7 +301,7 @@ L'écran Consommation montre ce que coûte l'équipe, sur le projet courant ou s
 
 - **Spec Markdown** : [Suivi de la consommation](spec/harness-multi-personas.md#suivi-de-la-consommation) · [Équivalent coût](spec/harness-multi-personas.md#équivalent-coût) · [Temps humain](spec/harness-multi-personas.md#temps-humain) · [Indicateurs du cockpit](spec/harness-multi-personas.md#indicateurs-du-cockpit) · [Rôles et droits](spec/comptes-personas-machines.md#rôles-et-droits) · maquette [11](spec/maquettes-des-ecrans.md#11--consommation)
 - **Spec HTML** : [Consommation](spec/ecrans/index.html#consommation)
-- **Vérification** : `e2e/interface/w8_consommation.py` (28 contrôles, deux navigateurs, deux projets) · décisions [W8](lots-serveur.md#décisions-prises-en-w8)
+- **Vérification** : `e2e/interface/w8_consommation.py` (32 contrôles, deux navigateurs, deux projets, une exécution Mistral Vibe au forfait) · décisions [W8](lots-serveur.md#décisions-prises-en-w8)
 
 ## Étapes restantes
 
@@ -331,7 +331,7 @@ Effort et valeur sont des estimations relatives, pour aider à choisir l'ordre.
 - **Systèmes** : vérifier l'application de bureau sous Windows et macOS ([limites connues](desktop.md#limites-connues)).
 - **Première publication** : lancer une première fois la publication signée avec les secrets ([publier une version](desktop.md#publier-une-version)).
 - **Contrats** : valider Codex et Antigravity en direct, et dérouler le scénario de contrat complet en direct ([tests de contrat](tests-de-contrat.md#en-direct---live)).
-- **Routage** : choisir la machine d'une exécution selon les modèles qu'elle annonce ([placement des personas](spec/harness-multi-personas.md#placement-des-personas)). Codex et Antigravity n'annoncent pas encore leurs modèles dans la sonde du runner : l'éditeur laisse saisir le nom.
+- **Routage** : choisir la machine d'une exécution selon les modèles qu'elle annonce ([placement des personas](spec/harness-multi-personas.md#placement-des-personas)). Chaque machine peut déclarer ses modèles (`stt-runner --models`) ; sans déclaration, Codex, Antigravity et Vibe n'en annoncent pas, et l'éditeur laisse saisir le nom.
 - **Prompt commun** : `_commun.md` nomme encore Frédéric comme DP et Camille comme cheffe de projet dans son introduction ; le tableau de l'équipe, lui, suit les personas actives.
 - **Sécurité des comptes** ([authentification](spec/comptes-personas-machines.md#authentification), [rôles et droits](spec/comptes-personas-machines.md#rôles-et-droits)) :
   - SSO Google et GitHub (RG_29_06 à 09) ;
@@ -339,7 +339,7 @@ Effort et valeur sont des estimations relatives, pour aider à choisir l'ordre.
   - délai après des échecs de connexion (RG_29_03) ;
   - journal d'audit (RG_28_10) ;
   - second facteur pour les admins (RG_29_15), prévu pour un lot ultérieur.
-- **Indicateurs restants** : temps humain `review`, `decision_wait` et `manual`, levier par lot (RG_26_10) et taux de reprise (RG_26_11). Les tarifs de `config/pricing.yaml` sont à renseigner pour que l'équivalent coût de Codex et d'Antigravity soit calculé.
+- **Indicateurs restants** : temps humain `review`, `decision_wait` et `manual`, levier par lot (RG_26_10) et taux de reprise (RG_26_11). Les tarifs de `config/pricing.yaml` sont à renseigner pour que l'équivalent coût de Codex, d'Antigravity et des modèles Mistral couverts par l'abonnement soit calculé.
 
 ## Vérifier soi-même
 

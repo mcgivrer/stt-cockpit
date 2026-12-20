@@ -3101,7 +3101,7 @@ app.component('persona-editor', {
           <select v-if="!SRV.on" class="input" style="width:auto;min-width:150px" v-model="f.model" aria-label="Modèle"><option v-for="m in ENGINES[f.engine].models" :key="m">{{ m }}</option></select>
           <template v-else><select class="input" style="width:auto;min-width:170px" :value="otherModel ? '__autre' : f.model" @change="onModel" aria-label="Modèle"><option v-for="m in modelOptions" :key="m" :value="m">{{ m === 'défaut' ? 'Défaut du CLI' : announced.includes(m) ? m : m + ' (non annoncé)' }}</option><option value="__autre">Autre modèle…</option></select>
             <input v-if="otherModel" id="ed-model-autre" class="input mono" style="width:180px" v-model.trim="f.model" placeholder="nom du modèle" aria-label="Nom du modèle"></template></div>
-        <div class="help"><template v-if="SRV.on">{{ announced.length ? 'Modèles annoncés par les machines éligibles au placement : ' + announced.join(', ') + '.' : 'Aucune machine éligible n’annonce de modèle pour ' + ENGINES[f.engine].label + ' : le CLI prend son modèle par défaut, ou celui que tu saisis.' }} {{ machinesWithEngine }} machine{{ machinesWithEngine>1?'s':'' }} éligible{{ machinesWithEngine>1?'s':'' }} en ligne.</template><template v-else>Modèle proposé par {{ machinesWithEngine }} machine{{ machinesWithEngine>1?'s':'' }} en ligne.</template><span v-if="f.engine==='codex'"> Codex plafonne l’effort à xhigh.</span><span v-if="f.engine==='vibe'"> Mistral Vibe : un effort élevé impose la réflexion high (seul niveau accepté par tous les modèles) ; en dessous, le modèle garde son réglage. L’effort fixe aussi un plafond de tours. Les modèles accessibles dépendent du compte de chaque machine.</span></div></div>
+        <div class="help"><template v-if="SRV.on">{{ announced.length ? 'Modèles annoncés par les machines éligibles au placement : ' + announced.join(', ') + '.' : 'Aucune machine éligible n’annonce de modèle pour ' + ENGINES[f.engine].label + ' : le CLI prend son modèle par défaut, ou celui que tu saisis. Une machine déclare les siens avec stt-runner --models ' + f.engine + '=modèle1,modèle2.' }} {{ machinesWithEngine }} machine{{ machinesWithEngine>1?'s':'' }} éligible{{ machinesWithEngine>1?'s':'' }} en ligne.</template><template v-else>Modèle proposé par {{ machinesWithEngine }} machine{{ machinesWithEngine>1?'s':'' }} en ligne.</template><span v-if="f.engine==='codex'"> Codex plafonne l’effort à xhigh.</span><span v-if="f.engine==='vibe'"> Mistral Vibe : un effort élevé impose la réflexion high (seul niveau accepté par tous les modèles) ; en dessous, le modèle garde son réglage. L’effort fixe aussi un plafond de tours. Les modèles accessibles dépendent du compte de chaque machine.</span></div></div>
       <div class="span2"><span class="label">Effort par défaut et bornes laissées à la cheffe de projet</span>
         <div class="effort-pick" role="group" aria-label="Effort par défaut"><button v-for="(e,i) in EFF" :key="e" :class="{on: f.effort===e, in: i>=effIdx(f.min) && i<=effIdx(f.max)}" :disabled="i>effIdx(ENGINES[f.engine].cap)" @click="setEffort(e)" :aria-pressed="f.effort===e"><i></i>{{ e }}</button></div>
         <div class="row" style="margin-top:8px"><label class="help" style="margin:0">Minimum <select class="input" style="width:auto;min-height:34px;font-size:14px" v-model="f.min"><option v-for="(e,i) in EFF" :key="e" :disabled="i>effIdx(f.effort)">{{ e }}</option></select></label>
@@ -4327,7 +4327,7 @@ app.component('srv-usage-view', {
     const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
     const totals = computed(() => {
       const r = rows.value, runs = sum(r, x => x.runs), input = sum(r, x => x.input), mine = r.filter(x => x.user === me.value?.id);
-      return { t: sum(r, x => x.t), c: sum(r, x => x.c), ms: sum(r, x => x.ms), runs, unpriced: runs - sum(r, x => x.priced), cache: input ? sum(r, x => x.cached) / input : 0,
+      return { t: sum(r, x => x.t), c: sum(r, x => x.c), ms: sum(r, x => x.ms), runs, unpriced: runs - sum(r, x => x.priced), flat: sum(r, x => x.flat || 0), cache: input ? sum(r, x => x.cached) / input : 0,
         h: sum(human.value, x => x.ms), mine: sum(mine, x => x.t), myH: sum(human.value.filter(x => x.user === me.value?.id), x => x.ms) };
     });
     const perDay = computed(() => { const m = {}; for (const r of data.value?.rows || []) { const d = m[r.k] || (m[r.k] = {}); d[r.provider] = (d[r.provider] || 0) + r.t; } return m; });
@@ -4341,7 +4341,7 @@ app.component('srv-usage-view', {
       const B = data.value?.budgets || {};
       return [...ids].map(id => {
         const p = P(id) || { id, prenom: id, role: '', engine: '', icon: 'robot', color: 'cyan' }, r = rows.value.filter(x => x.persona === id), b = B[id];
-        return { p, t: sum(r, x => x.t), c: sum(r, x => x.c), ms: sum(r, x => x.ms), runs: sum(r, x => x.runs), priced: sum(r, x => x.priced), b, pct: b && (b.tokens_per_day || b.usd_equiv_per_day) ? Math.round(b.ratio * 100) : null };
+        return { p, t: sum(r, x => x.t), c: sum(r, x => x.c), ms: sum(r, x => x.ms), runs: sum(r, x => x.runs), priced: sum(r, x => x.priced), flat: sum(r, x => x.flat || 0), b, pct: b && (b.tokens_per_day || b.usd_equiv_per_day) ? Math.round(b.ratio * 100) : null };
       }).sort((a, b) => b.t - a.t || a.p.prenom.localeCompare(b.p.prenom));
     });
     const pmax = computed(() => Math.max(1, ...personas.value.map(x => x.t)));
@@ -4359,11 +4359,21 @@ app.component('srv-usage-view', {
     });
     const loc = computed(() => LOCALE[me.value?.prefs?.lang] || 'fr-FR');
     const money = c => c.toFixed(c < 100 ? 2 : 0).replace('.', ',') + ' $';
+    // Coût d'une ligne : connu, partiel, couvert par un abonnement (RG_26_04) ou sans prix.
+    const costOf = x => (x.runs && !x.priced ? (x.flat === x.runs ? 'abonnement' : 'sans prix') : money(x.c) + (x.priced < x.runs ? ' (partiel)' : '') + (x.flat && x.priced ? ' équiv. API' : ''));
+    // Court dans la carte ; le détail en infobulle.
+    const costHelp = computed(() => {
+      const t = totals.value, parts = [];
+      if (t.flat) parts.push(`${t.flat} au forfait (abonnement)`);
+      if (t.unpriced) parts.push(`${t.unpriced} sans prix`);
+      return parts.length ? parts.join(' · ') + (t.unpriced ? ' : tarifs dans config/pricing.yaml' : '') : 'rapporté par le CLI, ou calculé d’après config/pricing.yaml';
+    });
+    const costTitle = 'Coût rapporté par le CLI, sinon calculé d’après config/pricing.yaml. Au forfait : le CLI déclare 0 $ parce qu’un abonnement couvre le modèle ; le vrai coût reste le forfait, et l’écran compte l’équivalent API si le modèle a un tarif. Sans prix : ni coût rapporté, ni tarif.';
     function csv() {
       const head = ['persona', 'role', 'moteur', 'tokens', 'cout_usd', 'temps_machine_s', 'executions', 'budget_jour_pct'];
       copy([head].concat(personas.value.map(x => [x.p.id, x.p.role, x.p.engine, x.t, x.c.toFixed(4), Math.round(x.ms / 1000), x.runs, x.pct ?? ''])).map(r => r.join(';')).join('\n'));
     }
-    return { PERIODS, period, scope, proj, data, err, days, totals, perDay, dayTotal, dmax, provsUsed, personas, pmax, byMachine, byProject, byUser, isAdmin, me, loc, money, csv, fmtTok, fmtDur, ENGINES, store };
+    return { PERIODS, period, scope, proj, data, err, days, totals, perDay, dayTotal, dmax, provsUsed, personas, pmax, byMachine, byProject, byUser, isAdmin, me, loc, money, costOf, costHelp, costTitle, csv, fmtTok, fmtDur, ENGINES, store };
   },
   template: `<div>
   <div class="between"><div><h1 class="h1">Consommation</h1><p class="sub">Tokens, équivalent coût et temps machine des exécutions ; temps humain actif mesuré par le cockpit.{{ scope==='all' ? ' Tous les projets que tu vois' + (data ? ' (' + data.projects.length + ')' : '') + '.' : proj ? ' Projet ' + proj.name + '.' : '' }}</p></div>
@@ -4374,7 +4384,7 @@ app.component('srv-usage-view', {
   <div v-if="err" class="card pad srv-fb bad" role="alert" style="margin-bottom:16px">{{ err }}</div>
   <div class="stats">
     <div class="card stat"><small>Tokens · {{ PERIODS[period][0].toLowerCase() }}</small><b>{{ fmtTok(totals.t) }}</b><div class="help" style="margin:2px 0 0">dont les miens {{ fmtTok(totals.mine) }} · cache {{ Math.round(totals.cache * 100) }} %</div></div>
-    <div class="card stat"><small>Équivalent coût</small><b>{{ money(totals.c) }}</b><div class="help" style="margin:2px 0 0">{{ totals.unpriced ? totals.unpriced + ' exécution' + (totals.unpriced > 1 ? 's' : '') + ' sans prix : à renseigner dans config/pricing.yaml' : 'rapporté par le CLI, ou calculé d’après config/pricing.yaml' }}</div></div>
+    <div class="card stat"><small>Équivalent coût</small><b>{{ money(totals.c) }}</b><div class="help" style="margin:2px 0 0" :title="costTitle">{{ costHelp }}</div></div>
     <div class="card stat"><small>Temps machine</small><b>{{ fmtDur(totals.ms) }}</b><div class="help" style="margin:2px 0 0">{{ totals.runs }} exécution{{ totals.runs > 1 ? 's' : '' }}</div></div>
     <div class="card stat"><small>Temps humain actif</small><b>{{ fmtDur(totals.h) }}</b><div class="help" style="margin:2px 0 0">estimation · le mien {{ fmtDur(totals.myH) }}</div></div>
   </div>
@@ -4396,7 +4406,7 @@ app.component('srv-usage-view', {
         <div v-for="x in personas" :key="x.p.id" class="prow">
           <p-icon :p="x.p" :size="30"/>
           <div class="grow" style="min-width:0">
-            <div class="between nw"><span><b>{{ x.p.prenom }}</b> <span v-if="x.p.engine" class="prov" :class="x.p.engine"><i></i></span></span><span class="mono t2">{{ fmtTok(x.t) }} · {{ x.runs && !x.priced ? 'sans prix' : money(x.c) + (x.priced < x.runs ? ' (partiel)' : '') }}</span></div>
+            <div class="between nw"><span><b>{{ x.p.prenom }}</b> <span v-if="x.p.engine" class="prov" :class="x.p.engine"><i></i></span></span><span class="mono t2" :title="x.flat ? 'Le modèle est couvert par un abonnement : le vrai coût reste le forfait.' : null">{{ fmtTok(x.t) }} · {{ costOf(x) }}</span></div>
             <div class="bar" style="margin:5px 0"><i :style="{width: (x.t/pmax*100) + '%'}"></i></div>
             <div class="between nw help" style="margin:0"><span>{{ fmtDur(x.ms) }} machine · {{ x.runs }} exécution{{ x.runs > 1 ? 's' : '' }}</span>
               <span v-if="x.pct === null">{{ x.b ? 'sans plafond' : '—' }}</span>

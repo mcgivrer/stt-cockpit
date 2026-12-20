@@ -40,7 +40,7 @@ try:
     adm = V.login('fred@exemple.fr', PWD)
     api('/users', adm, {'email': 'adele@exemple.fr', 'name': 'Adèle Roy', 'role': 'user', 'password': PWD})
     enr = api('/machines/enrollments', adm, {'label': 'atelier'})
-    runner = FakeRunner(V.base, enr['code'], A, ['claude', 'codex'], slots=2, name='atelier', models={'claude': ['opus', 'sonnet']})
+    runner = FakeRunner(V.base, enr['code'], A, ['claude', 'codex', 'vibe'], slots=2, name='atelier', models={'claude': ['opus', 'sonnet'], 'vibe': ['mistral-5-0-nano', 'devstral-small']})
 
     with sync_playwright() as pw:
         b = pw.chromium.launch()
@@ -55,6 +55,16 @@ try:
         check(until(lambda: rows.count() == 8) and f.locator('.srv-pending').count() == 0, 'Personas : les 8 fiches du serveur')
         check(f.locator('.badge.new').count() == 0, 'fiches du pack : pas de marque « ajoutée »')
         check(rows.filter(has_text='Léa').locator('.prov', has_text='Codex').count() == 1, 'moteur de chaque fiche')
+
+        # Oscar (Mistral Vibe) : les modèles que la machine déclare pour Vibe, dont le sien.
+        rows.filter(has_text='Oscar').click()
+        check(until(lambda: f.get_by_role('heading', name='Modifier Oscar · version 1').count() == 1), 'éditeur d’Oscar')
+        msel = f.locator('select[aria-label="Modèle"]')
+        vopts = [o.inner_text() for o in msel.locator('option').all()]
+        check(msel.input_value() == 'mistral-5-0-nano' and vopts == ['Défaut du CLI', 'mistral-5-0-nano', 'devstral-small', 'Autre modèle…'], 'Vibe : modèles déclarés par la machine : ' + ', '.join(vopts))
+        check(f.locator('.checks', has_text='n’annonce le modèle').count() == 0, 'mistral-5-0-nano annoncé : pas d’avertissement')
+        f.get_by_role('button', name='Annuler').click()
+        until(lambda: rows.count() == 8)
 
         # 1. Nouvelle persona depuis un modèle de rôle.
         f.get_by_role('button', name='Ajouter une persona').click()

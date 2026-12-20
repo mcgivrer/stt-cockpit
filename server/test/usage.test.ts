@@ -16,10 +16,10 @@ const tok: Record<string, string> = {};
 const uid: Record<string, string> = {};
 const A = '99999999-9999-4999-8999-999999999999';
 
-// Pack de test : les tarifs de Codex renseignés (1 $ l'entrée, 0,1 $ le cache, 4 $ la sortie, par million).
+// Pack de test : les tarifs de Codex (1 $ l'entrée, 0,1 $ le cache, 4 $ la sortie, par million) et de mistral-5-0-nano renseignés.
 const pack = mkdtempSync(join(tmpdir(), 'stt-usage-pack-'));
 cpSync(join(import.meta.dirname, '..', '..', 'pack'), pack, { recursive: true });
-writeFileSync(join(pack, 'config', 'pricing.yaml'), 'currency: USD\nmodels:\n  codex/gpt-5.6: { input: 1, cached_input: 0.1, cache_write: null, output: 4 }\n');
+writeFileSync(join(pack, 'config', 'pricing.yaml'), 'currency: USD\nmodels:\n  codex/gpt-5.6: { input: 1, cached_input: 0.1, cache_write: null, output: 4 }\n  vibe/mistral-5-0-nano: { input: 0.1, cached_input: null, cache_write: null, output: 0.3 }\n');
 
 async function say(who: string, project: string, persona: string, o: { usage?: Record<string, number>; cost?: number | null; ms?: number } = {}) {
   const t = (await api(`/api/v1/projects/${project}/threads`, { token: tok[who], body: { persona_id: persona } })).json.thread;
@@ -43,9 +43,9 @@ describe('lot W8 : consommation', () => {
       tok[k] = (await api('/api/v1/auth/login', { body: { email: `${k}@exemple.fr`, password: PWD } })).json.token;
     }
     await api('/api/v1/projects', { token: tok.sup, body: { id: 'p1', name: 'P1', repo_url: 'https://git.exemple.fr/p1.git', members: [uid.ana, uid.bob], personas: ['camille', 'lea'] } });
-    await api('/api/v1/projects', { token: tok.sup, body: { id: 'p2', name: 'P2', repo_url: 'https://git.exemple.fr/p2.git', members: [uid.bob], personas: ['camille', 'lea'] } });
+    await api('/api/v1/projects', { token: tok.sup, body: { id: 'p2', name: 'P2', repo_url: 'https://git.exemple.fr/p2.git', members: [uid.bob], personas: ['camille', 'lea', 'oscar'] } });
     const e = (await api('/api/v1/machines/enrollments', { token: tok.admin, body: {} })).json;
-    runner = await connectRunner(`ws://127.0.0.1:${port}`, e.token, A, ['claude', 'codex'], 4);
+    runner = await connectRunner(`ws://127.0.0.1:${port}`, e.token, A, ['claude', 'codex', 'vibe'], 4);
   });
   after(async () => {
     runner?.ws.close();
@@ -101,5 +101,18 @@ describe('lot W8 : consommation', () => {
     assert.deepEqual(ana.map((h: any) => [h.user, h.ms]).sort(), [[null, 15_000], [uid.ana, 15_000]].sort());
     const adm = (await api('/api/v1/usage/board?scope=all', { token: tok.admin })).json.human;
     assert.equal(adm.find((h: any) => h.user === uid.bob).ms, 15_000);
+  });
+
+  it('RG_26_04 : 0 $ pour des tokens, c’est un abonnement ; l’équivalent API vient des tarifs s’il y en a', async () => {
+    // Oscar (Vibe, mistral-5-0-nano) couvert par l'abonnement : 100 000 d'entrée, 10 000 de sortie, 0 $ déclaré.
+    await say('bob', 'p2', 'oscar', { usage: { input: 100_000, output: 10_000 }, cost: 0 });
+    // Camille (Claude/opus, sans tarif) à 0 $ : au forfait, sans équivalent connu.
+    await say('bob', 'p2', 'camille', { usage: { input: 1_000, output: 100 }, cost: 0 });
+    const rows = (await api('/api/v1/usage/board?scope=p2&days=1', { token: tok.admin })).json.rows;
+    const oscar = rows.find((r: any) => r.persona === 'oscar');
+    assert.deepEqual([oscar.flat, oscar.priced], [1, 1]);
+    assert.ok(Math.abs(oscar.c - 0.013) < 1e-9, `équivalent API : ${oscar.c}`);
+    const cam = rows.filter((r: any) => r.persona === 'camille' && r.flat);
+    assert.deepEqual([cam.length, cam[0].priced, cam[0].c], [1, 0, 0]);
   });
 });

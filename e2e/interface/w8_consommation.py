@@ -25,9 +25,9 @@ try:
         ids[k] = api('/users', adm, {'email': f'{k}@exemple.fr', 'name': name, 'role': role, 'password': PWD})['user']['id']
     sarah, ana = V.login('sarah@exemple.fr', PWD), V.login('ana@exemple.fr', PWD)
     api('/projects', sarah, {'id': 'stt', 'name': 'Atelier STT', 'repo_url': 'https://git.exemple.fr/stt.git', 'members': [ids['ana']], 'personas': ['camille', 'lea']})
-    api('/projects', sarah, {'id': 'iot', 'name': 'Banc IoT', 'repo_url': 'https://git.exemple.fr/iot.git', 'members': [], 'personas': ['camille', 'nora']})
+    api('/projects', sarah, {'id': 'iot', 'name': 'Banc IoT', 'repo_url': 'https://git.exemple.fr/iot.git', 'members': [], 'personas': ['camille', 'nora', 'oscar']})
     enr = api('/machines/enrollments', adm, {'label': 'atelier'})
-    runner = FakeRunner(V.base, enr['code'], A, ['claude', 'codex', 'agy'], slots=4, name='atelier')
+    runner = FakeRunner(V.base, enr['code'], A, ['claude', 'codex', 'agy', 'vibe'], slots=4, name='atelier', models={'vibe': ['mistral-5-0-nano']})
     # Camille : budget du jour abaissé à 400 000 tokens, pour voir l'alerte à 80 %.
     cam = next(p for p in api('/personas', adm)['personas'] if p['id'] == 'camille')
     cam['budget']['tokens_per_day'] = 400000
@@ -67,7 +67,7 @@ try:
         check(until(lambda: tok.locator('b').inner_text() == '475,0 k'), 'tokens du projet : ' + tok.locator('b').inner_text())
         check('cache 24 %' in tok.inner_text() and 'dont les miens 0' in tok.inner_text(), 'cache lu (100 k sur 420 k) ; rien de Frédéric sur ce projet')
         cost = stat(f, 'Équivalent coût')
-        check(cost.locator('b').inner_text() == '0,42 $' and '1 exécution sans prix' in cost.inner_text(), 'coût rapporté, et une exécution sans prix signalée')
+        check(cost.locator('b').inner_text() == '0,42 $' and '1 sans prix' in cost.inner_text(), 'coût rapporté, et une exécution sans prix signalée')
         check(stat(f, 'Temps machine').locator('b').inner_text() == '2 min' and '2 exécutions' in stat(f, 'Temps machine').inner_text(), 'temps machine : 102 s, 2 exécutions')
         rows = f.locator('.prow')
         check(rows.first.locator('b').first.inner_text() == 'Léa', 'personas triées par tokens : Léa d’abord')
@@ -98,6 +98,14 @@ try:
         # Période : aujourd'hui seulement, tout est d'aujourd'hui.
         f.get_by_role('button', name='Aujourd’hui').click()
         check(tok.locator('b').inner_text() == '900,0 k' and 'aujourd’hui' in tok.inner_text(), 'période : aujourd’hui')
+
+        # Mistral Vibe sous abonnement : 0 $ déclaré pour des tokens (RG_26_04), sans tarif dans le pack.
+        ask(adm, 'iot', 'oscar', usage={'input': 8000, 'output': 2000}, cost=0, ms=6000)
+        check(until(lambda: tok.locator('b').inner_text() == '910,0 k', 10), 'exécution Vibe comptée : 910 k')
+        oscar = f.locator('.prow', has_text='Oscar')
+        check('abonnement' in oscar.inner_text() and oscar.locator('.prov.vibe').count() == 1, 'Oscar : couvert par l’abonnement, pas 0,00 $')
+        check('1 au forfait (abonnement) · 3 sans prix' in cost.inner_text(), 'coût : l’exécution au forfait est dite telle quelle')
+        check(f.locator('.dcol').last.locator('i.pv-vibe').count() == 1, 'barre Vibe dans le graphique')
 
         # Temps humain actif : un clic, puis le battement suivant (15 s).
         f.locator('h1').click()

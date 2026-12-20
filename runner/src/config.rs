@@ -35,6 +35,11 @@ pub struct Config {
     /// Binaire à utiliser par fournisseur : `claude = "/opt/bin/claude"`.
     #[serde(default)]
     pub clis: HashMap<String, String>,
+    /// Modèles accessibles sur cette machine, par fournisseur : `vibe = ["mistral-5-0-nano", "devstral-small"]`. Ils
+    /// dépendent du compte et de l'abonnement de chaque machine ; le runner annonce cette liste au cockpit, qui ne propose
+    /// qu'eux dans l'éditeur des personas (RG_30_16). À défaut, la liste de l'adaptateur.
+    #[serde(default)]
+    pub models: HashMap<String, Vec<String>>,
     /// Active l'adaptateur factice (tests de bout en bout).
     #[serde(default)]
     pub mock: bool,
@@ -105,6 +110,13 @@ mod tests {
     fn ws_url_follows_scheme() {
         assert_eq!(cfg("http://127.0.0.1:7420/").ws_url(), "ws://127.0.0.1:7420/ws/runner");
         assert_eq!(cfg("https://c.fr").ws_url(), "wss://c.fr/ws/runner");
+    }
+
+    #[test]
+    fn models_by_provider_are_optional() {
+        let c: Config = toml::from_str("server_url = \"https://x\"\n[models]\nvibe = [\"mistral-5-0-nano\", \"devstral-small\"]").unwrap();
+        assert_eq!(c.models["vibe"], vec!["mistral-5-0-nano", "devstral-small"]);
+        assert!(cfg("https://x").models.is_empty());
     }
 
     #[test]

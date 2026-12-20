@@ -17,7 +17,8 @@ interface Price { input: number | null; cached_input: number | null; cache_write
 export const BEAT_MS = 15_000;
 const HOUR = 3_600_000;
 
-export interface BoardRow { k: string; persona: string; provider: string; machine: string | null; user: string | null; project: string | null; t: number; input: number; cached: number; c: number; priced: number; ms: number; runs: number }
+/** `priced` : exécutions dont l'équivalent coût est connu ; `flat` : exécutions couvertes par un abonnement (RG_26_04). */
+export interface BoardRow { k: string; persona: string; provider: string; machine: string | null; user: string | null; project: string | null; t: number; input: number; cached: number; c: number; priced: number; flat: number; ms: number; runs: number }
 
 export class UsageBoard {
   db: Db;
@@ -96,16 +97,16 @@ export class UsageBoard {
     const inScope = `(t.project_id IN (${ids.map(() => '?').join(',') || "''"})${withLoose ? ' OR t.project_id IS NULL' : ''})`;
     const runs = this.db
       .prepare(
-        `SELECT r.persona_id, r.provider, r.model, r.machine_uuid, r.user_id, t.project_id, r.usage, r.cost_usd, r.wall_ms, r.created_at
+        `SELECT r.persona_id, r.provider, r.model, r.machine_uuid, r.user_id, t.project_id, r.usage, r.cost_usd, r.cost_source, r.wall_ms, r.created_at
          FROM runs r JOIN threads t ON t.id = r.thread_id
          WHERE r.created_at >= ? AND r.status IN ('done','error','cancelled') AND ${inScope}`,
       )
-      .all(since, ...ids) as Array<{ persona_id: string; provider: string; model: string | null; machine_uuid: string | null; user_id: string; project_id: string | null; usage: string | null; cost_usd: number | null; wall_ms: number | null; created_at: number }>;
+      .all(since, ...ids) as Array<{ persona_id: string; provider: string; model: string | null; machine_uuid: string | null; user_id: string; project_id: string | null; usage: string | null; cost_usd: number | null; cost_source: string | null; wall_ms: number | null; created_at: number }>;
     const rows = new Map<string, BoardRow>();
     for (const r of runs) {
       const k = dayOf(r.created_at), user = who(r.user_id);
       const key = [k, r.persona_id, r.provider, r.machine_uuid, user, r.project_id].join('\u0000');
-      const row = rows.get(key) ?? { k, persona: r.persona_id, provider: r.provider, machine: r.machine_uuid, user, project: r.project_id, t: 0, input: 0, cached: 0, c: 0, priced: 0, ms: 0, runs: 0 };
+      const row = rows.get(key) ?? { k, persona: r.persona_id, provider: r.provider, machine: r.machine_uuid, user, project: r.project_id, t: 0, input: 0, cached: 0, c: 0, priced: 0, flat: 0, ms: 0, runs: 0 };
       const usage = parse<Usage | null>(r.usage, null);
       row.t += (usage?.input ?? 0) + (usage?.output ?? 0);
       row.input += usage?.input ?? 0;
@@ -114,6 +115,7 @@ export class UsageBoard {
         row.c += r.cost_usd;
         row.priced++;
       }
+      if (r.cost_source === 'forfait') row.flat++;
       row.ms += r.wall_ms ?? 0;
       row.runs++;
       rows.set(key, row);

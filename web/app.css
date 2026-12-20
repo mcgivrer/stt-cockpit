@@ -4,7 +4,7 @@
   --bg: #0a0f1e; --bg-2: #0e1528; --surface: #121a31; --surface-2: #172142; --surface-3: #1d2950;
   --border: #243159; --border-2: #2f3e6e; --text: #e7ecff; --text-2: #b7c1e6; --muted: #8b97c2;
   --accent: #4cc9f0; --accent-2: #7c6cff; --good: #34d399; --warn: #fbbf24; --bad: #f87171;
-  --claude: #e08a64; --codex: #22c08f; --agy: #5b8cff; --vibe: #ff7a1a; --ollama: #a3a8c3;
+  --claude: #e08a64; --codex: #22c08f; --agy: #5b8cff; --vibe: #ffd800; --ollama: #a3a8c3; /* Vibe : le jaune de Mistral, loin de l'orange de Claude */
   --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
   --side: 232px;
   --side-bg: linear-gradient(180deg, #0c1326, #0a1022); --top-bg: rgba(14, 21, 40, .85);
@@ -15,6 +15,7 @@
   --bg: #f3f5fa; --bg-2: #eaeef6; --surface: #ffffff; --surface-2: #f0f3f9; --surface-3: #dfe5f0;
   --border: #d9dfeb; --border-2: #c3cce0; --text: #101830; --text-2: #364260; --muted: #5d6987;
   --accent: #0a84b8; --accent-2: #5b4ee0; --good: #0b8a5c; --warn: #a86400; --bad: #c93535;
+  --vibe: #d9a800;
   --side-bg: linear-gradient(180deg, #ffffff, #f6f8fc); --top-bg: rgba(255, 255, 255, .9);
   --admin-fg: #5b3fd0; --admin-bd: #c9bff5; --user-fg: #1f5fbf; --user-bd: #b9cdf0;
 }

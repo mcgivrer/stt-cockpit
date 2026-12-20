@@ -25,8 +25,11 @@ export interface RunRow {
   text: string | null;
   usage: Usage | null;
   cost_usd: number | null;
-  /** reported : donné par le CLI (RG_26_02) ; computed : calculé d'après pricing.yaml (RG_26_03) ; null : inconnu. */
-  cost_source: 'reported' | 'computed' | null;
+  /**
+   * reported : donné par le CLI (RG_26_02) ; computed : calculé d'après pricing.yaml (RG_26_03) ; forfait : le CLI déclare
+   * 0 $, le modèle est couvert par un abonnement, et `cost_usd` est l'équivalent API s'il a un tarif (RG_26_04) ; null : inconnu.
+   */
+  cost_source: 'reported' | 'computed' | 'forfait' | null;
   wall_ms: number | null;
   error: string | null;
   task_id: string | null;
@@ -425,14 +428,17 @@ export class Runs {
       return;
     }
     // RG_26_02 : coût rapporté par le CLI s'il le donne ; sinon calculé d'après les tarifs (RG_26_03), ou inconnu.
-    const computed = msg.cost_usd == null && this.priceOf ? this.priceOf(run.provider, run.model, msg.usage) : null;
+    // RG_26_04 : 0 $ pour des tokens consommés, c'est un abonnement qui couvre le modèle (Vibe le déclare ainsi) : le
+    // vrai coût reste le forfait, et l'équivalent API, calculé d'après les tarifs, sert à comparer.
+    const flat = msg.cost_usd === 0 && (msg.usage?.input ?? 0) + (msg.usage?.output ?? 0) > 0;
+    const computed = (msg.cost_usd == null || flat) && this.priceOf ? this.priceOf(run.provider, run.model, msg.usage) : null;
     const updated = this.setRun(run.id, {
       status: msg.status,
       session_id: msg.session_id,
       text: msg.text,
       usage: msg.usage,
-      cost_usd: msg.cost_usd ?? computed,
-      cost_source: msg.cost_usd != null ? 'reported' : computed != null ? 'computed' : null,
+      cost_usd: flat ? computed : (msg.cost_usd ?? computed),
+      cost_source: flat ? 'forfait' : msg.cost_usd != null ? 'reported' : computed != null ? 'computed' : null,
       wall_ms: msg.wall_ms,
       error: msg.error,
       structured: msg.structured ?? null,

@@ -28,7 +28,7 @@ Prérequis : Node ≥ 22.18, Rust stable.
 
 ```sh
 npm install
-npm test                               # serveur : 91 tests (runner Rust compris s'il est compilé)
+npm test                               # serveur : 92 tests (runner Rust compris s'il est compilé)
 npm run server                         # http://127.0.0.1:7420 ; au premier lancement, la page crée le compte admin
 
 cargo build -p stt-runner
@@ -50,8 +50,11 @@ Ajouter une machine : dans le cockpit, créer un jeton d'enrôlement (`POST /api
 stt-runner --server https://cockpit.exemple.fr --join-token sttj_… --name atelier
 stt-runner --discover --join-token stt1.sttj_….<empreinte>   # serveur embarqué : trouvé par mDNS, certificat épinglé
 stt-runner discover       # serveurs annoncés sur le réseau local
-stt-runner --probe        # liste les harnesses détectés sur cette machine
+stt-runner --probe        # liste les harnesses détectés sur cette machine, et les modèles annoncés
+stt-runner --models vibe=mistral-5-0-nano,mistral-medium-3.5,devstral-small   # modèles accessibles ici
 ```
+
+Les modèles accessibles dépendent du compte et de l'abonnement de chaque machine : avec Mistral Vibe, le modèle par défaut (`mistral-large-4-0`) demande un abonnement supérieur. `--models <fournisseur>=<modèles>` les déclare (gardés dans la configuration, section `[models]` ; `vibe=` rend la main à l'adaptateur), le runner les annonce au cockpit, et l'éditeur des personas ne propose qu'eux (RG_30_16). Sans déclaration, Vibe n'annonce rien et une persona garde le modèle actif de la machine ; Claude Code annonce `opus`, `sonnet` et `haiku`.
 
 Une machine qui doit travailler sur les projets a besoin de `git` (version annoncée au serveur) et d'un accès au dépôt de chaque projet (clé SSH ou gestionnaire d'identifiants git). Les dépôts vont sous `stt-projets/` dans le dossier de travail du runner (`workdir` dans sa configuration, sinon le répertoire courant).
 
