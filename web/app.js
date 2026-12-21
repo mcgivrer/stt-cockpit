@@ -412,7 +412,8 @@ function toast(text, kind = '') { const t = { id: Math.random(), text, kind }; t
    navigateur sauf les préférences d'affichage. Les écrans pas encore branchés montrent un panneau d'attente plutôt que
    les données de la démo. Hors serveur, rien ne change : c'est la démo du prototype. */
 const SRVX = window.STTServer || null;
-const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', link: null, settings: { user_enroll: false, require_2fa_admins: false }, mfa: null, catalog: null, usageTick: 0, releasesTick: 0, auditNew: null, tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
+const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', link: null, settings: { user_enroll: false, require_2fa_admins: false }, mfa: null, catalog: null,
+  ssoCode: null, ssoError: '', ssoTested: null, mfaPending: null, usageTick: 0, releasesTick: 0, auditNew: null, tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
 /** État des fils (W2) : fils connus par id, id par clé du prototype, exécutions en cours, projets chargés, consommation, fichiers lus. */
 function srvThreadState() { return { threads: {}, keys: {}, runs: {}, loaded: {}, asked: {}, msgs: {}, usage: null, files: {}, repo: {}, dir: null }; }
 const SRV_UI = 'stt-cockpit-serveur-v1';
@@ -460,7 +461,7 @@ function srvUser(x, i = 0) {
   return Object.assign(prev || {}, {
     id: x.id, name: x.name, first, last: rest.join(' '), email: x.email || prev?.email || '', username: String(x.email || x.name).split('@')[0].toLowerCase(),
     role: x.role, status: !x.status || x.status === 'actif' ? 'actif' : 'suspendu',
-    methods: x.has_password === false ? [] : ['mdp'], mfa: 'mfa' in x ? !!x.mfa : prev?.mfa || false, seen: 'last_login_at' in x ? (x.last_login_at ? relTime(x.last_login_at) : 'jamais') : prev?.seen || '—',
+    methods: [...(x.has_password === false ? [] : ['mdp']), ...(x.sso || (x.identities || []).map(i => i.provider))], mfa: 'mfa' in x ? !!x.mfa : prev?.mfa || false, seen: 'last_login_at' in x ? (x.last_login_at ? relTime(x.last_login_at) : 'jamais') : prev?.seen || '—',
     sessions: x.sessions ?? prev?.sessions ?? 0, created: x.created_at || prev?.created,
     grad: prev?.grad || look?.grad || GRAD[i % GRAD.length], prefs: prev?.prefs || srvSaved().prefs?.[x.id] || defPrefs(), avatar: prev?.avatar || look?.avatar || { kind: 'initiales' },
   });
@@ -613,11 +614,47 @@ async function srvLoginDone(r) {
  * aussitôt, pour qu'il ne reste ni dans l'historique ni à l'écran, puis montré par l'écran de connexion.
  */
 function srvTakeLink() {
+  // Retour du SSO (RG_29_06) : le code s'échange contre le résultat ; il quitte l'adresse aussitôt.
+  const r = /^#sso\/([\w-]{20,})$/.exec(location.hash);
+  if (r && SRV.on) {
+    SRV.ssoCode = r[1];
+    history.replaceState(null, '', location.pathname + location.search);
+    return true;
+  }
   const m = /^#(invitation|reinitialisation)\/(stt[ir]_[\w-]{20,})$/.exec(location.hash);
   if (!m || !SRV.on) return false;
   SRV.link = { kind: m[1] === 'invitation' ? 'invitation' : 'reinit', token: m[2] };
   history.replaceState(null, '', location.pathname + location.search + (store.session ? '#accueil' : ''));
   return true;
+}
+const SSO_NAME = { google: 'Google', github: 'GitHub' };
+/** Départ vers Google ou GitHub : `test` (admin) essaie les réglages sans se connecter (RG_16_16). */
+async function srvSsoStart(provider, mode = 'login') {
+  const r = await SRVX.api(`/auth/sso/${provider}/start`, { body: { mode }, anonymous: mode !== 'test' });
+  location.href = r.url;
+}
+/**
+ * Retour du SSO : session ouverte, second facteur attendu (l'écran de connexion demande le code), test des réglages
+ * réussi, ou refus motivé. Rien n'est gardé dans l'adresse.
+ */
+async function srvSsoReturn() {
+  const code = SRV.ssoCode;
+  SRV.ssoCode = null;
+  let r;
+  try { r = await SRVX.api('/auth/sso/exchange', { body: { code }, anonymous: true }); }
+  catch (e) { SRV.ssoError = e.message; return false; }
+  const via = SSO_NAME[r.provider] || 'SSO';
+  if (r.kind === 'session') {
+    await srvAdopt(r.token);
+    toast(r.how === 'invitation' ? `Bienvenue, ${r.user.name.split(' ')[0]}. Ton compte est créé, avec ${via}.` : r.how === 'creation' ? `Bienvenue, ${r.user.name.split(' ')[0]}. Compte créé avec ${via}.`
+      : r.how === 'liaison' ? `${via} est désormais lié à ton compte.` : `Bienvenue, ${r.user.name.split(' ')[0]}.`, r.how === 'lie' ? '' : 'good');
+    return true;
+  }
+  if (r.kind === 'mfa') { SRV.mfaPending = { token: r.mfa_token, via }; return false; }
+  if (r.kind === 'test') { SRV.ssoTested = { provider: r.provider, email: r.email }; return 'test'; }
+  if (r.mode === 'test') { SRV.ssoTested = { provider: r.provider, error: r.message }; return 'test'; }
+  SRV.ssoError = `${via} : ${r.message}`;
+  return false;
 }
 /** Session ouverte par le serveur pour un compte tout juste créé (invitation acceptée) : elle remplace la session en cours. */
 async function srvAdopt(token) {
@@ -1867,7 +1904,7 @@ app.component('login-screen', {
     }, { immediate: true });
     function leaveLink() { SRV.link = null; mode.value = 'login'; }
     // RG_29_15 : second temps de la connexion.
-    const mf = reactive({ token: '', code: '', err: '', recovery: false });
+    const mf = reactive({ token: '', code: '', err: '', recovery: false, via: '' });
     async function submitMfa() {
       mf.err = '';
       const c = mf.code.trim();
@@ -1881,6 +1918,17 @@ app.component('login-screen', {
       } finally { busy.value = false; }
     }
     function leaveMfa() { Object.assign(mf, { token: '', code: '', err: '' }); mode.value = 'login'; }
+    // Retour du SSO : refus motivé, ou second facteur attendu après Google ou GitHub.
+    watch(() => SRV.ssoError, v => { if (v) { err.value = v; SRV.ssoError = ''; mode.value = 'login'; } }, { immediate: true });
+    watch(() => SRV.mfaPending, v => {
+      if (!v) return;
+      Object.assign(mf, { token: v.token, code: '', err: '', recovery: false, via: v.via }); mode.value = 'mfa'; SRV.mfaPending = null;
+      nextTick(() => document.getElementById('lg-code')?.focus());
+    }, { immediate: true });
+    // RG_01_03 : mot de passe coupé pour les utilisateurs quand un SSO est actif ; les admins le gardent, replié.
+    const ssoOn = computed(() => SRV.on ? SRV.info?.sso || {} : { google: store.auth.google.on, github: store.auth.github.on, password_users: true });
+    const pwOpen = ref(false);
+    const showPw = computed(() => !SRV.on || ssoOn.value.password_users !== false || pwOpen.value);
     async function submitLink() {
       lk.ferr = '';
       const inv = lk.info.kind === 'invitation';
@@ -1913,7 +1961,7 @@ app.component('login-screen', {
         busy.value = true;
         try {
           const r = await srvLogin(e, pwd.value); pwd.value = '';
-          if (r?.mfa_required) { Object.assign(mf, { token: r.mfa_token, code: '', err: '', recovery: false }); mode.value = 'mfa'; nextTick(() => document.getElementById('lg-code')?.focus()); }
+          if (r?.mfa_required) { Object.assign(mf, { token: r.mfa_token, code: '', err: '', recovery: false, via: '' }); mode.value = 'mfa'; nextTick(() => document.getElementById('lg-code')?.focus()); }
         }
         // RG_29_03 : après 5 échecs, le serveur impose un délai et le dit (429, ou 401 qui l'annonce).
         catch (x) { err.value = x.status === 401 && !x.retry ? 'Identifiant ou mot de passe incorrect.' : x.status === 401 ? 'Identifiant ou mot de passe incorrect. ' + x.message.replace(/^Identifiants incorrects\.\s*/, '') : x.message; }
@@ -1931,6 +1979,7 @@ app.component('login-screen', {
     }
     function sso(kind) {
       err.value = '';
+      if (SRV.on) { busy.value = true; srvSsoStart(kind).catch(x => { err.value = x.message; busy.value = false; }); return; }
       const u = store.users.find(x => x.status === 'actif' && x.methods.includes(kind));
       if (!u) return (err.value = `Aucun compte lié à ${kind === 'google' ? 'Google' : 'GitHub'} : demande une invitation.`);
       enter(u);
@@ -1966,7 +2015,7 @@ app.component('login-screen', {
     });
     onBeforeUnmount(() => { gone = true; planet?.dispose(); if (window.__sttLoginPlanet === planet) window.__sttLoginPlanet = null; });
     return { pwa, installApp, sky, store, email, pwd, err, submit, sso, enter, crew, LOGO, SVG, mode, reg, regErr, register, done, ssoRegister, strength, GRADES, SRV, busy, host, setup, setupErr, setupStrength, submitSetup,
-      lk, lkStrength, leaveLink, submitLink, mf, submitMfa, leaveMfa, me: computed(() => me_()) };
+      lk, lkStrength, leaveLink, submitLink, mf, submitMfa, leaveMfa, ssoOn, pwOpen, showPw, me: computed(() => me_()) };
   },
   template: `<div class="login">
   <section class="hero">
@@ -1980,17 +2029,20 @@ app.component('login-screen', {
   <section class="login-panel">
     <form v-if="mode==='login'" class="form" @submit.prevent="submit" novalidate>
       <h2>Connexion</h2>
+      <template v-if="showPw">
       <div><label class="label" for="lg-email">Adresse e-mail</label><input id="lg-email" class="input" :class="{bad: err}" type="email" autocomplete="username" v-model="email" placeholder="prenom.nom@exemple.fr"></div>
       <div><label class="label" for="lg-pwd">Mot de passe</label><input id="lg-pwd" class="input" :class="{bad: err}" type="password" autocomplete="current-password" v-model="pwd"></div>
+      </template>
       <div v-if="err" class="err" role="alert" style="margin:0">{{ err }}</div>
       <div v-else-if="SRV.on && SRV.error" class="help warn" role="status" style="margin:0">{{ SRV.error }}</div>
-      <button class="btn primary" type="submit" :disabled="busy">{{ busy ? 'Connexion…' : 'Se connecter' }}</button>
-      <div v-if="SRV.on" class="demo"><span>Serveur <span class="mono">{{ host }}</span> · version {{ SRV.info.version }}. Pas de compte ? Demande-le à un admin du cockpit.</span></div>
-      <template v-if="!SRV.on && (store.auth.google.on || store.auth.github.on)">
-        <div class="or">ou</div>
-        <button v-if="store.auth.google.on" type="button" class="btn sso" @click="sso('google')"><span class="lt">G</span>Continuer avec Google</button>
-        <button v-if="store.auth.github.on" type="button" class="btn sso" @click="sso('github')"><span class="lt" style="background:#2b3557;color:#e7ecff"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" v-html="SVG.branch"></svg></span>Continuer avec GitHub</button>
+      <button v-if="showPw" class="btn primary" type="submit" :disabled="busy">{{ busy ? 'Connexion…' : 'Se connecter' }}</button>
+      <template v-if="ssoOn.google || ssoOn.github">
+        <div v-if="showPw" class="or">ou</div>
+        <button v-if="ssoOn.google" type="button" class="btn sso" :disabled="busy" @click="sso('google')"><span class="lt">G</span>Continuer avec Google</button>
+        <button v-if="ssoOn.github" type="button" class="btn sso" :disabled="busy" @click="sso('github')"><span class="lt" style="background:#2b3557;color:#e7ecff"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" v-html="SVG.branch"></svg></span>Continuer avec GitHub</button>
+        <button v-if="SRV.on && !showPw" type="button" class="btn ghost sm" @click="pwOpen=true">Connexion par mot de passe (admins)</button>
       </template>
+      <div v-if="SRV.on" class="demo"><span>Serveur <span class="mono">{{ host }}</span> · version {{ SRV.info.version }}. {{ ssoOn.google || ssoOn.github ? 'Pas de compte ? Demande une invitation à un admin, puis connecte-toi avec l’adresse invitée.' : 'Pas de compte ? Demande-le à un admin du cockpit.' }}</span></div>
       <div v-if="!SRV.on" class="demo">
         <span>Prototype : comptes fictifs, mot de passe <span class="kbd">demo</span>. Aucune donnée ne quitte ce navigateur.</span>
         <div class="row"><button type="button" class="btn sm" @click="enter(store.users.find(u => u.role==='admin' && u.status==='actif'))">Entrer en admin</button><button type="button" class="btn sm" @click="enter(store.users.find(u => u.role==='superviseur' && u.status==='actif'))">Entrer en superviseur</button><button type="button" class="btn sm" @click="enter(store.users.find(u => u.role==='user' && u.status==='actif'))">Entrer en utilisateur</button></div>
@@ -2000,7 +2052,7 @@ app.component('login-screen', {
     </form>
     <form v-else-if="mode==='mfa'" class="form" @submit.prevent="submitMfa" novalidate>
       <h2>Second facteur</h2>
-      <p class="help" style="margin:0">{{ mf.recovery ? 'Saisis l’un de tes codes de secours. Chacun ne sert qu’une fois.' : 'Saisis le code à six chiffres qu’affiche ton application d’authentification.' }}</p>
+      <p class="help" style="margin:0"><template v-if="mf.via">{{ mf.via }} t’a reconnu ; ton compte demande aussi son second facteur. </template>{{ mf.recovery ? 'Saisis l’un de tes codes de secours. Chacun ne sert qu’une fois.' : 'Saisis le code à six chiffres qu’affiche ton application d’authentification.' }}</p>
       <div><label class="label" for="lg-code">{{ mf.recovery ? 'Code de secours' : 'Code' }}</label>
         <input id="lg-code" class="input mono mfa-code" :class="{bad: mf.err}" v-model="mf.code" :inputmode="mf.recovery ? 'text' : 'numeric'" :autocomplete="mf.recovery ? 'off' : 'one-time-code'" :maxlength="mf.recovery ? 14 : 7" :placeholder="mf.recovery ? 'abcde-23456' : '123456'"></div>
       <div v-if="mf.err" class="err" role="alert" style="margin:0">{{ mf.err }}</div>
@@ -3621,12 +3673,11 @@ app.component('access-view', {
     </div>
     <div v-if="SRV.on" class="card pad">
       <b>Authentification</b>
-      <div class="setting"><b style="font-weight:650">Connexion par mot de passe</b><div class="help" style="margin:2px 0 0">Seule méthode de ce serveur pour l’instant : 12 caractères au minimum, sessions de durée limitée.</div></div>
       <div class="setting"><b style="font-weight:650">Création des comptes</b><div class="help" style="margin:2px 0 0">Sur invitation d’un admin uniquement : un lien à usage unique, valable 72 heures, que tu transmets toi-même.</div></div>
       <div class="setting"><b style="font-weight:650">Mot de passe oublié</b><div class="help" style="margin:2px 0 0">Un admin génère un lien de réinitialisation depuis le menu du compte ; il ferme toutes les sessions du compte.</div></div>
       <div class="setting"><div class="between nw"><div><b style="font-weight:650">Second facteur obligatoire pour les admins</b><div class="help" style="margin:2px 0 0">{{ SRV.settings.require_2fa_admins ? 'Un admin sans second facteur n’a plus les écrans de configuration tant qu’il ne l’a pas activé dans Mon compte.' : SRV.mfa && SRV.mfa.enabled ? 'Facultatif aujourd’hui ; chacun peut l’activer dans Mon compte.' : 'Active d’abord ton propre second facteur dans Mon compte pour pouvoir l’exiger.' }}</div></div><button class="toggle" :class="{on: SRV.settings.require_2fa_admins}" :aria-pressed="SRV.settings.require_2fa_admins" aria-label="Second facteur obligatoire pour les admins" :disabled="!SRV.settings.require_2fa_admins && !(SRV.mfa && SRV.mfa.enabled)" @click="srvRequire2fa(!SRV.settings.require_2fa_admins)"></button></div></div>
       <div class="setting"><div class="between nw"><div><b style="font-weight:650">Les utilisateurs enrôlent leurs machines</b><div class="help" style="margin:2px 0 0">{{ SRV.settings.user_enroll ? 'Depuis Mon compte ; elles leur sont rattachées. Renommer, rattacher et révoquer restent aux admins.' : 'Seuls les admins enrôlent les machines.' }}</div></div><button class="toggle" :class="{on: SRV.settings.user_enroll}" :aria-pressed="SRV.settings.user_enroll" aria-label="Les utilisateurs enrôlent leurs machines" @click="srvUserEnroll(!SRV.settings.user_enroll)"></button></div></div>
-      <div class="setting"><b style="font-weight:650">SSO Google et GitHub, inscriptions libres</b><div class="help" style="margin:2px 0 0">Pas encore disponibles sur ce serveur.</div></div>
+      <srv-sso-settings/>
     </div>
     <div v-else class="card pad">
       <b>Authentification</b>
@@ -5252,6 +5303,91 @@ function contrast(a, b) {
   const x = L(a), y = L(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05);
 }
 const WEEKS = 26;
+/* ---------- mode serveur : SSO Google et GitHub (écran 16, RG_16_13 à RG_16_26) ---------- */
+app.component('srv-sso-settings', {
+  setup() {
+    const S = ref(null), err = ref(''), busy = ref('');
+    const f = reactive({ google: { client_id: '', secret: '', add: '' }, github: { client_id: '', secret: '', add: '' } });
+    const dialog = ref(null);
+    async function load() {
+      try { S.value = (await SRVX.api('/settings/sso')).sso; err.value = ''; for (const p of ['google', 'github']) Object.assign(f[p], { client_id: S.value[p].client_id, secret: '' }); }
+      catch (e) { err.value = e.message; }
+    }
+    load();
+    // Retour d'un test de connexion (RG_16_16).
+    watch(() => SRV.ssoTested, t => {
+      if (!t) return;
+      SRV.ssoTested = null;
+      if (t.error) toast(`Test ${SSO_NAME[t.provider]} : ${t.error}`, 'bad');
+      else toast(`Connexion ${SSO_NAME[t.provider]} testée avec ${t.email} : tu peux l’activer.`, 'good');
+      load();
+    }, { immediate: true });
+    async function patch(body, ok) {
+      const r = await srvTry(() => SRVX.api('/settings/sso', { method: 'PATCH', body }), ok);
+      if (r) { S.value = r.sso; SRVX.info.sso = { google: r.sso.google.enabled, github: r.sso.github.enabled, password_users: r.sso.password_users }; SRV.info = { ...SRVX.info }; }
+      return r;
+    }
+    const dirty = p => !!S.value && (f[p].client_id.trim() !== S.value[p].client_id || !!f[p].secret);
+    async function save(p) {
+      busy.value = p;
+      const body = { [p]: { client_id: f[p].client_id.trim(), ...(f[p].secret ? { secret: f[p].secret } : {}) } };
+      const r = await patch(body, `${SSO_NAME[p]} : réglages enregistrés ; teste la connexion avant de l’activer.`);
+      if (r) f[p].secret = '';
+      busy.value = '';
+      return r;
+    }
+    async function test(p) {
+      if (dirty(p) && !(await save(p))) return;
+      busy.value = p;
+      try { await srvSsoStart(p, 'test'); } catch (e) { toast(e.message, 'bad'); busy.value = ''; }
+    }
+    const toggle = p => patch({ [p]: { enabled: !S.value[p].enabled } }, S.value[p].enabled ? `${SSO_NAME[p]} coupé.` : `Connexion ${SSO_NAME[p]} ouverte.`);
+    const listKey = p => (p === 'google' ? 'domains' : 'orgs');
+    function addItem(p) {
+      const v = f[p].add.trim().toLowerCase();
+      if (!v) return;
+      patch({ [p]: { [listKey(p)]: [...S.value[p][listKey(p)], v] } }).then(r => { if (r) f[p].add = ''; });
+    }
+    const removeItem = (p, v) => patch({ [p]: { [listKey(p)]: S.value[p][listKey(p)].filter(x => x !== v) } });
+    function setRole(v) {
+      if (v === 'admin') {
+        dialog.value = { title: 'Rôle Admin par défaut', text: 'Chaque compte créé automatiquement par Google ou GitHub serait admin : il configurerait le cockpit, les comptes et les machines. À réserver à une organisation de confiance.', ok: 'Choisir Admin', danger: true,
+          run: () => patch({ default_role: 'admin' }, 'Rôle par défaut : Admin.') };
+        return;
+      }
+      patch({ default_role: v }, 'Rôle par défaut enregistré.');
+    }
+    const anySso = computed(() => !!S.value && (S.value.google.enabled || S.value.github.enabled));
+    return { S, err, f, busy, dirty, save, test, toggle, addItem, removeItem, setRole, patch, anySso, dialog, copy, SSO_NAME, SVG };
+  },
+  template: `<div class="sso-settings">
+  <div v-if="err" class="srv-fb bad" role="alert">{{ err }}</div>
+  <template v-if="S">
+  <div class="setting"><div class="between nw"><div><b style="font-weight:650">Connexion par mot de passe</b><div class="help" style="margin:2px 0 0">{{ !anySso ? 'Seule méthode tant qu’aucun SSO n’est actif : 12 caractères au minimum, délai croissant après 5 échecs.' : S.password_users ? 'Ouverte à tous, en plus du SSO.' : 'Réservée aux admins (accès de secours) ; les autres se connectent avec Google ou GitHub.' }}</div></div>
+    <button class="toggle" :class="{on: S.password_users}" :aria-pressed="S.password_users" aria-label="Connexion par mot de passe pour les utilisateurs" :disabled="!anySso" :title="!anySso ? 'Active d’abord Google ou GitHub (RG_16_14)' : null" @click="patch({password_users: !S.password_users}, S.password_users ? 'Mot de passe réservé aux admins.' : 'Mot de passe rouvert à tous.')"></button></div></div>
+  <div v-for="p in ['google','github']" :key="p" class="setting sso-p">
+    <div class="between nw"><div><b style="font-weight:650">SSO {{ SSO_NAME[p] }}</b><div class="help" style="margin:2px 0 0">{{ p==='google' ? 'OpenID Connect, flux code avec PKCE ; e-mail vérifié exigé.' : 'OAuth 2.0 ; e-mail principal vérifié, organisations contrôlées à chaque connexion.' }}</div></div>
+      <div class="row nw" style="gap:8px"><span class="badge" :class="S[p].enabled ? 'good' : S[p].tested ? 'warn' : 'off'"><span class="dot"></span>{{ S[p].enabled ? 'actif' : S[p].tested ? 'testé, coupé' : S[p].client_id && S[p].secret_set ? 'à tester' : 'non configuré' }}</span>
+        <button class="toggle" :class="{on: S[p].enabled}" :aria-pressed="S[p].enabled" :aria-label="'SSO ' + SSO_NAME[p]" :disabled="!S[p].enabled && !S[p].tested" :title="!S[p].enabled && !S[p].tested ? 'Teste d’abord la connexion (RG_16_16)' : null" @click="toggle(p)"></button></div></div>
+    <div class="form-grid sso-form">
+      <div><label class="label" :for="'sso-id-' + p">Client ID</label><input :id="'sso-id-' + p" class="input mono" v-model="f[p].client_id" autocomplete="off" spellcheck="false"></div>
+      <div><label class="label" :for="'sso-sec-' + p">Secret client</label><input :id="'sso-sec-' + p" class="input mono" type="password" v-model="f[p].secret" autocomplete="new-password" :placeholder="S[p].secret_set ? 'défini · laisser vide pour le garder' : 'à saisir'"></div>
+      <div class="span2"><span class="label">Adresse de retour à déclarer chez {{ SSO_NAME[p] }}</span><div class="row nw" style="gap:6px"><code class="codebox mono" style="flex:1;margin:0">{{ S[p].redirect_uri }}</code><button type="button" class="btn sm icon ghost" :aria-label="'Copier l’adresse de retour ' + SSO_NAME[p]" @click="copy(S[p].redirect_uri)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.copy"></svg></button></div></div>
+      <div class="span2"><span class="label">{{ p==='google' ? 'Domaines autorisés (claim hd)' : 'Organisations autorisées' }}</span>
+        <div class="row" style="gap:6px"><span v-for="v in S[p][p==='google' ? 'domains' : 'orgs']" :key="v" class="chip mono">{{ v }}<button type="button" class="x" :aria-label="'Retirer ' + v" @click="removeItem(p, v)">×</button></span>
+          <input class="input" style="width:200px;min-height:32px;font-size:13.5px" v-model="f[p].add" :placeholder="p==='google' ? 'exemple.fr' : 'organisation'" :aria-label="p==='google' ? 'Ajouter un domaine' : 'Ajouter une organisation'" @keydown.enter.prevent="addItem(p)"><button type="button" class="btn sm ghost" @click="addItem(p)">Ajouter</button></div>
+        <div class="help" style="margin:4px 0 0">{{ (p==='google' ? S[p].domains : S[p].orgs).length ? '' : p==='google' ? 'Liste vide : aucun filtre de domaine ; l’invitation reste exigée (RG_16_18).' : 'Liste vide : aucune organisation exigée.' }}</div></div>
+      <div class="span2 row" style="gap:8px;justify-content:flex-end"><button type="button" class="btn sm" :disabled="!dirty(p) || busy===p" @click="save(p)">Enregistrer</button><button type="button" class="btn sm primary" :disabled="!(f[p].client_id && (S[p].secret_set || f[p].secret)) || busy===p" @click="test(p)">Tester la connexion</button></div>
+    </div>
+  </div>
+  <div class="setting"><div class="between nw"><div><b style="font-weight:650">Création automatique des comptes SSO</b><div class="help" style="margin:2px 0 0">{{ S.auto_create ? 'Un compte inconnu est créé à sa première connexion, au rôle par défaut, et inscrit au journal d’audit.' : 'Coupée : une invitation à cette adresse est requise.' }}</div></div><button class="toggle" :class="{on: S.auto_create}" :aria-pressed="S.auto_create" aria-label="Création automatique des comptes SSO" @click="patch({auto_create: !S.auto_create}, S.auto_create ? 'Création automatique coupée.' : 'Création automatique activée.')"></button></div>
+    <label v-if="S.auto_create" class="between nw" style="margin-top:10px"><span class="t2">Rôle par défaut</span><select class="input" style="width:auto;min-height:34px;font-size:14px" :value="S.default_role" aria-label="Rôle par défaut des comptes SSO" @change="setRole($event.target.value); $event.target.value = S.default_role"><option value="user">Utilisateur</option><option value="superviseur">Superviseur</option><option value="admin">Admin</option></select></label></div>
+  <p class="help" style="margin:4px 0 0">Le SSO passe par le navigateur ; dans l’application de bureau, connecte-toi par mot de passe (et second facteur).</p>
+  </template>
+  <confirm-dialog v-if="dialog" :d="dialog" @close="dialog=null"/>
+</div>`,
+});
+
 /* ---------- mode serveur : second facteur TOTP (RG_29_15), dans Mon compte ---------- */
 app.component('srv-mfa-card', {
   setup() {
@@ -5498,7 +5634,7 @@ app.component('account-view', {
       <div><label class="label" for="ac-mail">Adresse e-mail</label><input id="ac-mail" class="input" :class="{bad: ferr.email}" type="email" v-model="f.email" autocomplete="email" :readonly="SRV.on"><div v-if="ferr.email" class="err">{{ ferr.email }}</div><div v-else-if="SRV.on" class="help">Sert à te connecter ; elle ne change pas ici.</div></div>
       <div><label class="label" for="ac-first">Prénom</label><input id="ac-first" class="input" :class="{bad: ferr.first}" v-model="f.first" autocomplete="given-name"><div v-if="ferr.first" class="err">{{ ferr.first }}</div></div>
       <div><label class="label" for="ac-last">Nom</label><input id="ac-last" class="input" :class="{bad: ferr.last}" v-model="f.last" autocomplete="family-name"><div v-if="ferr.last" class="err">{{ ferr.last }}</div></div>
-      <div class="span2 between"><div class="row" style="gap:6px"><span class="help" style="margin:0">Connexion</span><span v-for="m in me.methods" :key="m" class="badge">{{ {google:'Google', github:'GitHub', mdp:'Mot de passe'}[m] }}</span><button type="button" class="btn sm ghost" @click="pw.open=!pw.open">{{ pw.open ? 'Fermer' : 'Changer de mot de passe' }}</button><button v-if="SRV.on" type="button" class="btn sm ghost" @click="closeOthers" title="Ferme les sessions de tes autres navigateurs et appareils (RG_29_14)">Fermer mes autres sessions</button></div>
+      <div class="span2 between"><div class="row" style="gap:6px"><span class="help" style="margin:0">Connexion</span><span v-for="m in me.methods" :key="m" class="badge">{{ {google:'Google', github:'GitHub', mdp:'Mot de passe'}[m] }}</span><button v-if="!SRV.on || me.methods.includes('mdp')" type="button" class="btn sm ghost" @click="pw.open=!pw.open">{{ pw.open ? 'Fermer' : 'Changer de mot de passe' }}</button><button v-if="SRV.on" type="button" class="btn sm ghost" @click="closeOthers" title="Ferme les sessions de tes autres navigateurs et appareils (RG_29_14)">Fermer mes autres sessions</button></div>
         <button class="btn primary" type="submit" :disabled="!dirty">Enregistrer le profil</button></div>
       <div v-if="pw.open" class="span2 card pad" style="display:grid;gap:10px;background:var(--bg-2)">
         <div class="form-grid" style="padding:0">
@@ -5673,8 +5809,11 @@ Object.assign(app.config.globalProperties, { ROLES, roleCls, teamOf, curProjId, 
     SRVX.onLive = v => { SRV.live = v; };
     SRVX.onExpired = () => srvSignedOut('Session expirée : reconnecte-toi.');
     srvHeartbeat();
-    if (SRVX.token) {
-      try { await srvHydrate(); SRVX.connect(); }
+    // Retour du SSO : une session neuve, ou le second temps de la connexion ; un test d'admin reprend sa session.
+    const sso = SRV.ssoCode ? await srvSsoReturn() : false;
+    if (sso === true) { /* session ouverte par srvAdopt */ }
+    else if (SRVX.token) {
+      try { await srvHydrate(); SRVX.connect(); if (sso === 'test') location.hash = 'acces'; }
       catch (e) { srvSignedOut(e.status === 401 ? 'Session expirée : reconnecte-toi.' : ''); SRV.error = e.message; }
     }
   }

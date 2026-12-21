@@ -388,6 +388,28 @@ Un code TOTP en plus du mot de passe, pour chaque compte qui le veut, et exigibl
 - **Spec Markdown** : [Authentification](spec/comptes-personas-machines.md#authentification) (RG_29_08, RG_29_15)
 - **Vérification** : `server/test/mfa.test.ts` (11 tests : vecteurs de la RFC 6238, coffre, connexion, rejeu, codes de secours, réglage, délai, ligne de commande), `e2e/interface/second_facteur.py` (21 contrôles, deux navigateurs et un téléphone) · décisions [second facteur](lots-serveur.md#décisions-prises-pour-le-second-facteur)
 
+### SSO Google et GitHub
+
+Les comptes se connectent avec Google ou GitHub, sous le contrôle de l'admin.
+
+**Scope :**
+- **Réglages** dans Utilisateurs et accès :
+  - identifiant et secret client, ce dernier scellé et jamais réaffiché ;
+  - test réel avant activation ;
+  - domaines autorisés (Google), organisations autorisées (GitHub) ;
+  - création automatique et rôle par défaut ;
+  - mot de passe réservé aux admins.
+- **Connexion** : PKCE, nonce et state ; e-mail vérifié exigé ; compte lié, invité, créé ou refusé avec la raison ; second facteur ensuite s'il est actif.
+- **Mon compte** et **Utilisateurs et accès** montrent les moyens de connexion de chaque compte.
+
+![Réglages du SSO Google : identifiant, secret défini, adresse de retour, domaine autorisé](avancement/sso-reglages.webp)
+
+![Écran de connexion avec Google, mot de passe réservé aux admins](avancement/sso-connexion.webp)
+
+- **Spec Markdown** : [SSO Google et GitHub](spec/comptes-personas-machines.md#sso-google-et-github) (RG_29_06 à RG_29_09)
+- **Spec HTML** : [Connexion](spec/ecrans/index.html#connexion) · [Utilisateurs et accès](spec/ecrans/index.html#acces)
+- **Vérification** : `server/test/sso.test.ts` (6 tests, fournisseurs Google et GitHub simulés), `e2e/interface/sso.py` (21 contrôles, fournisseur OpenID Connect simulé) · décisions [SSO](lots-serveur.md#décisions-prises-pour-le-sso)
+
 ## Étapes restantes
 
 Toutes les étapes prévues sont faites : chaque écran du prototype travaille sur le serveur. Restent les points ouverts ci-dessous.
@@ -399,9 +421,7 @@ Toutes les étapes prévues sont faites : chaque écran du prototype travaille s
 - **Première release du runner** : créer la clé de signature, la mettre dans le secret `RUNNER_SIGNING_KEY`, commiter la clé publique, pousser `runner-v<version>`, puis réinstaller une fois les runners existants ([mise en place](runner-releases.md#mise-en-place-une-fois)). La cible Windows arm64 est à confirmer au premier passage de la CI.
 - **Contrats** : valider Codex et Antigravity en direct, et dérouler le scénario de contrat complet en direct ([tests de contrat](tests-de-contrat.md#en-direct---live)).
 - **Routage** : fait pour les machines qui annoncent leurs modèles. Codex, Antigravity, et Vibe sans `stt-runner --models`, n'en annoncent pas encore : leurs machines restent éligibles à tout modèle.
-- **Sécurité des comptes** ([authentification](spec/comptes-personas-machines.md#authentification), [rôles et droits](spec/comptes-personas-machines.md#rôles-et-droits)) :
-  - SSO Google et GitHub (RG_29_06 à 09) ;
-  - inscriptions libres ;
+- **Sécurité des comptes** : les inscriptions libres ne sont pas faites ([authentification](spec/comptes-personas-machines.md#authentification), [rôles et droits](spec/comptes-personas-machines.md#rôles-et-droits)).
 - **Tarifs** : ceux de `config/pricing.yaml` sont à renseigner pour que l'équivalent coût de Codex, d'Antigravity et des modèles Mistral couverts par l'abonnement soit calculé.
 
 ## Vérifier soi-même

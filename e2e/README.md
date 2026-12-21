@@ -19,6 +19,8 @@ Scripts lancés à la main, hors `npm test` : ils demandent un navigateur (Playw
 
 - `interface/second_facteur.py` (RG_29_15) : mise en place depuis Mon compte (QR code, clé, mauvais code refusé, dix codes de secours copiés), connexion en deux temps avec le code de l'application puis avec un code de secours, réglage « obligatoire pour les admins » (Bob, sans second facteur, voit le bandeau, l'active et retrouve les écrans de configuration), retrait par un admin pour un appareil perdu, étape du code sur téléphone, journal d'audit. Le test calcule les codes comme une application d'authentification. Captures sous `stt-2fa/`.
 
+- `interface/sso.py` (RG_29_06 à RG_29_09) : un fournisseur OpenID Connect simulé (consentement immédiat, PKCE vérifié à l'échange). L'admin saisit identifiant et secret de Google, teste la connexion (aller-retour complet), l'active, restreint au domaine ; une invitée se connecte avec Google (compte créé au rôle de l'invitation, méthode Google dans Mon compte) ; une adresse sans invitation, puis une adresse hors domaine, sont refusées avec la raison ; le mot de passe coupé pour les utilisateurs reste aux admins. Captures sous `stt-sso/`.
+
 - `interface/connexion_planete.py` : écran de connexion, trois formats (grand écran, écran court, téléphone). La planète est entière, sous le logo et au-dessus du titre. La souris la prend (curseur main), glisser la fait tourner et l'incline, et un geste hors de la planète ne la prend pas. Sur téléphone, la mention passe sous les icônes. WebGL logiciel (SwiftShader) : quelques minutes ici. Captures sous `stt-planete/`.
 
 ```sh
@@ -35,6 +37,7 @@ python3 e2e/interface/w9_releases.py   # demande aussi cargo
 python3 e2e/interface/journal_audit.py
 python3 e2e/interface/indicateurs.py
 python3 e2e/interface/second_facteur.py
+python3 e2e/interface/sso.py
 python3 e2e/interface/connexion_planete.py
 ```
 

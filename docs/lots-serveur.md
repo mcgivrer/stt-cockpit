@@ -52,6 +52,18 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 - **Dépôts locaux** : `STT_ALLOW_FILE_REPOS=1` accepte `file:///…` pour les tests et le poste unique (serveur embarqué, lot D).
 - **Protocole v2** : un runner v1 est refusé avec la consigne de se mettre à jour.
 
+## Décisions prises pour le SSO
+
+- **Flux** (RG_01_11 à RG_01_14) : Google en OpenID Connect, flux code avec PKCE (S256), `state` et `nonce` vérifiés au retour ; GitHub en OAuth 2.0, flux code avec `state`. Le navigateur revient sur le serveur (`/api/v1/auth/sso/<fournisseur>/callback`), qui échange le code, puis le renvoie sur `#sso/<code>` : ce code de 2 minutes, à usage unique, s'échange contre le résultat. Aucun jeton de session ne passe dans une adresse, et le code quitte l'adresse dès l'ouverture.
+- **Jeton d'identité Google** : reçu directement du point d'échange en TLS. OpenID Connect Core (3.1.3.7, point 6) admet alors la validation du serveur TLS à la place de la vérification de signature. Émetteur, audience, expiration et nonce sont vérifiés ; `email_verified` est exigé, et `hd` est comparé aux domaines autorisés.
+- **GitHub** : l'e-mail retenu est l'adresse principale vérifiée, lue sur `/user/emails`. L'appartenance à une organisation autorisée (`/user/memberships/orgs`, portée `read:org`) est vérifiée à chaque connexion (RG_16_21).
+- **Quel compte** : l'identité déjà liée (sub Google, identifiant numérique GitHub). Sinon le compte de cette adresse, vérifiée par le fournisseur, auquel elle est liée à cette occasion (RG_17_17), avec audit. Sinon une invitation en cours : le compte est créé au rôle de l'invitation, sans mot de passe, et l'invitation consommée (RG_29_06). Sinon la création automatique, si elle est active, au rôle par défaut (RG_16_23 à RG_16_25 ; choisir Admin demande une confirmation). Sinon refus, avec la raison. Un compte suspendu est refusé.
+- **Second facteur** : un compte qui l'a passe par son code après Google ou GitHub, comme après le mot de passe.
+- **Réglages** (RG_16_13 à RG_16_22) : identifiant et secret client par fournisseur. Le secret est scellé par le coffre (RG_29_08) et jamais réaffiché : l'écran dit seulement « défini ». Changer l'un ou l'autre coupe le fournisseur et demande un nouveau test : un aller-retour réel chez le fournisseur, sans connexion (RG_16_16). L'adresse de retour à déclarer chez le fournisseur est affichée (`STT_PUBLIC_URL` derrière un proxy, sinon l'adresse de la requête). Les domaines et les organisations se règlent par fournisseur.
+- **Mot de passe** : il se coupe pour les utilisateurs seulement si un SSO est actif (RG_16_14) ; les admins le gardent comme accès de secours (RG_29_09), replié sur l'écran de connexion. Le dernier SSO coupé le rouvre à tous.
+- **Application de bureau** : Google refuse les vues web intégrées pour OAuth. Le SSO passe donc par un navigateur ; dans l’application, la connexion se fait par mot de passe (et second facteur). Les réglages du SSO le disent.
+- **Tests** : `STT_SSO_ENDPOINTS` remplace les adresses des fournisseurs par un fournisseur simulé, dans les tests du serveur et l'e2e `sso.py`.
+
 ## Décisions prises pour le second facteur
 
 - **TOTP** (RG_29_15) : RFC 6238, SHA-1, 6 chiffres, pas de 30 s, la norme que lisent Aegis, Google Authenticator, 1Password ou Bitwarden. Décalage d'horloge admis : un pas avant ou après. Un code ne se rejoue pas : le dernier pas utilisé est gardé. Pas de SMS ni de courriel (pas de SMTP, et ces canaux sont plus faibles).

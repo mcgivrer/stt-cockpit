@@ -9,7 +9,8 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { Audit } from './audit.ts';
 import { Mfa } from './mfa.ts';
 import { Vault } from './secrets.ts';
-import { Auth, type Role, bearer, passwordProblem, requireRole, sha256 } from './auth.ts';
+import { type Endpoints, type Identity, PROVIDER_NAME, PROVIDERS, type Provider, Sso } from './sso.ts';
+import { Auth, type Role, type User, bearer, passwordProblem, requireRole, sha256 } from './auth.ts';
 import { Comptes } from './comptes.ts';
 import { UsageBoard } from './usage.ts';
 import { Cards } from './cards.ts';
@@ -54,6 +55,8 @@ export interface App {
   /** Second facteur TOTP (RG_29_15) et coffre des secrets (RG_29_08). */
   mfa: Mfa;
   vault: Vault;
+  /** SSO Google et GitHub (RG_29_06 à RG_29_09). */
+  sso: Sso;
   /** Écoute réseau local en cours (lot D), ou null. */
   lan: LanInfo | null;
   /** Démarre l'écoute HTTPS du réseau local (config.lanPort, tlsCert, tlsKey), après `fastify.listen`. */
@@ -70,6 +73,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   // RG_29_08 : coffre des secrets gardés en base ; RG_29_15 : second facteur.
   const vault = new Vault(config.dataDir === ':memory:' ? ':memory:' : config.dataDir, config.masterKey);
   const mfa = new Mfa(db, vault);
+  const sso = new Sso(db, vault, config.ssoEndpoints as Partial<Endpoints>);
   let closing = false; // vrai pendant close() : les fermetures de sockets ne touchent plus la base
   const auth = new Auth(db, config.sessionHours);
   const machines = new Machines(db, hub, config.enrollmentHours);
@@ -162,6 +166,8 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     version: config.version,
     protocol: PROTOCOL_VERSION,
     setup_required: auth.userCount() === 0,
+    // RG_01_11, RG_01_13, RG_01_03 : moyens de connexion ouverts, rien d'autre.
+    sso: sso.publicView(),
     // L'empreinte annoncée ici n'est qu'une information : le runner se fie à celle de son code d'enrôlement.
     lan: lan.info ? { port: lan.info.port, urls: lan.info.urls, fingerprint: showFingerprint(lan.info.fingerprint) } : null,
   }));
@@ -200,6 +206,10 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
       const next = loginThrottle.fail(keys);
       const tail = next > 0 ? ` Trop d'échecs : prochain essai dans ${delayText(next)}.` : '';
       return reply.code(401).send({ error: 'bad_credentials', message: `Identifiants incorrects.${tail}`, retry_after: next > 0 ? Math.ceil(next / 1000) : null });
+    }
+    // RG_01_03, RG_29_09 : le mot de passe coupé pour les utilisateurs quand un SSO est actif ; les admins le gardent.
+    if (u.role !== 'admin' && !sso.config().password_users) {
+      return reply.code(403).send({ error: 'password_disabled', message: 'La connexion par mot de passe est réservée aux admins : continue avec Google ou GitHub.' });
     }
     // RG_29_15 : avec un second facteur, le mot de passe ne suffit pas. Le délai n'est remis à zéro qu'une fois le code
     // donné : repasser par le mot de passe ne rouvre pas les essais du code.
@@ -244,7 +254,11 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     if (t) auth.logout(t);
     return { ok: true };
   });
-  fastify.get('/api/v1/auth/me', { preHandler: user }, async (req) => ({ user: { ...req.user!, mfa: mfa.status(req.user!.id) } }));
+  fastify.get('/api/v1/auth/me', { preHandler: user }, async (req) => {
+    const u = req.user!;
+    const pw = (db.prepare('SELECT password_hash IS NOT NULL AS p FROM users WHERE id = ?').get(u.id) as { p: number }).p === 1;
+    return { user: { ...u, mfa: mfa.status(u.id), has_password: pw, identities: sso.identitiesOf(u.id) } };
+  });
 
   // ---- utilisateurs (admin) ---------------------------------------------------------------------------------------------
   fastify.get('/api/v1/users', { preHandler: admin }, async () => ({ users: comptes.list() }));
@@ -387,6 +401,110 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     }),
     async (req) => ({ closed: comptes.revokeSessions(req.user!.id, sha256(bearer(req)!)) }),
   );
+
+  // ---- SSO Google et GitHub (RG_29_06 à RG_29_09, écrans 01 et 16) -----------------------------------------------------------
+  const originOf = (req: { protocol: string; headers: Record<string, unknown> }) => config.publicUrl ?? `${req.protocol}://${String(req.headers.host ?? 'localhost')}`;
+  const providerOf = (v: unknown): Provider => {
+    if (!PROVIDERS.includes(v as Provider)) throw new Problem(404, 'not_found', 'Fournisseur inconnu : google ou github.');
+    return v as Provider;
+  };
+  /**
+   * Le compte d'une identité vérifiée : déjà lié ; sinon le compte de cette adresse, lié à cette occasion (RG_17_17,
+   * e-mail vérifié par le fournisseur) ; sinon une invitation en cours (RG_29_06) ; sinon la création automatique si
+   * elle est active (RG_16_23, RG_16_24) ; sinon refusé.
+   */
+  async function ssoAccount(i: Identity, ip: string | null): Promise<{ user: User; how: 'lie' | 'liaison' | 'invitation' | 'creation' }> {
+    const via = PROVIDER_NAME[i.provider];
+    const linked = sso.linkedUser(i);
+    const suspended = () => new Problem(403, 'suspended', 'Ce compte est suspendu : vois avec un admin.');
+    if (linked) {
+      const u = auth.userById(linked);
+      if (!u) throw suspended();
+      sso.link(u.id, i);
+      return { user: u, how: 'lie' };
+    }
+    const row = db.prepare('SELECT id, status FROM users WHERE email = ?').get(i.email) as { id: string; status: string } | undefined;
+    if (row) {
+      const u = auth.userById(row.id);
+      if (!u) throw suspended();
+      sso.link(u.id, i);
+      audit.record({ actor: u, action: 'compte.sso_lie', target: { kind: 'compte', id: u.id, label: u.name }, after: { fournisseur: via, email: i.email }, note: `${via} lié à la connexion, e-mail vérifié par ${via}`, ip });
+      return { user: u, how: 'liaison' };
+    }
+    const inv = await comptes.acceptBySso(i.email, i.name);
+    if (inv) {
+      sso.link(inv.user.id, i);
+      audit.record({ actor: inv.user, action: 'invitation.acceptee', target: { kind: 'compte', id: inv.user.id, label: inv.user.name }, note: `compte créé au rôle ${inv.role}, par ${via}`, ip });
+      return { user: inv.user, how: 'invitation' };
+    }
+    const c = sso.config();
+    if (c.auto_create) {
+      const u = await auth.createUser({ email: i.email, name: i.name.slice(0, 80), role: c.default_role, password: null });
+      sso.link(u.id, i);
+      audit.record({ actor: u, action: 'compte.cree', target: { kind: 'compte', id: u.id, label: u.name }, after: { name: u.name, role: u.role, email: u.email }, note: `création automatique par ${via} (RG_16_24)`, ip });
+      return { user: u, how: 'creation' };
+    }
+    throw new Problem(403, 'no_account', `Pas de compte pour ${i.email} : demande une invitation à un admin.`);
+  }
+  // Réglages, vus par l'admin et le journal : jamais un secret, seulement qu'il est défini (et s'il a changé).
+  const ssoAudit = () => {
+    const c = sso.config(), key = (sealed: string | null) => (sealed ? `définie · ${sha256(sealed).slice(0, 6)}` : 'absente');
+    return {
+      password_users: c.password_users, auto_create: c.auto_create, default_role: c.default_role,
+      google_enabled: c.google.enabled, google_client_id: c.google.client_id, google_cle: key(c.google.secret), google_domains: c.google.domains,
+      github_enabled: c.github.enabled, github_client_id: c.github.client_id, github_cle: key(c.github.secret), github_orgs: c.github.orgs,
+    };
+  };
+  fastify.get('/api/v1/settings/sso', { preHandler: admin }, async (req) => ({ sso: sso.view(originOf(req)) }));
+  fastify.patch<{ Body: Parameters<Sso['update']>[0] }>(
+    '/api/v1/settings/sso',
+    audit.route(admin, { action: 'reglages.sso', before: () => ssoAudit(), after: () => ssoAudit(), target: () => ({ kind: 'reglages', id: 'sso', label: 'Connexion : mot de passe et SSO' }) }),
+    async (req) => {
+      sso.update(req.body ?? {});
+      return { sso: sso.view(originOf(req)) };
+    },
+  );
+  // Aller : l'adresse du fournisseur. `test` (admin) : un essai des réglages, sans connexion (RG_16_16).
+  fastify.post<{ Params: { provider: string }; Body: { mode?: string } }>('/api/v1/auth/sso/:provider/start', async (req, reply) => {
+    const p = providerOf(req.params.provider);
+    const mode = req.body?.mode === 'test' ? 'test' : 'login';
+    let userId: string | null = null;
+    if (mode === 'test') {
+      const r = await admin(req, reply);
+      if (r) return r;
+      userId = req.user!.id;
+    }
+    return sso.start(p, mode, userId, originOf(req));
+  });
+  // Retour du fournisseur (navigation du navigateur) : le résultat est gardé contre un code, et le navigateur renvoyé au cockpit.
+  fastify.get<{ Params: { provider: string }; Querystring: { code?: string; state?: string; error?: string } }>('/api/v1/auth/sso/:provider/callback', async (req, reply) => {
+    const p = providerOf(req.params.provider);
+    const st = sso.takeState(p, req.query.state ?? '');
+    if (!st) return reply.redirect(`${originOf(req)}/#sso/${sso.keep({ kind: 'error', provider: p, message: 'Retour inattendu ou expiré : recommence la connexion.' })}`);
+    const back = (v: Record<string, unknown>) => reply.redirect(`${st.origin}/#sso/${sso.keep({ provider: p, mode: st.mode, ...v })}`);
+    if (req.query.error) return back({ kind: 'error', message: req.query.error === 'access_denied' ? 'Connexion annulée chez le fournisseur.' : `Le fournisseur a refusé la connexion (${String(req.query.error).slice(0, 80)}).` });
+    try {
+      const i = await sso.identity(st, String(req.query.code ?? ''));
+      if (st.mode === 'test') {
+        sso.markTested(p);
+        const by = st.userId ? auth.userById(st.userId) : null;
+        audit.record({ actor: by, action: 'reglages.sso_teste', target: { kind: 'reglages', id: 'sso', label: `SSO ${PROVIDER_NAME[p]}` }, note: `connexion testée avec ${i.email}`, ip: req.ip });
+        return back({ kind: 'test', email: i.email, name: i.name });
+      }
+      const { user: u, how } = await ssoAccount(i, req.ip);
+      // RG_29_15 : le second facteur s'applique aussi après le SSO.
+      if (mfa.enabled(u.id)) return back({ kind: 'mfa', ...mfa.challenge(u.id, [`compte:${u.email}`, `ip:${req.ip}`, `mfa:${u.id}`]) });
+      return back({ kind: 'session', how, token: auth.openSession(u.id), user: u });
+    } catch (e) {
+      if (!(e instanceof Problem)) req.log.error(e);
+      return back({ kind: 'error', message: e instanceof Problem ? e.message : 'Échec de la connexion SSO : le fournisseur n’a pas répondu comme prévu.' });
+    }
+  });
+  fastify.post<{ Body: { code?: string } }>('/api/v1/auth/sso/exchange', async (req, reply) => {
+    const v = sso.take(String(req.body?.code ?? ''));
+    if (!v) return reply.code(410).send({ error: 'sso_expired', message: 'Retour SSO expiré ou déjà utilisé : recommence la connexion.' });
+    return v;
+  });
 
   // ---- second facteur (RG_29_15) ---------------------------------------------------------------------------------------------
   // Essais de code d'un compte connecté (désactiver, nouveaux codes de secours) : même délai qu'à la connexion.
@@ -1156,6 +1274,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     usage: usageBoard,
     mfa,
     vault,
+    sso,
     notifications,
     releases,
     cards,
