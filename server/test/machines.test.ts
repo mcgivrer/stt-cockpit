@@ -33,11 +33,11 @@ describe('lot W : machines', () => {
   });
 
   it('RG_28_06 : sans autorisation, seul un admin enrôle ; autorisé, chacun enrôle une machine rattachée à lui', async () => {
-    assert.deepEqual((await api('/api/v1/settings', { token: tok.ana })).json.settings, { user_enroll: false });
+    assert.deepEqual((await api('/api/v1/settings', { token: tok.ana })).json.settings, { user_enroll: false, require_2fa_admins: false });
     assert.equal((await api('/api/v1/machines/enrollments', { token: tok.ana, body: {} })).status, 403);
     assert.equal((await api('/api/v1/settings', { method: 'PATCH', token: tok.ana, body: { user_enroll: true } })).status, 403);
     assert.equal((await api('/api/v1/settings', { method: 'PATCH', token: tok.admin, body: { user_enroll: 'oui' } })).status, 400);
-    assert.deepEqual((await api('/api/v1/settings', { method: 'PATCH', token: tok.admin, body: { user_enroll: true } })).json.settings, { user_enroll: true });
+    assert.deepEqual((await api('/api/v1/settings', { method: 'PATCH', token: tok.admin, body: { user_enroll: true } })).json.settings, { user_enroll: true, require_2fa_admins: false });
     // Ana ne peut pas rattacher sa machine à quelqu'un d'autre : elle est à elle.
     const e = await api('/api/v1/machines/enrollments', { token: tok.ana, body: { owner_id: uid.bob } });
     assert.equal(e.status, 201);

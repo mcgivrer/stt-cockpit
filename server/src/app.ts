@@ -7,6 +7,8 @@ import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { Audit } from './audit.ts';
+import { Mfa } from './mfa.ts';
+import { Vault } from './secrets.ts';
 import { Auth, type Role, bearer, passwordProblem, requireRole, sha256 } from './auth.ts';
 import { Comptes } from './comptes.ts';
 import { UsageBoard } from './usage.ts';
@@ -49,6 +51,9 @@ export interface App {
   audit: Audit;
   /** Consommation et indicateurs (lot W8, lot indicateurs). */
   usage: UsageBoard;
+  /** Second facteur TOTP (RG_29_15) et coffre des secrets (RG_29_08). */
+  mfa: Mfa;
+  vault: Vault;
   /** Écoute réseau local en cours (lot D), ou null. */
   lan: LanInfo | null;
   /** Démarre l'écoute HTTPS du réseau local (config.lanPort, tlsCert, tlsKey), après `fastify.listen`. */
@@ -62,6 +67,9 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   const config = loadConfig(process.env, overrides);
   const db = openDb(config.dataDir === ':memory:' ? ':memory:' : join(config.dataDir, 'stt.db'));
   const hub = new Hub();
+  // RG_29_08 : coffre des secrets gardés en base ; RG_29_15 : second facteur.
+  const vault = new Vault(config.dataDir === ':memory:' ? ':memory:' : config.dataDir, config.masterKey);
+  const mfa = new Mfa(db, vault);
   let closing = false; // vrai pendant close() : les fermetures de sockets ne touchent plus la base
   const auth = new Auth(db, config.sessionHours);
   const machines = new Machines(db, hub, config.enrollmentHours);
@@ -112,8 +120,18 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   await fastify.register(websocket, { options: { maxPayload: 4 * 1024 * 1024 } });
 
   const user = requireRole(auth);
-  const admin = requireRole(auth, 'admin');
+  const adminRole = requireRole(auth, 'admin');
   const supervisor = requireRole(auth, 'superviseur');
+  // RG_29_15 : quand le réglage l'exige, un admin sans second facteur n'a pas les routes réservées aux admins ; il garde
+  // Mon compte pour l'activer.
+  const require2fa = () => (db.prepare("SELECT value FROM settings WHERE key = 'require_2fa_admins'").get() as { value: string } | undefined)?.value === '1';
+  const admin = async (req: Parameters<typeof adminRole>[0], reply: Parameters<typeof adminRole>[1]) => {
+    const r = await adminRole(req, reply);
+    if (r) return r;
+    if (require2fa() && !mfa.enabled(req.user!.id)) {
+      return reply.code(403).send({ error: 'mfa_required', message: 'Le second facteur est obligatoire pour les admins : active-le dans Mon compte.' });
+    }
+  };
 
   // États gardés au journal d'audit : des champs choisis, les comptes par leur nom.
   const nameOf = (id: string | null | undefined): string | null =>
@@ -177,21 +195,56 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
         .header('retry-after', String(s))
         .send({ error: 'too_many_attempts', message: `Trop d'échecs de connexion : réessaie dans ${delayText(wait)}.`, retry_after: s });
     }
-    const res = await auth.login(email, String(b.password ?? ''));
-    if (!res) {
+    const u = await auth.checkPassword(email, String(b.password ?? ''));
+    if (!u) {
       const next = loginThrottle.fail(keys);
       const tail = next > 0 ? ` Trop d'échecs : prochain essai dans ${delayText(next)}.` : '';
       return reply.code(401).send({ error: 'bad_credentials', message: `Identifiants incorrects.${tail}`, retry_after: next > 0 ? Math.ceil(next / 1000) : null });
     }
+    // RG_29_15 : avec un second facteur, le mot de passe ne suffit pas. Le délai n'est remis à zéro qu'une fois le code
+    // donné : repasser par le mot de passe ne rouvre pas les essais du code.
+    if (mfa.enabled(u.id)) return { mfa_required: true, ...mfa.challenge(u.id, [...keys, `mfa:${u.id}`]) };
     loginThrottle.succeed(keys);
-    return res;
+    return { token: auth.openSession(u.id), user: u };
   });
+  // RG_29_15 : second temps de la connexion, le code de l'application ou un code de secours.
+  fastify.post<{ Body: { mfa_token?: string; code?: string } }>(
+    '/api/v1/auth/login/2fa',
+    audit.route(null, {
+      action: (_q, res) => (res?.mfa_used === 'recovery' ? 'compte.2fa_secours' : null),
+      actor: (_q, res) => (res?.user ? { id: res.user.id, name: res.user.name } : null),
+      target: (_q, res) => (res?.user ? { kind: 'compte', id: res.user.id, label: res.user.name } : null),
+      note: (_q, res) => `connexion avec un code de secours ; ${res?.recovery_left ?? 0} restant(s)`,
+    }),
+    async (req, reply) => {
+      const token = String(req.body?.mfa_token ?? '');
+      const c = mfa.pendingChallenge(token);
+      if (!c) return reply.code(401).send({ error: 'mfa_expired', message: 'Étape expirée ou trop d’essais : reconnecte-toi avec ton mot de passe.' });
+      const wait = loginThrottle.wait(c.keys);
+      if (wait > 0) {
+        const sec = Math.ceil(wait / 1000);
+        return reply.code(429).header('retry-after', String(sec)).send({ error: 'too_many_attempts', message: `Trop d'échecs : réessaie dans ${delayText(wait)}.`, retry_after: sec });
+      }
+      const used = mfa.verify(c.userId, String(req.body?.code ?? ''));
+      if (!used) {
+        mfa.failed(token);
+        const next = loginThrottle.fail(c.keys);
+        const tail = next > 0 ? ` Trop d'échecs : prochain essai dans ${delayText(next)}.` : '';
+        return reply.code(401).send({ error: 'bad_code', message: `Code incorrect.${tail}`, retry_after: next > 0 ? Math.ceil(next / 1000) : null });
+      }
+      mfa.done(token);
+      loginThrottle.succeed(c.keys);
+      const user = auth.userById(c.userId);
+      if (!user) return reply.code(401).send({ error: 'mfa_expired', message: 'Compte introuvable ou suspendu.' });
+      return { token: auth.openSession(user.id), user, mfa_used: used, recovery_left: mfa.status(user.id).recovery_left };
+    },
+  );
   fastify.post('/api/v1/auth/logout', { preHandler: user }, async (req) => {
     const t = bearer(req);
     if (t) auth.logout(t);
     return { ok: true };
   });
-  fastify.get('/api/v1/auth/me', { preHandler: user }, async (req) => ({ user: req.user }));
+  fastify.get('/api/v1/auth/me', { preHandler: user }, async (req) => ({ user: { ...req.user!, mfa: mfa.status(req.user!.id) } }));
 
   // ---- utilisateurs (admin) ---------------------------------------------------------------------------------------------
   fastify.get('/api/v1/users', { preHandler: admin }, async () => ({ users: comptes.list() }));
@@ -335,6 +388,65 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     async (req) => ({ closed: comptes.revokeSessions(req.user!.id, sha256(bearer(req)!)) }),
   );
 
+  // ---- second facteur (RG_29_15) ---------------------------------------------------------------------------------------------
+  // Essais de code d'un compte connecté (désactiver, nouveaux codes de secours) : même délai qu'à la connexion.
+  const mfaKeys = (u: { id: string }) => [`mfa:${u.id}`];
+  const checkCode = (u: { id: string }, code: unknown): 'totp' | 'recovery' => {
+    const keys = mfaKeys(u), wait = loginThrottle.wait(keys);
+    if (wait > 0) throw new Problem(429, 'too_many_attempts', `Trop d'échecs : réessaie dans ${delayText(wait)}.`);
+    const used = mfa.verify(u.id, String(code ?? ''));
+    if (!used) {
+      const next = loginThrottle.fail(keys);
+      throw new Problem(400, 'bad_code', `Code incorrect.${next > 0 ? ` Trop d'échecs : prochain essai dans ${delayText(next)}.` : ''}`);
+    }
+    loginThrottle.succeed(keys);
+    return used;
+  };
+  const selfTarget = (req: { user: { id: string; name: string } | null }) => ({ kind: 'compte', id: req.user!.id, label: req.user!.name });
+  fastify.get('/api/v1/auth/2fa', { preHandler: user }, async (req) => ({ mfa: mfa.status(req.user!.id), required: req.user!.role === 'admin' && require2fa() }));
+  fastify.post('/api/v1/auth/2fa/setup', { preHandler: user }, async (req) => mfa.begin(req.user!));
+  fastify.post<{ Body: { code?: string } }>(
+    '/api/v1/auth/2fa/enable',
+    audit.route(user, { action: 'compte.2fa_active', target: (req) => selfTarget(req), note: () => 'second facteur TOTP activé, 10 codes de secours remis' }),
+    async (req) => ({ ...mfa.enable(req.user!, String(req.body?.code ?? '')), mfa: mfa.status(req.user!.id) }),
+  );
+  fastify.post<{ Body: { password?: string; code?: string } }>(
+    '/api/v1/auth/2fa/disable',
+    audit.route(user, { action: 'compte.2fa_desactive', target: (req) => selfTarget(req), note: (_q, res) => (res?.used === 'recovery' ? 'avec un code de secours' : null) }),
+    async (req) => {
+      const u = req.user!;
+      if (!mfa.enabled(u.id)) throw new Problem(409, 'mfa_disabled', 'Le second facteur n’est pas actif.');
+      if (u.role === 'admin' && require2fa()) throw new Problem(409, 'mfa_required', 'Le second facteur est obligatoire pour les admins : il ne se désactive pas tant que le réglage l’exige.');
+      if (!(await auth.checkPassword(u.email, String(req.body?.password ?? '')))) throw new Problem(400, 'bad_password', 'Mot de passe incorrect.');
+      const used = checkCode(u, req.body?.code);
+      mfa.clear(u.id);
+      return { mfa: mfa.status(u.id), used };
+    },
+  );
+  fastify.post<{ Body: { code?: string } }>(
+    '/api/v1/auth/2fa/recovery',
+    audit.route(user, { action: 'compte.2fa_codes', target: (req) => selfTarget(req), note: () => '10 nouveaux codes de secours ; les anciens ne servent plus' }),
+    async (req) => {
+      const u = req.user!;
+      if (!mfa.enabled(u.id)) throw new Problem(409, 'mfa_disabled', 'Le second facteur n’est pas actif.');
+      checkCode(u, req.body?.code);
+      return { recovery_codes: mfa.newRecovery(u.id), mfa: mfa.status(u.id) };
+    },
+  );
+  // Appareil perdu : un admin retire le second facteur d'un autre compte, qui le remet en place à sa prochaine connexion.
+  fastify.post<{ Params: { id: string } }>(
+    '/api/v1/users/:id/2fa/reset',
+    audit.route(admin, { action: 'compte.2fa_reinit', target: (req) => accountTarget((req.params as { id: string }).id), note: () => 'second facteur retiré par un admin' }),
+    async (req) => {
+      const id = req.params.id;
+      if (id === req.user!.id) throw new Problem(400, 'self', 'Pour ton propre second facteur, passe par Mon compte.');
+      if (!auth.userById(id) && !db.prepare('SELECT 1 FROM users WHERE id = ?').get(id)) throw new Problem(404, 'not_found', 'Compte introuvable.');
+      if (!mfa.enabled(id)) throw new Problem(409, 'mfa_disabled', 'Ce compte n’a pas de second facteur.');
+      mfa.clear(id);
+      return { ok: true };
+    },
+  );
+
   // ---- personas -------------------------------------------------------------------------------------------------------------
   fastify.get<{ Querystring: { archived?: string } }>('/api/v1/personas', { preHandler: user }, async (req) => ({ personas: personas.list(req.query.archived === '1') }));
   // Lot W7 : modèles de rôle, prompts et réserve de prénoms de l'éditeur ; prompt assemblé d'une fiche en cours d'édition.
@@ -463,15 +575,21 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   fastify.get('/api/v1/machines', { preHandler: user }, async () => ({ machines: machines.list() }));
   // Réglages du cockpit : RG_28_06, les utilisateurs enrôlent eux-mêmes leurs machines, rattachées à eux.
   const setting = (key: string, fallback: string) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? fallback;
-  const settingsView = () => ({ user_enroll: setting('user_enroll', '0') === '1' });
+  const settingsView = () => ({ user_enroll: setting('user_enroll', '0') === '1', require_2fa_admins: setting('require_2fa_admins', '0') === '1' });
   fastify.get('/api/v1/settings', { preHandler: user }, async () => ({ settings: settingsView() }));
-  fastify.patch<{ Body: { user_enroll?: boolean } }>(
+  fastify.patch<{ Body: { user_enroll?: boolean; require_2fa_admins?: boolean } }>(
     '/api/v1/settings',
     audit.route(admin, { action: 'reglages.modifies', before: () => settingsView(), after: () => settingsView(), target: () => ({ kind: 'reglages', id: null, label: 'Réglages du cockpit' }) }),
     async (req) => {
     if (req.body?.user_enroll !== undefined) {
       if (typeof req.body.user_enroll !== 'boolean') throw new Problem(400, 'invalid', 'user_enroll : vrai ou faux.');
       db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('user_enroll', req.body.user_enroll ? '1' : '0');
+    }
+    // RG_29_15 : exiger le second facteur des admins ; celui qui l'exige l'a lui-même, pour ne pas se fermer la porte.
+    if (req.body?.require_2fa_admins !== undefined) {
+      if (typeof req.body.require_2fa_admins !== 'boolean') throw new Problem(400, 'invalid', 'require_2fa_admins : vrai ou faux.');
+      if (req.body.require_2fa_admins && !mfa.enabled(req.user!.id)) throw new Problem(409, 'mfa_required', 'Active d’abord ton propre second facteur (Mon compte) avant de l’exiger des admins.');
+      db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('require_2fa_admins', req.body.require_2fa_admins ? '1' : '0');
     }
     return { settings: settingsView() };
   },
@@ -1036,6 +1154,8 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     work,
     audit,
     usage: usageBoard,
+    mfa,
+    vault,
     notifications,
     releases,
     cards,

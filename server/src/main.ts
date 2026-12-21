@@ -1,7 +1,34 @@
 import { pathToFileURL } from 'node:url';
 import { buildApp } from './app.ts';
 
+/**
+ * RG_29_15, accès de secours : `node server/src/main.ts --reset-2fa <e-mail>` retire le second facteur d'un compte (le
+ * seul admin a perdu son téléphone et ses codes de secours). Demande l'accès à la machine du serveur ; inscrit à l'audit.
+ */
+export async function reset2fa(email: string): Promise<number> {
+  const app = await buildApp();
+  try {
+    const u = app.db.prepare('SELECT id, name FROM users WHERE email = ?').get(String(email).trim().toLowerCase()) as { id: string; name: string } | undefined;
+    if (!u) {
+      console.error(`Aucun compte pour ${email}.`);
+      return 1;
+    }
+    if (!app.mfa.enabled(u.id)) {
+      console.log(`${u.name} n'a pas de second facteur.`);
+      return 0;
+    }
+    app.mfa.clear(u.id);
+    app.audit.record({ actor: null, action: 'compte.2fa_reinit', target: { kind: 'compte', id: u.id, label: u.name }, note: 'second facteur retiré en ligne de commande, sur la machine du serveur' });
+    console.log(`Second facteur de ${u.name} retiré : connexion avec le seul mot de passe, puis le remettre en place dans Mon compte.`);
+    return 0;
+  } finally {
+    await app.close();
+  }
+}
+
 export async function main(): Promise<void> {
+  const i = process.argv.indexOf('--reset-2fa');
+  if (i > 0) process.exit(await reset2fa(process.argv[i + 1] ?? ''));
   const app = await buildApp();
   const { host, port } = app.config;
   await app.fastify.listen({ host, port });

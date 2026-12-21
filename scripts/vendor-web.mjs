@@ -28,6 +28,8 @@ export const LIBS = [
   { pkg: 'temml', file: 'dist/temml.min.js' },
   // Planète de l'écran de connexion (stt/login-planet.js) : three.js r128, la version du jeu STT.
   { pkg: 'three', file: 'build/three.min.js' },
+  // QR code du second facteur (Mon compte), chargé à l'ouverture de la mise en place.
+  { pkg: 'qrcode-generator', file: 'dist/qrcode.js' },
 ];
 
 export const FONTS = [

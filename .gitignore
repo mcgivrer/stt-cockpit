@@ -12,3 +12,5 @@ desktop/src-tauri/target/
 desktop/src-tauri/binaries/
 desktop/src-tauri/resources/
 __pycache__/
+# Clé maîtresse du coffre des secrets (RG_29_08), où que soit le dossier des données.
+master.key

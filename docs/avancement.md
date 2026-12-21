@@ -370,6 +370,24 @@ L'écran Consommation montre ce que l'équipe humaine passe vraiment, et ce que 
 - **Spec Markdown** : [Temps humain](spec/harness-multi-personas.md#temps-humain) · [Indicateurs du cockpit](spec/harness-multi-personas.md#indicateurs-du-cockpit) · maquette [11](spec/maquettes-des-ecrans.md#11--consommation)
 - **Vérification** : `server/test/indicateurs.test.ts` (6 tests, migration comprise), `e2e/interface/indicateurs.py` (deux battements réels, plan et livrable relus, saisie hors outil, téléphone) · décisions [indicateurs](lots-serveur.md#décisions-prises-pour-les-indicateurs)
 
+### Second facteur
+
+Un code TOTP en plus du mot de passe, pour chaque compte qui le veut, et exigible des admins.
+
+**Scope :**
+- **Mise en place** dans Mon compte : QR code, clé, code de contrôle, dix codes de secours montrés une fois.
+- **Connexion en deux temps** : le code de l'application ou un code de secours ; même délai que pour le mot de passe après des échecs.
+- **Réglage** « Second facteur obligatoire pour les admins », dans Utilisateurs et accès ; un admin sans lui perd les écrans de configuration jusqu'à l'activer.
+- **Appareil perdu** : retiré par un admin, ou en ligne de commande pour le seul admin.
+- **Coffre des secrets** : secret scellé en AES-256-GCM (`STT_MASTER_KEY`, sinon `master.key`).
+
+![Mise en place : QR code, clé et code de contrôle](avancement/2fa-mise-en-place.webp)
+
+![Connexion : le second temps, après le mot de passe](avancement/2fa-connexion.webp)
+
+- **Spec Markdown** : [Authentification](spec/comptes-personas-machines.md#authentification) (RG_29_08, RG_29_15)
+- **Vérification** : `server/test/mfa.test.ts` (11 tests : vecteurs de la RFC 6238, coffre, connexion, rejeu, codes de secours, réglage, délai, ligne de commande), `e2e/interface/second_facteur.py` (21 contrôles, deux navigateurs et un téléphone) · décisions [second facteur](lots-serveur.md#décisions-prises-pour-le-second-facteur)
+
 ## Étapes restantes
 
 Toutes les étapes prévues sont faites : chaque écran du prototype travaille sur le serveur. Restent les points ouverts ci-dessous.
@@ -384,7 +402,6 @@ Toutes les étapes prévues sont faites : chaque écran du prototype travaille s
 - **Sécurité des comptes** ([authentification](spec/comptes-personas-machines.md#authentification), [rôles et droits](spec/comptes-personas-machines.md#rôles-et-droits)) :
   - SSO Google et GitHub (RG_29_06 à 09) ;
   - inscriptions libres ;
-  - second facteur pour les admins (RG_29_15), prévu pour un lot ultérieur.
 - **Tarifs** : ceux de `config/pricing.yaml` sont à renseigner pour que l'équivalent coût de Codex, d'Antigravity et des modèles Mistral couverts par l'abonnement soit calculé.
 
 ## Vérifier soi-même

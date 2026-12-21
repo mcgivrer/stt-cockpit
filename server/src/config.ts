@@ -26,6 +26,8 @@ export interface Config {
   /** Lot S5 : adresse des releases du runner (`<base>/runner-v<version>/manifest.json`), GitHub ou un miroir. */
   /** Derrière un proxy inverse : l'adresse du client vient de X-Forwarded-For (délai après échecs par adresse, RG_29_03). */
   trustProxy: boolean;
+  /** RG_29_08 : clé maîtresse du coffre des secrets (STT_MASTER_KEY) ; sinon `master.key` dans le dossier des données. */
+  masterKey: string | null;
   runnerReleasesUrl: string;
 }
 
@@ -59,6 +61,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     version: '0.1.0',
     runnerReleasesUrl: env.STT_RUNNER_RELEASES_URL ?? 'https://github.com/mcgivrer/stt-cockpit/releases/download',
     trustProxy: env.STT_TRUST_PROXY === '1',
+    masterKey: env.STT_MASTER_KEY || null,
   };
   return { ...cfg, ...overrides };
 }

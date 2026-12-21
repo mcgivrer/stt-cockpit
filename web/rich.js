@@ -3,7 +3,7 @@
    avec la feuille de style du kit, sans script ni style en ligne. Mermaid et Temml ne se chargent qu'au premier besoin. */
 window.STTRich = (function () {
 'use strict';
-const LIB = { mermaid: 'vendor/mermaid.min.js', temml: 'vendor/temml.min.js' }; // livrées avec l'interface (web/vendor)
+const LIB = { mermaid: 'vendor/mermaid.min.js', temml: 'vendor/temml.min.js', qrcode: 'vendor/qrcode.js' }; // livrées avec l'interface (web/vendor)
 const loading = {};
 function load(name) {
   if (window[name]) return Promise.resolve(window[name]);
@@ -141,5 +141,5 @@ async function mount(host, src, o = {}) {
   }
 }
 const hasBlocks = s => /```(mermaid|html|dashboard|svg)/i.test(String(s || '')) || /<(svg|table|div)\b/i.test(String(s || ''));
-return { mount, toHtml, hasBlocks, KIT };
+return { mount, toHtml, hasBlocks, KIT, load };
 })();

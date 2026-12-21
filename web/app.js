@@ -412,7 +412,7 @@ function toast(text, kind = '') { const t = { id: Math.random(), text, kind }; t
    navigateur sauf les préférences d'affichage. Les écrans pas encore branchés montrent un panneau d'attente plutôt que
    les données de la démo. Hors serveur, rien ne change : c'est la démo du prototype. */
 const SRVX = window.STTServer || null;
-const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', link: null, settings: { user_enroll: false }, catalog: null, usageTick: 0, releasesTick: 0, auditNew: null, tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
+const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', link: null, settings: { user_enroll: false, require_2fa_admins: false }, mfa: null, catalog: null, usageTick: 0, releasesTick: 0, auditNew: null, tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
 /** État des fils (W2) : fils connus par id, id par clé du prototype, exécutions en cours, projets chargés, consommation, fichiers lus. */
 function srvThreadState() { return { threads: {}, keys: {}, runs: {}, loaded: {}, asked: {}, msgs: {}, usage: null, files: {}, repo: {}, dir: null }; }
 const SRV_UI = 'stt-cockpit-serveur-v1';
@@ -460,7 +460,7 @@ function srvUser(x, i = 0) {
   return Object.assign(prev || {}, {
     id: x.id, name: x.name, first, last: rest.join(' '), email: x.email || prev?.email || '', username: String(x.email || x.name).split('@')[0].toLowerCase(),
     role: x.role, status: !x.status || x.status === 'actif' ? 'actif' : 'suspendu',
-    methods: x.has_password === false ? [] : ['mdp'], seen: 'last_login_at' in x ? (x.last_login_at ? relTime(x.last_login_at) : 'jamais') : prev?.seen || '—',
+    methods: x.has_password === false ? [] : ['mdp'], mfa: 'mfa' in x ? !!x.mfa : prev?.mfa || false, seen: 'last_login_at' in x ? (x.last_login_at ? relTime(x.last_login_at) : 'jamais') : prev?.seen || '—',
     sessions: x.sessions ?? prev?.sessions ?? 0, created: x.created_at || prev?.created,
     grad: prev?.grad || look?.grad || GRAD[i % GRAD.length], prefs: prev?.prefs || srvSaved().prefs?.[x.id] || defPrefs(), avatar: prev?.avatar || look?.avatar || { kind: 'initiales' },
   });
@@ -555,12 +555,15 @@ async function srvHydrate(quiet = false) {
   try {
     const me = (await SRVX.api('/auth/me')).user;
     srvUpsert(store.users, srvUser(me));
+    SRV.mfa = me.mfa || null;
     const admin = me.role === 'admin';
+    // RG_29_15 : un admin sans second facteur, quand le réglage l'exige, n'a pas les routes d'admin (403 mfa_required).
+    const asAdmin = (path, empty) => (admin ? SRVX.api(path).catch(e => { if (e.code === 'mfa_required') return empty; throw e; }) : Promise.resolve(empty));
     const [projects, personas, sujets, notes, machines, users, settings, catalog] = await Promise.all([
       SRVX.api('/projects'), SRVX.api('/personas?archived=1'), SRVX.api('/sujets?assignee=all&state=tous'), SRVX.api('/notifications'), SRVX.api('/machines'),
-      admin ? SRVX.api('/users') : Promise.resolve({ users: [] }), SRVX.api('/settings'),
+      asAdmin('/users', { users: [] }), SRVX.api('/settings'),
       // Éditeur des personas (admins) : modèles de rôle, prompts et prénoms du pack du serveur.
-      admin ? SRVX.api('/personas/catalog') : Promise.resolve(null),
+      asAdmin('/personas/catalog', null),
     ]);
     SRV.settings = settings.settings;
     SRV.catalog = catalog;
@@ -587,6 +590,18 @@ async function srvHydrate(quiet = false) {
 }
 async function srvLogin(email, password) {
   const r = await SRVX.api('/auth/login', { body: { email, password }, anonymous: true });
+  // RG_29_15 : second facteur attendu ; l'écran de connexion demande le code.
+  if (r.mfa_required) return r;
+  return srvLoginDone(r);
+}
+/** Second temps de la connexion : le code de l'application ou un code de secours. */
+async function srvLogin2fa(mfaToken, code) {
+  const r = await SRVX.api('/auth/login/2fa', { body: { mfa_token: mfaToken, code }, anonymous: true });
+  await srvLoginDone(r);
+  if (r.mfa_used === 'recovery') toast(`Code de secours utilisé : il t’en reste ${r.recovery_left}. Régénère-les dans Mon compte s’il en reste peu.`, r.recovery_left <= 3 ? 'warn' : '');
+  return r;
+}
+async function srvLoginDone(r) {
   SRVX.setToken(r.token);
   await srvHydrate();
   SRVX.connect();
@@ -1624,7 +1639,7 @@ const app = createApp({
     const SCREEN_RG = { accueil: 19, projets: 3, taches: 10, consommation: 11, personas: 12, persona: 13, machines: 14, releases: 15, acces: 16 };
     const screenCode = computed(() => {
       const rg = n => 'RG_' + String(n).padStart(2, '0');
-      if (!me.value) return rg(screenUi.login === 'login' ? 1 : 2);
+      if (!me.value) return rg(['login', 'mfa'].includes(screenUi.login) ? 1 : 2);
       if (notifOpen.value) return rg(9);
       const v = view.value;
       if (v === 'projet') return rg({ apercu: 4, taches: 10, worktrees: 5, explorer: 6 }[store.ui.projTab || 'apercu'] || 4);
@@ -1727,6 +1742,7 @@ const app = createApp({
       </div>
     </header>
     <div class="content" :class="{fill: view==='equipe'}" @click="userMenu=false; notifOpen=false; modeOpen=false">
+      <div v-if="SRV.on && isAdmin && SRV.settings.require_2fa_admins && !(SRV.mfa && SRV.mfa.enabled) && view!=='compte'" class="card pad srv-fb bad mfa-banner" role="alert"><b>Second facteur obligatoire pour les admins.</b> Les écrans de configuration restent fermés tant qu’il n’est pas actif. <a class="btn sm" href="#compte">L’activer dans Mon compte</a></div>
       <div v-if="needsProj" class="card pad forbidden"><h1 class="h1">Aucun projet pour toi</h1><p class="sub">Toute l’activité de l’équipe se passe dans un projet. Un superviseur ou un admin doit t’ajouter comme membre d’un projet actif.</p><p><a class="btn" href="#projets">Voir les projets</a></p></div>
       <srv-pending v-else-if="view==='attente'" :route="view0"/>
       <home-view v-else-if="view==='accueil'" :key="'home-' + me.id"/>
@@ -1850,6 +1866,21 @@ app.component('login-screen', {
       catch (x) { lk.err = x.message; }
     }, { immediate: true });
     function leaveLink() { SRV.link = null; mode.value = 'login'; }
+    // RG_29_15 : second temps de la connexion.
+    const mf = reactive({ token: '', code: '', err: '', recovery: false });
+    async function submitMfa() {
+      mf.err = '';
+      const c = mf.code.trim();
+      if (!mf.recovery && !/^\d{6}$/.test(c.replace(/\s/g, ''))) return (mf.err = 'Six chiffres, ceux qu’affiche ton application.');
+      if (mf.recovery && c.replace(/[^a-z0-9]/gi, '').length !== 10) return (mf.err = 'Un code de secours a dix caractères, par exemple abcde-23456.');
+      busy.value = true;
+      try { await srvLogin2fa(mf.token, c); Object.assign(mf, { token: '', code: '' }); mode.value = 'login'; }
+      catch (x) {
+        if (x.code === 'mfa_expired') { mode.value = 'login'; err.value = x.message; }
+        else mf.err = x.message;
+      } finally { busy.value = false; }
+    }
+    function leaveMfa() { Object.assign(mf, { token: '', code: '', err: '' }); mode.value = 'login'; }
     async function submitLink() {
       lk.ferr = '';
       const inv = lk.info.kind === 'invitation';
@@ -1880,7 +1911,10 @@ app.component('login-screen', {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) || e.length > 254) return (err.value = 'Adresse e-mail invalide.');
       if (SRV.on) {
         busy.value = true;
-        try { await srvLogin(e, pwd.value); pwd.value = ''; }
+        try {
+          const r = await srvLogin(e, pwd.value); pwd.value = '';
+          if (r?.mfa_required) { Object.assign(mf, { token: r.mfa_token, code: '', err: '', recovery: false }); mode.value = 'mfa'; nextTick(() => document.getElementById('lg-code')?.focus()); }
+        }
         // RG_29_03 : après 5 échecs, le serveur impose un délai et le dit (429, ou 401 qui l'annonce).
         catch (x) { err.value = x.status === 401 && !x.retry ? 'Identifiant ou mot de passe incorrect.' : x.status === 401 ? 'Identifiant ou mot de passe incorrect. ' + x.message.replace(/^Identifiants incorrects\.\s*/, '') : x.message; }
         finally { busy.value = false; }
@@ -1932,7 +1966,7 @@ app.component('login-screen', {
     });
     onBeforeUnmount(() => { gone = true; planet?.dispose(); if (window.__sttLoginPlanet === planet) window.__sttLoginPlanet = null; });
     return { pwa, installApp, sky, store, email, pwd, err, submit, sso, enter, crew, LOGO, SVG, mode, reg, regErr, register, done, ssoRegister, strength, GRADES, SRV, busy, host, setup, setupErr, setupStrength, submitSetup,
-      lk, lkStrength, leaveLink, submitLink, me: computed(() => me_()) };
+      lk, lkStrength, leaveLink, submitLink, mf, submitMfa, leaveMfa, me: computed(() => me_()) };
   },
   template: `<div class="login">
   <section class="hero">
@@ -1963,6 +1997,18 @@ app.component('login-screen', {
       </div>
       <div v-if="!SRV.on" class="between" style="border-top:1px solid var(--border);padding-top:14px"><span class="muted">Pas encore de compte ?</span><button type="button" class="btn" @click="mode='register'">S’enregistrer</button></div>
       <button v-if="pwa.manifest && !pwa.standalone" type="button" class="btn ghost sm install-link" @click="installApp"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.install"></svg>Installer l’application</button>
+    </form>
+    <form v-else-if="mode==='mfa'" class="form" @submit.prevent="submitMfa" novalidate>
+      <h2>Second facteur</h2>
+      <p class="help" style="margin:0">{{ mf.recovery ? 'Saisis l’un de tes codes de secours. Chacun ne sert qu’une fois.' : 'Saisis le code à six chiffres qu’affiche ton application d’authentification.' }}</p>
+      <div><label class="label" for="lg-code">{{ mf.recovery ? 'Code de secours' : 'Code' }}</label>
+        <input id="lg-code" class="input mono mfa-code" :class="{bad: mf.err}" v-model="mf.code" :inputmode="mf.recovery ? 'text' : 'numeric'" :autocomplete="mf.recovery ? 'off' : 'one-time-code'" :maxlength="mf.recovery ? 14 : 7" :placeholder="mf.recovery ? 'abcde-23456' : '123456'"></div>
+      <div v-if="mf.err" class="err" role="alert" style="margin:0">{{ mf.err }}</div>
+      <button class="btn primary" type="submit" :disabled="busy">{{ busy ? 'Vérification…' : 'Valider' }}</button>
+      <div class="between" style="border-top:1px solid var(--border);padding-top:14px">
+        <button type="button" class="btn ghost sm" @click="mf.recovery = !mf.recovery; mf.code = ''; mf.err = ''">{{ mf.recovery ? 'Utiliser le code de l’application' : 'Utiliser un code de secours' }}</button>
+        <button type="button" class="btn ghost sm" @click="leaveMfa">Revenir</button></div>
+      <p class="help" style="margin:0">Appareil perdu et plus de code de secours : un admin peut retirer ton second facteur depuis Utilisateurs et accès.</p>
     </form>
     <form v-else-if="mode==='lien'" class="form" @submit.prevent="submitLink" novalidate>
       <template v-if="lk.err"><h2>Lien inutilisable</h2><p class="help warn" role="alert" style="margin:0">{{ lk.err }}</p></template>
@@ -3286,6 +3332,11 @@ app.component('machines-view', {
 function srvEngines(m) {
   return (m?.harnesses || []).map(h => ({ id: h.provider, label: ENGINES[h.provider]?.label || h.provider, ok: !!h.ok, version: h.version || '', error: h.error || '', models: h.models || [] }));
 }
+/** RG_29_15 : exiger le second facteur des admins (celui qui l'exige l'a lui-même). */
+async function srvRequire2fa(v) {
+  const r = await srvTry(() => SRVX.api('/settings', { method: 'PATCH', body: { require_2fa_admins: v } }), v ? 'Le second facteur est désormais obligatoire pour les admins.' : 'Le second facteur redevient facultatif pour les admins.');
+  if (r) SRV.settings = r.settings;
+}
 async function srvUserEnroll(v) {
   const r = await srvTry(() => SRVX.api('/settings', { method: 'PATCH', body: { user_enroll: v } }), v ? 'Chacun peut enrôler ses machines, rattachées à lui.' : 'Seuls les admins enrôlent les machines.');
   if (r) SRV.settings = r.settings;
@@ -3479,6 +3530,11 @@ app.component('access-view', {
       const r = await srvTry(() => SRVX.api(`/users/${u.id}/reset-link`, { body: {} }));
       if (r) modal.value = { kind: 'reinit', email: u.email, name: u.name, link: linkUrl('reinitialisation', r.token) };
     }
+    function resetMfa(u) {
+      menu.value = null;
+      dialog.value = { title: `Retirer le second facteur de ${u.name}`, text: `Pour un appareil perdu : ${u.name} se connectera avec son seul mot de passe, puis pourra remettre un second facteur en place depuis Mon compte. Action inscrite au journal d’audit.`, ok: 'Retirer le second facteur', danger: true,
+        run: async () => { if (await srvTry(() => SRVX.api(`/users/${u.id}/2fa/reset`, { body: {} }), `Second facteur de ${u.name} retiré.`)) srvLoad(); } };
+    }
     async function revokeSessions(u) {
       menu.value = null;
       const r = await srvTry(() => SRVX.api(`/users/${u.id}/sessions/revoke`, { body: {} }));
@@ -3528,7 +3584,7 @@ app.component('access-view', {
     function addDomain() { const v = newDomain.value.trim().toLowerCase(); if (/^[a-z0-9.-]+\.[a-z]{2,}$/.test(v) && !store.auth.google.domains.includes(v)) store.auth.google.domains.push(v); else if (v) toast('Domaine invalide.', 'bad'); newDomain.value = ''; }
     function addOrg() { const v = newOrg.value.trim(); if (/^[A-Za-z0-9-]{1,39}$/.test(v) && !store.auth.github.orgs.includes(v)) store.auth.github.orgs.push(v); else if (v) toast('Organisation invalide.', 'bad'); newOrg.value = ''; }
     return { store, inv, invErr, modal, dialog, newDomain, newOrg, admins, owned, METH, setRole, suspend, invite, resend, accept, approve, reject, left, toggle, addDomain, addOrg, copy, SVG,
-      SRV, rows, menu, reactivate, resetLink, revokeSessions, revokeInvite, srvUserEnroll };
+      SRV, rows, menu, reactivate, resetLink, revokeSessions, revokeInvite, srvUserEnroll, srvRequire2fa, resetMfa };
   },
   template: `<div @click="menu=null">
   <div><h1 class="h1">Utilisateurs et accès</h1><p class="sub">{{ rows.filter(u=>!u.srvInv).length }} comptes · {{ admins.length }} admin{{ admins.length>1?'s':'' }} · {{ rows.filter(u=>u.status==='invite').length }} invitation(s)<template v-if="!SRV.on"> · {{ store.users.filter(u=>u.status==='demande').length }} demande(s) d’inscription</template></p></div>
@@ -3540,7 +3596,7 @@ app.component('access-view', {
           <tbody><tr v-for="u in rows" :key="u.id">
             <td class="lead"><div class="who"><user-av :u="u"/><div><b>{{ u.name }}<span v-if="u.id===store.session" class="muted" style="font-weight:500"> (toi)</span></b><small>{{ u.email }}</small></div></div></td>
             <td><select class="input" style="width:auto;min-height:34px;font-size:14px" :value="u.role" :disabled="u.srvInv || (SRV.on && u.id===store.session)" :title="u.srvInv ? 'Rôle donné par l’invitation' : SRV.on && u.id===store.session ? 'Tu ne peux pas changer ton propre rôle' : ''" @change="setRole(u, $event.target.value); $event.target.value=u.role" :aria-label="'Rôle de ' + u.name"><option value="admin">Admin</option><option value="superviseur">Superviseur</option><option value="user">Utilisateur</option></select></td>
-            <td><div class="row" style="gap:4px"><span v-for="m in u.methods" :key="m" class="badge">{{ METH[m] }}</span><span v-if="!u.methods.length" class="muted">—</span></div></td>
+            <td><div class="row" style="gap:4px"><span v-for="m in u.methods" :key="m" class="badge">{{ METH[m] }}</span><span v-if="SRV.on && u.mfa" class="badge good" title="Second facteur TOTP actif (RG_29_15)">2FA</span><span v-else-if="SRV.on && u.role==='admin' && SRV.settings.require_2fa_admins && u.status==='actif'" class="badge bad" title="Obligatoire pour les admins">sans 2FA</span><span v-if="!u.methods.length && !u.mfa" class="muted">—</span></div></td>
             <td class="mono">{{ owned(u.id) }}</td>
             <td class="t2 nowrap">{{ u.seen }}</td>
             <td><div class="row" style="gap:6px">
@@ -3550,7 +3606,7 @@ app.component('access-view', {
               <button v-if="u.status==='suspendu'" class="btn sm" @click="reactivate(u)">Réactiver</button>
               <template v-if="u.status==='invite'"><button class="btn sm" @click="resend(u)">Relancer</button><button v-if="SRV.on" class="btn sm ghost" @click="revokeInvite(u)">Révoquer</button><button v-else class="btn sm ghost" @click="accept(u)" title="Simule l’acceptation">Simuler l’acceptation</button></template>
               <div v-if="SRV.on && u.status==='actif' && u.id!==store.session" class="menu-wrap" @click.stop><button class="btn sm icon ghost" :aria-label="'Plus d’actions pour ' + u.name" @click="menu = menu===u.id ? null : u.id"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" v-html="SVG.dots"></svg></button>
-                <div v-if="menu===u.id" class="menu" role="menu"><button role="menuitem" @click="resetLink(u)">Lien de réinitialisation du mot de passe</button><button role="menuitem" :disabled="!u.sessions" @click="revokeSessions(u)">Fermer ses sessions{{ u.sessions ? ' (' + u.sessions + ')' : '' }}</button></div></div>
+                <div v-if="menu===u.id" class="menu" role="menu"><button role="menuitem" @click="resetLink(u)">Lien de réinitialisation du mot de passe</button><button role="menuitem" :disabled="!u.sessions" @click="revokeSessions(u)">Fermer ses sessions{{ u.sessions ? ' (' + u.sessions + ')' : '' }}</button><button v-if="u.mfa" role="menuitem" style="color:var(--bad)" @click="resetMfa(u)">Retirer son second facteur</button></div></div>
             </div></td>
           </tr></tbody>
         </table>
@@ -3568,6 +3624,7 @@ app.component('access-view', {
       <div class="setting"><b style="font-weight:650">Connexion par mot de passe</b><div class="help" style="margin:2px 0 0">Seule méthode de ce serveur pour l’instant : 12 caractères au minimum, sessions de durée limitée.</div></div>
       <div class="setting"><b style="font-weight:650">Création des comptes</b><div class="help" style="margin:2px 0 0">Sur invitation d’un admin uniquement : un lien à usage unique, valable 72 heures, que tu transmets toi-même.</div></div>
       <div class="setting"><b style="font-weight:650">Mot de passe oublié</b><div class="help" style="margin:2px 0 0">Un admin génère un lien de réinitialisation depuis le menu du compte ; il ferme toutes les sessions du compte.</div></div>
+      <div class="setting"><div class="between nw"><div><b style="font-weight:650">Second facteur obligatoire pour les admins</b><div class="help" style="margin:2px 0 0">{{ SRV.settings.require_2fa_admins ? 'Un admin sans second facteur n’a plus les écrans de configuration tant qu’il ne l’a pas activé dans Mon compte.' : SRV.mfa && SRV.mfa.enabled ? 'Facultatif aujourd’hui ; chacun peut l’activer dans Mon compte.' : 'Active d’abord ton propre second facteur dans Mon compte pour pouvoir l’exiger.' }}</div></div><button class="toggle" :class="{on: SRV.settings.require_2fa_admins}" :aria-pressed="SRV.settings.require_2fa_admins" aria-label="Second facteur obligatoire pour les admins" :disabled="!SRV.settings.require_2fa_admins && !(SRV.mfa && SRV.mfa.enabled)" @click="srvRequire2fa(!SRV.settings.require_2fa_admins)"></button></div></div>
       <div class="setting"><div class="between nw"><div><b style="font-weight:650">Les utilisateurs enrôlent leurs machines</b><div class="help" style="margin:2px 0 0">{{ SRV.settings.user_enroll ? 'Depuis Mon compte ; elles leur sont rattachées. Renommer, rattacher et révoquer restent aux admins.' : 'Seuls les admins enrôlent les machines.' }}</div></div><button class="toggle" :class="{on: SRV.settings.user_enroll}" :aria-pressed="SRV.settings.user_enroll" aria-label="Les utilisateurs enrôlent leurs machines" @click="srvUserEnroll(!SRV.settings.user_enroll)"></button></div></div>
       <div class="setting"><b style="font-weight:650">SSO Google et GitHub, inscriptions libres</b><div class="help" style="margin:2px 0 0">Pas encore disponibles sur ce serveur.</div></div>
     </div>
@@ -5195,6 +5252,104 @@ function contrast(a, b) {
   const x = L(a), y = L(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05);
 }
 const WEEKS = 26;
+/* ---------- mode serveur : second facteur TOTP (RG_29_15), dans Mon compte ---------- */
+app.component('srv-mfa-card', {
+  setup() {
+    const me = computed(() => me_());
+    const st = computed(() => SRV.mfa || { enabled: false, enabled_at: null, recovery_left: 0 });
+    const required = computed(() => me.value?.role === 'admin' && SRV.settings.require_2fa_admins);
+    // step : setup (QR code et code de contrôle), codes (codes de secours à garder), off (désactiver), regen (nouveaux codes).
+    const m = reactive({ step: null, secret: '', uri: '', qr: '', code: '', password: '', err: '', busy: false, codes: [] });
+    const group = s => s.replace(/(.{4})/g, '$1 ').trim();
+    async function start() {
+      Object.assign(m, { step: 'setup', secret: '', uri: '', qr: '', code: '', err: '', codes: [] });
+      try {
+        const r = await SRVX.api('/auth/2fa/setup', { body: {} });
+        Object.assign(m, { secret: r.secret, uri: r.uri });
+        const qrcode = await window.STTRich.load('qrcode');
+        const q = qrcode(0, 'M'); q.addData(r.uri); q.make();
+        m.qr = q.createSvgTag({ cellSize: 4, margin: 3, scalable: true, alt: 'QR code du second facteur' });
+      } catch (e) { m.err = e.message; }
+    }
+    async function call(path, body, after) {
+      m.err = ''; m.busy = true;
+      try { const r = await SRVX.api(path, { body }); if (r.mfa) SRV.mfa = r.mfa; after(r); }
+      catch (e) { m.err = e.message; } finally { m.busy = false; }
+    }
+    const enable = () => call('/auth/2fa/enable', { code: m.code }, r => {
+      Object.assign(m, { step: 'codes', codes: r.recovery_codes, code: '', secret: '', uri: '', qr: '' }); toast('Second facteur activé.', 'good');
+      // Les écrans d'admin, fermés tant qu'il manquait, se rechargent.
+      if (required.value) srvHydrate(true);
+    });
+    const disable = () => call('/auth/2fa/disable', { password: m.password, code: m.code }, () => { Object.assign(m, { step: null, code: '', password: '' }); toast('Second facteur désactivé.', 'warn'); });
+    const regen = () => call('/auth/2fa/recovery', { code: m.code }, r => { Object.assign(m, { step: 'codes', codes: r.recovery_codes, code: '' }); toast('Nouveaux codes de secours : les anciens ne servent plus.', 'good'); });
+    const open = step => Object.assign(m, { step, code: '', password: '', err: '', codes: [] });
+    const close = () => Object.assign(m, { step: null, secret: '', uri: '', qr: '', code: '', password: '', err: '', codes: [] });
+    const codesText = () => `STT Cockpit · codes de secours de ${me.value?.email || ''}\nChacun ne sert qu'une fois.\n\n${m.codes.join('\n')}\n`;
+    function download() {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([codesText()], { type: 'text/plain' }));
+      a.download = 'stt-cockpit-codes-de-secours.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+    const since = t => new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+    return { me, st, required, m, group, start, enable, disable, regen, open, close, download, copy, codesText, since, SVG };
+  },
+  template: `<section class="card pad mfa-card" aria-labelledby="ac-mfa">
+  <div class="between"><div><h2 id="ac-mfa" class="h2">Second facteur</h2>
+      <p class="help" style="margin:2px 0 0">Un code à six chiffres de ton application d’authentification (Aegis, Google Authenticator, 1Password, Bitwarden…), en plus du mot de passe.</p></div>
+    <span class="badge" :class="st.enabled ? 'good' : required ? 'bad' : 'off'"><span class="dot"></span>{{ st.enabled ? 'actif' : required ? 'obligatoire, inactif' : 'inactif' }}</span></div>
+  <div v-if="required && !st.enabled" class="srv-fb bad" role="alert" style="margin-top:12px">Le second facteur est obligatoire pour les admins : les écrans de configuration restent fermés tant qu’il n’est pas actif.</div>
+  <div class="row" style="gap:8px;margin-top:12px">
+    <template v-if="st.enabled">
+      <span class="help" style="margin:0">Actif depuis le {{ since(st.enabled_at) }} · {{ st.recovery_left }} code{{ st.recovery_left > 1 ? 's' : '' }} de secours restant{{ st.recovery_left > 1 ? 's' : '' }}</span>
+      <span class="grow"></span>
+      <button class="btn sm" @click="open('regen')">Nouveaux codes de secours</button>
+      <button class="btn sm ghost" :disabled="required" :title="required ? 'Obligatoire pour les admins : il ne se désactive pas.' : null" @click="open('off')">Désactiver</button>
+    </template>
+    <button v-else class="btn primary" @click="start"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.shield"></svg>Activer le second facteur</button>
+  </div>
+  <p v-if="st.enabled && st.recovery_left <= 3" class="help warn" style="margin:8px 0 0">Il te reste peu de codes de secours : génère-en de nouveaux.</p>
+
+  <modal-box v-if="m.step==='setup'" title="Activer le second facteur" @close="close">
+    <ol class="mfa-steps">
+      <li>Ouvre ton application d’authentification et scanne ce QR code.</li>
+      <li>Ou saisis la clé à la main : compte TOTP, 6 chiffres, 30 secondes.</li>
+      <li>Saisis le code qu’elle affiche.</li>
+    </ol>
+    <div class="mfa-qr" role="img" aria-label="QR code à scanner"><div v-if="m.qr" v-html="m.qr"></div><span v-else class="help">QR code…</span></div>
+    <div v-if="m.secret"><span class="label">Clé</span><div class="row nw" style="gap:6px"><code class="codebox mono mfa-secret">{{ group(m.secret) }}</code><button type="button" class="btn sm icon ghost" aria-label="Copier la clé" @click="copy(m.secret)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.copy"></svg></button></div></div>
+    <form @submit.prevent="enable"><label class="label" for="mfa-code">Code de l’application</label>
+      <div class="row nw" style="gap:8px"><input id="mfa-code" class="input mono mfa-code" v-model="m.code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456">
+        <button class="btn primary" type="submit" :disabled="m.busy || !m.secret">Activer</button></div></form>
+    <p v-if="m.err" class="err" role="alert" style="margin:0">{{ m.err }}</p>
+    <p class="help" style="margin:0">Ensuite, dix codes de secours te seront montrés une seule fois : ils remplacent le téléphone s’il est perdu.</p>
+  </modal-box>
+
+  <modal-box v-if="m.step==='codes'" title="Tes codes de secours" @close="close">
+    <p class="help" style="margin:0">Garde-les hors du cockpit (gestionnaire de mots de passe, papier). Chacun ne sert qu’une fois ; ils ne seront plus montrés.</p>
+    <ul class="mfa-codes mono" aria-label="Codes de secours"><li v-for="c in m.codes" :key="c">{{ c }}</li></ul>
+    <div class="row" style="gap:8px"><button class="btn sm" @click="copy(codesText())">Copier</button><button class="btn sm" @click="download">Télécharger (.txt)</button></div>
+    <template #foot><button class="btn primary" @click="close">J’ai mis mes codes de côté</button></template>
+  </modal-box>
+
+  <modal-box v-if="m.step==='off'" title="Désactiver le second facteur" @close="close">
+    <form class="form-grid" style="padding:0" @submit.prevent="disable">
+      <div class="span2"><label class="label" for="mfa-pw">Mot de passe</label><input id="mfa-pw" class="input" type="password" v-model="m.password" autocomplete="current-password"></div>
+      <div class="span2"><label class="label" for="mfa-off">Code de l’application, ou code de secours</label><input id="mfa-off" class="input mono" v-model="m.code" autocomplete="one-time-code" maxlength="14"></div>
+      <p v-if="m.err" class="err span2" role="alert" style="margin:0">{{ m.err }}</p>
+      <div class="span2 row" style="justify-content:flex-end;gap:8px"><button type="button" class="btn ghost" @click="close">Annuler</button><button class="btn" type="submit" style="color:var(--bad)" :disabled="m.busy">Désactiver</button></div>
+    </form>
+  </modal-box>
+
+  <modal-box v-if="m.step==='regen'" title="Nouveaux codes de secours" @close="close">
+    <form @submit.prevent="regen"><p class="help" style="margin:0 0 10px">Les codes actuels ne serviront plus. Confirme avec un code de l’application.</p>
+      <label class="label" for="mfa-regen">Code de l’application, ou code de secours</label>
+      <div class="row nw" style="gap:8px"><input id="mfa-regen" class="input mono" v-model="m.code" autocomplete="one-time-code" maxlength="14"><button class="btn primary" type="submit" :disabled="m.busy">Générer</button></div></form>
+    <p v-if="m.err" class="err" role="alert" style="margin:0">{{ m.err }}</p>
+  </modal-box>
+</section>`,
+});
+
 app.component('account-view', {
   setup() {
     let scroller = null;
@@ -5356,6 +5511,8 @@ app.component('account-view', {
       </div>
     </form>
   </section>
+
+  <srv-mfa-card v-if="SRV.on"/>
 
   <section v-if="SRV.on" class="card pad" aria-labelledby="ac-machines">
     <div class="between"><div><h2 id="ac-machines" class="h2">Mes machines</h2><p class="help" style="margin:2px 0 0">Rattachées à ton compte : elles servent d’abord tes demandes.</p></div>
