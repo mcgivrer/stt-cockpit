@@ -27,6 +27,7 @@ import { isLead, Problem, type Project, type Projects, type Sujets } from './pro
 import { EFFORTS, type Effort, type Person, type RunnerToServer, type Usage, type Workspace } from './protocol.ts';
 import type { Repos } from './repos.ts';
 import type { RunExtras, RunOutput, RunRow, Runs, ThreadRow } from './runs.ts';
+import type { UsageBoard } from './usage.ts';
 
 const Ajv2020 = ((AjvModule as unknown as { default?: unknown }).default ?? AjvModule) as unknown as new (o: object) => { compile(s: object): ValidateFunction };
 
@@ -128,6 +129,11 @@ export interface TaskRow {
   merged_at: number | null;
   /** Tâche de résolution : la tâche dont la fusion a échoué. */
   resolves: string | null;
+  /** RG_26_11 : renvois par la revue (relecteur ou humain) et relances après un échec. */
+  reworks: number;
+  retries: number;
+  /** Depuis quand la revue attend un humain (RG_26_05, decision_wait). */
+  review_asked_at: number | null;
 }
 
 export type TaskView = TaskRow & { usage: { runs: number; tokens: number; machine_ms: number; cost_usd: number }; run_machine: string | null };
@@ -197,6 +203,8 @@ export class Work {
   notes: Notifications | null = null;
   /** Journal d'audit : les fusions réussies y sont inscrites (RG_05_14). */
   audit: Audit | null = null;
+  /** Indicateurs : attentes de décision (RG_26_05) et temps humain d'un plan reporté sur son lot. */
+  usage: UsageBoard | null = null;
   validatePlan: ValidateFunction;
   validateReport: ValidateFunction;
   validateLead: ValidateFunction;
@@ -543,6 +551,7 @@ export class Work {
     const t = now();
     if (body.action === 'refuse') {
       this.db.prepare("UPDATE plans SET status = 'refusee', decided_by = ?, decided_at = ?, response_ms = ? WHERE id = ?").run(u.id, t, t - pl.created_at, pl.id);
+      this.usage?.decision(u.id, pl.project_id, '', 'plan', pl.created_at, t);
       this.runs.addMessage({ thread_id: thread.id, from_kind: 'system', from_id: null, text: `Plan refusé par ${u.name}.`, meta: { card: 'plan', plan_id: pl.id } });
       const after = this.plan(pl.id)!;
       this.announcePlan(after);
@@ -599,6 +608,9 @@ export class Work {
           );
       }
       this.db.prepare("UPDATE plans SET status = 'validee', data = ?, decided_by = ?, decided_at = ?, response_ms = ?, lot_id = ? WHERE id = ?").run(json(data), u.id, t, t - pl.created_at, lotId, pl.id);
+      // RG_26_10 : le temps passé à relire le plan compte pour son lot.
+      this.usage?.decision(u.id, pl.project_id, lotId, 'plan', pl.created_at, t);
+      this.usage?.moveLot(`plan:${pl.id}`, lotId);
       this.db.exec('COMMIT');
     } catch (e) {
       this.db.exec('ROLLBACK');
@@ -974,7 +986,7 @@ export class Work {
       }
     } else if (t.needs_review) {
       // RG_33_07 : la tâche passe en revue, et sa branche fait l'objet d'une demande de fusion.
-      after = this.setTask(t.id, { status: 'en-revue', report, ended_at: ended, merge_state: this.task(t.id)!.commits > 0 ? (t.merge_state ?? 'ouverte') : null });
+      after = this.setTask(t.id, { status: 'en-revue', report, ended_at: ended, merge_state: this.task(t.id)!.commits > 0 ? (t.merge_state ?? 'ouverte') : null, review_asked_at: ended });
     } else if (this.task(t.id)!.commits > 0) {
       // Pas de relecteur : la branche est fusionnée d'office, après la vérification du dépôt.
       after = this.setTask(t.id, { status: 'en-revue', report, ended_at: ended, merge_state: 'a-fusionner' });
@@ -994,7 +1006,8 @@ export class Work {
         else this.setTask(dep.id, { status: 'terminee' });
       } else if (verdict === 'changes_requested') {
         const findings = (report.review?.findings ?? []).map((f) => `- ${f.file}${f.line ? `:${f.line}` : ''} (${f.severity}) ${f.comment}${f.suggestion ? ` → ${f.suggestion}` : ''}`);
-        this.setTask(dep.id, { status: 'prete', feedback: [report.summary, ...findings].join('\n') });
+        // RG_26_11 : renvoyée par la revue.
+        this.setTask(dep.id, { status: 'prete', feedback: [report.summary, ...findings].join('\n'), reworks: dep.reworks + 1, review_asked_at: null });
         // La revue repassera une fois les corrections faites.
         after = this.setTask(t.id, { status: 'a-faire' });
       }
@@ -1017,6 +1030,7 @@ export class Work {
     if (t.status !== 'en-revue' || !['ouverte', 'revue-approuvee', null].includes(t.merge_state)) {
       throw new Problem(409, 'state', 'Cette tâche n’attend pas de validation de revue.');
     }
+    this.reviewAnswered(u, t);
     if (!t.commits) {
       const after = this.setTask(t.id, { status: 'terminee', review_ok_by: u.id, ended_at: now() });
       this.dispatch();
@@ -1048,7 +1062,8 @@ export class Work {
     if (!why) throw new Problem(400, 'invalid', 'Dis ce qu’il faut corriger.');
     if (why.length > 4000) throw new Problem(413, 'too_large', 'Corrections trop longues (4 000 caractères au plus).');
     const feedback = `Reprise demandée par ${u.name} : ${why}`;
-    const after = this.setTask(t.id, { status: 'prete', feedback, merge_state: null, merge_note: null, review_ok_by: null, ended_at: null });
+    this.reviewAnswered(u, t);
+    const after = this.setTask(t.id, { status: 'prete', feedback, merge_state: null, merge_note: null, review_ok_by: null, ended_at: null, reworks: t.reworks + 1 });
     for (const r of this.db.prepare('SELECT id FROM tasks WHERE lot_id = ?').all(t.lot_id) as Array<{ id: string }>) {
       const rt = this.task(r.id)!;
       if (rt.deps.includes(t.id) && this.isReviewOf(rt, t) && rt.status === 'terminee') this.setTask(rt.id, { status: 'a-faire' });
@@ -1056,6 +1071,13 @@ export class Work {
     this.note(t, feedback);
     this.dispatch();
     return this.task(after.id)!;
+  }
+
+  /** RG_26_05 : la revue qui attendait un humain a sa réponse (validée ou renvoyée) ; l'attente est mesurée une fois. */
+  private reviewAnswered(u: User, t: TaskRow): void {
+    if (!t.review_asked_at) return;
+    this.usage?.decision(u.id, t.project_id, t.lot_id, 'revue', t.review_asked_at, now());
+    this.setTask(t.id, { review_asked_at: null });
   }
 
   /** Le superviseur du projet ou un admin fusionne une branche relue, ou relance une fusion refusée (RG_33_07). */
@@ -1247,7 +1269,8 @@ export class Work {
     const assignee = body.assignee ?? t.assignee;
     if (!this.projects.team(p).some((x) => x.id === assignee)) throw new Problem(400, 'invalid', 'La persona doit faire partie de l’équipe active du projet.');
     // Nouvelle persona : nouveau fil, donc nouvelle session.
-    const after = this.setTask(t.id, { assignee, status: 'a-faire', thread_id: assignee === t.assignee ? t.thread_id : null });
+    // RG_26_11 : relancée après un échec, un blocage ou une annulation.
+    const after = this.setTask(t.id, { assignee, status: 'a-faire', thread_id: assignee === t.assignee ? t.thread_id : null, retries: t.retries + 1 });
     this.dispatch();
     return this.task(after.id)!;
   }

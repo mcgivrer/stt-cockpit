@@ -6,6 +6,7 @@ import { type Db, now } from './db.ts';
 import type { Hub } from './hub.ts';
 import { Problem, type Projects } from './projects.ts';
 import type { MessageRow, Runs } from './runs.ts';
+import type { UsageBoard } from './usage.ts';
 
 export const CARD_KINDS = ['decision', 'alerte', 'info', 'revue', 'tache', 'livrable', 'echec'] as const;
 export type CardKind = (typeof CARD_KINDS)[number];
@@ -98,6 +99,8 @@ export interface CardHandlers {
 
 export class Cards {
   handlers: CardHandlers | null = null;
+  /** RG_26_05 : la réponse à la question d'une persona mesure l'attente de décision. */
+  usage: UsageBoard | null = null;
   private db: Db;
   private hub: Hub;
   private runs: Runs;
@@ -136,6 +139,10 @@ export class Cards {
     this.db.prepare('INSERT INTO card_answers (message_id, card, action, label, by_id, note, at) VALUES (?,?,?,?,?,?,?)').run(messageId, n, index, action.label, u.id, note, at);
     const answer: CardAnswer = { action: index, label: action.label, by_id: u.id, by_name: u.name, note, at };
     this.hub.broadcast({ type: 'card.answered', message_id: messageId, card: n, answer }, { userIds: this.runs.audienceOf(thread.id) });
+    if (action.act === 'choose' && msg.from_kind === 'persona' && thread.project_id) {
+      const lot = this.db.prepare('SELECT lot_id FROM tasks WHERE thread_id = ? ORDER BY updated_at DESC').get(thread.id) as { lot_id: string } | undefined;
+      this.usage?.decision(u.id, thread.project_id, lot?.lot_id ?? '', 'question', msg.created_at, at);
+    }
     if (action.act === 'choose') {
       // Dans le fil de réunion, la réponse s'adresse à la persona qui a posé la question.
       const persona = msg.from_kind === 'persona' && msg.from_id ? this.runs.personas.get(msg.from_id) : null;
