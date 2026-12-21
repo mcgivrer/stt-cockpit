@@ -408,7 +408,7 @@ Les comptes se connectent avec Google ou GitHub, sous le contrôle de l'admin.
 
 - **Spec Markdown** : [SSO Google et GitHub](spec/comptes-personas-machines.md#sso-google-et-github) (RG_29_06 à RG_29_09)
 - **Spec HTML** : [Connexion](spec/ecrans/index.html#connexion) · [Utilisateurs et accès](spec/ecrans/index.html#acces)
-- **Vérification** : `server/test/sso.test.ts` (6 tests, fournisseurs Google et GitHub simulés), `e2e/interface/sso.py` (21 contrôles, fournisseur OpenID Connect simulé) · décisions [SSO](lots-serveur.md#décisions-prises-pour-le-sso)
+- **Vérification** : `server/test/sso.test.ts` (6 tests, fournisseurs Google et GitHub simulés), `e2e/interface/sso.py` (23 contrôles, fournisseur OpenID Connect simulé) · décisions [SSO](lots-serveur.md#décisions-prises-pour-le-sso)
 
 ## Étapes restantes
 

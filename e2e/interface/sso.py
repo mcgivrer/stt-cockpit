@@ -6,6 +6,7 @@
 import base64
 import hashlib
 import json
+import re
 import secrets
 import sys
 import threading
@@ -136,6 +137,12 @@ try:
         n.get_by_role('button', name='Connexion par mot de passe (admins)').click()
         n.fill('#lg-email', 'fred@exemple.fr'); n.fill('#lg-pwd', PWD); n.get_by_role('button', name='Se connecter').click()
         check(until(lambda: n.locator('.srv-live.en-ligne').count() == 1 and n.get_by_role('heading', name='Bonjour Frédéric').count() == 1, 25), 'un admin se connecte toujours par mot de passe (RG_29_09)')
+        n.goto(V.base + '/#audit'); n.wait_for_timeout(500)
+        rows = n.locator('table.audit-t tbody tr')
+        check(until(lambda: rows.filter(has_text='Connexion SSO testée').count() >= 1 and rows.filter(has_text='Connexion et SSO réglés').count() >= 3), 'écran Journal d’audit : actions du SSO nommées')
+        for chip in rows.filter(has_text='Connexion et SSO réglés').locator('button.chip').all(): chip.click()
+        detail = ' '.join(rows.filter(has_text='Connexion et SSO réglés').all_inner_texts())
+        check('Google actif' in detail and not re.search(r'\b(google|github)_[a-z]|password_users|auto_create', detail), 'champs du SSO nommés dans le détail' + ('' if 'Google actif' in detail else ' : ' + detail[:300]))
         b.close()
 
     actions = [e['action'] for e in api('/audit?limit=200', adm)['entries']]

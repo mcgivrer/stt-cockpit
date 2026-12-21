@@ -5009,12 +5009,16 @@ app.component('srv-releases-view', {
 const AUDIT_ACTIONS = {
   'compte.premier_admin': ['Premier admin', 'good'], 'compte.cree': ['Compte créé', 'good'], 'compte.modifie': ['Compte modifié', 'warn'],
   'compte.sessions_fermees': ['Sessions fermées', 'warn'], 'compte.lien_reinit': ['Lien de réinitialisation', 'warn'],
+  'compte.2fa_active': ['Second facteur activé', 'good'], 'compte.2fa_desactive': ['Second facteur désactivé', 'bad'],
+  'compte.2fa_codes': ['Codes de secours régénérés', 'warn'], 'compte.2fa_reinit': ['Second facteur retiré', 'bad'],
+  'compte.2fa_secours': ['Connexion par code de secours', 'warn'], 'compte.sso_lie': ['Google ou GitHub lié', 'warn'],
   'compte.mdp_reinitialise': ['Mot de passe réinitialisé', 'warn'], 'compte.mdp_change': ['Mot de passe changé', ''], 'profil.modifie': ['Profil modifié', ''],
   'invitation.creee': ['Invitation créée', 'good'], 'invitation.renouvelee': ['Invitation relancée', ''], 'invitation.revoquee': ['Invitation révoquée', 'bad'],
   'invitation.acceptee': ['Invitation acceptée', 'good'],
   'persona.creee': ['Persona créée', 'good'], 'persona.modifiee': ['Persona modifiée', 'warn'], 'persona.archivee': ['Persona archivée', 'bad'],
   'persona.restauree': ['Persona restaurée', 'good'], 'personas.exportees': ['Personas exportées', ''], 'personas.importees': ['Personas importées', 'warn'],
-  'personas.par_defaut': ['Configuration par défaut', 'warn'], 'reglages.modifies': ['Réglages modifiés', 'warn'],
+  'personas.par_defaut': ['Configuration par défaut', 'warn'], 'reglages.modifies': ['Réglages modifiés', 'warn'], 'reglages.sso': ['Connexion et SSO réglés', 'warn'],
+  'reglages.sso_teste': ['Connexion SSO testée', ''],
   'machine.code_enrolement': ['Code d’enrôlement', ''], 'machine.modifiee': ['Machine modifiée', 'warn'], 'machine.revoquee': ['Machine révoquée', 'bad'],
   'machine.canal': ['Canal de la machine', 'warn'], 'machine.mise_a_jour': ['Mise à jour lancée', ''], 'machine.retour_arriere': ['Retour arrière', 'bad'],
   'projet.cree': ['Projet créé', 'good'], 'projet.modifie': ['Projet modifié', 'warn'], 'projet.archive': ['Projet archivé', 'bad'],
@@ -5027,7 +5031,10 @@ const AUDIT_FAMILIES = [['', 'Toutes les actions'], ['compte.', 'Comptes'], ['in
   ['projet.', 'Projets'], ['tache.', 'Fusions'], ['machine.', 'Machines'], ['release.', 'Releases'], ['reglages.', 'Réglages'], ['fil.', 'Fils privés lus'], ['consommation.', 'Consommation']];
 const AUDIT_FIELDS = { name: 'nom', role: 'rôle', status: 'état', email: 'e-mail', members: 'membres', supervisor: 'superviseur', repo_url: 'dépôt', main_branch: 'branche principale',
   slots: 'emplacements', reserved: 'réservée', labels: 'étiquettes', channel: 'canal', pinned_version: 'version épinglée', owner: 'compte', user_enroll: 'enrôlement par les utilisateurs',
-  window: 'fenêtre', auto: 'automatique', probation_min: 'probation (min)', effort_bounds: 'bornes d’effort', access: 'accès', placement: 'placement', review_by: 'relue par' };
+  window: 'fenêtre', auto: 'automatique', probation_min: 'probation (min)', effort_bounds: 'bornes d’effort', access: 'accès', placement: 'placement', review_by: 'relue par',
+  require_2fa_admins: 'second facteur exigé des admins', password_users: 'mot de passe des utilisateurs', auto_create: 'création automatique', default_role: 'rôle par défaut',
+  google_enabled: 'Google actif', google_client_id: 'Google : client ID', google_cle: 'Google : secret', google_domains: 'Google : domaines',
+  github_enabled: 'GitHub actif', github_client_id: 'GitHub : client ID', github_cle: 'GitHub : secret', github_orgs: 'GitHub : organisations' };
 const AUDIT_KINDS = { compte: 'Compte', invitation: 'Invitation', persona: 'Persona', projet: 'Projet', machine: 'Machine', release: 'Version', canal: 'Canal', reglages: 'Réglages', fil: 'Fil', tache: 'Tâche', consommation: 'Consommation' };
 function auditValue(v) {
   if (v === null || v === undefined || v === '') return '—';
