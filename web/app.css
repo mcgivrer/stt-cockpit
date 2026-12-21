@@ -422,6 +422,14 @@ i.hl { width: 12px; height: 12px; border-radius: 3px; display: inline-block; bac
 .tcard:hover { border-color: var(--accent); }
 .tcard .tt { font-weight: 650; line-height: 1.35; }
 .lot-tag { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Kanban : numéro de la tâche, glisser-déposer */
+.tcard .tref { font-size: 12px; font-weight: 700; color: var(--text); background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: 6px; padding: 0 7px; letter-spacing: .02em; }
+.tcard[draggable="true"] { cursor: grab; }
+.tcard.dragging { opacity: .45; }
+.col.drop-ok { border-style: dashed; border-color: var(--accent); }
+.col.drop-ok.over { background: color-mix(in srgb, var(--accent) 10%, var(--bg-2)); }
+.col.drop-no { opacity: .55; }
+@media (prefers-reduced-motion: no-preference) { .col { transition: background-color .12s, border-color .12s, opacity .12s; } }
 .hist { display: grid; gap: 6px; }
 /* ---------- consommation ---------- */
 .dbars { display: flex; align-items: flex-end; gap: 3px; height: 170px; margin-top: 14px; border-bottom: 1px solid var(--border); }

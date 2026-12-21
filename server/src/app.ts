@@ -147,7 +147,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     return m && { name: m.name, owner: nameOf(m.owner_id), reserved: m.reserved, slots: m.slots, labels: m.labels, channel: m.channel, pinned_version: m.pinned_version };
   };
   const projectOf = (p: Project | null) =>
-    p && { name: p.name, description: p.description, repo_url: p.repo_url, main_branch: p.main_branch, status: p.status, supervisor: nameOf(p.supervisor_id), members: p.members.map(nameOf), personas: p.personas };
+    p && { name: p.name, description: p.description, repo_url: p.repo_url, main_branch: p.main_branch, status: p.status, launch_mode: p.launch_mode, supervisor: nameOf(p.supervisor_id), members: p.members.map(nameOf), personas: p.personas };
   const personaOf = (id: string) => {
     const p = personas.get(id);
     return p ? { ...p } : null;
@@ -864,6 +864,10 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   }));
   fastify.post<{ Params: { id: string } }>('/api/v1/tasks/:id/cancel', { preHandler: user }, async (req) => ({ task: work.cancel(req.user!, req.params.id) }));
   fastify.post<{ Params: { id: string } }>('/api/v1/tasks/:id/close', { preHandler: user }, async (req) => ({ task: work.close(req.user!, req.params.id) }));
+  // Kanban : glisser une tâche vers une colonne (en-cours, a-faire, annulee, terminee).
+  fastify.post<{ Params: { id: string }; Body: { to?: string } }>('/api/v1/tasks/:id/move', { preHandler: user }, async (req) =>
+    work.move(req.user!, req.params.id, String(req.body?.to ?? '')),
+  );
   // RG_33_12 : validation humaine de la revue ; RG_25_08 : reprise demandée par un humain ; RG_33_07 : fusion par le superviseur ou un admin.
   fastify.post<{ Params: { id: string }; Body: { action?: string; note?: string } }>('/api/v1/tasks/:id/review', { preHandler: user }, async (req) => {
     const action = req.body?.action ?? 'validate';
