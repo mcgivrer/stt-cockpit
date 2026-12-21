@@ -47,6 +47,8 @@ export interface App {
   presence: Presence;
   /** Journal d'audit (RG_28_10). */
   audit: Audit;
+  /** Consommation et indicateurs (lot W8, lot indicateurs). */
+  usage: UsageBoard;
   /** Écoute réseau local en cours (lot D), ou null. */
   lan: LanInfo | null;
   /** Démarre l'écoute HTTPS du réseau local (config.lanPort, tlsCert, tlsKey), après `fastify.listen`. */
@@ -88,6 +90,8 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   const usageBoard = new UsageBoard(db, projects, personas, config.packDir);
   const releases = new Releases(db, hub, machines, notifications, config.packDir, config.runnerReleasesUrl);
   runs.priceOf = (provider, model, usage) => usageBoard.costOf(provider, model, usage);
+  work.usage = usageBoard;
+  cards.usage = usageBoard;
 
   const loginThrottle = new LoginThrottle();
   const fastify = Fastify({ logger: process.env.STT_LOG === '1' ? { level: 'info' } : false, bodyLimit: 1_000_000, trustProxy: config.trustProxy });
@@ -841,10 +845,25 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   fastify.get<{ Querystring: { scope?: string; days?: string; tz?: string } }>('/api/v1/usage/board', { preHandler: user }, async (req) =>
     usageBoard.board(req.user!, String(req.query.scope ?? 'all'), Math.min(90, Math.max(1, Number(req.query.days) || 30)), Number(req.query.tz) || 0),
   );
-  fastify.post<{ Body: { project_id?: string | null } }>('/api/v1/usage/heartbeat', { preHandler: user }, async (req, reply) => {
-    const pid = req.body?.project_id;
+  // RG_26_05 : battement du temps humain, avec ce qui est au premier plan (tâche ou plan, et s'il s'agit d'une revue).
+  fastify.post<{ Body: { project_id?: string | null; task_id?: string | null; plan_id?: string | null; review?: boolean } }>('/api/v1/usage/heartbeat', { preHandler: user }, async (req, reply) => {
+    const b = req.body ?? {};
+    const pid = b.project_id;
     if (pid != null && typeof pid !== 'string') return reply.code(400).send({ error: 'invalid', message: 'project_id : identifiant de projet ou null.' });
-    return { counted_ms: usageBoard.beat(req.user!, pid ?? null) };
+    const str = (v: unknown) => (typeof v === 'string' && v.length <= 80 ? v : null);
+    return { counted_ms: usageBoard.beat(req.user!, pid ?? null, { task_id: str(b.task_id), plan_id: str(b.plan_id), review: b.review === true }) };
+  });
+  // RG_26_05, saisie manuelle : réunion, essai sur banc, travail hors outil. Chacun voit et retire les siennes.
+  fastify.get<{ Querystring: { all?: string } }>('/api/v1/usage/manual', { preHandler: user }, async (req) => ({ entries: usageBoard.manualList(req.user!, req.query.all === '1') }));
+  fastify.post<{ Body: { project_id?: string | null; lot_id?: string | null; day?: string; minutes?: number; label?: string } }>(
+    '/api/v1/usage/manual',
+    { preHandler: user },
+    async (req, reply) => {
+      return reply.code(201).send({ entry: usageBoard.manualAdd(req.user!, req.body ?? {}) });
+    },
+  );
+  fastify.delete<{ Params: { id: string } }>('/api/v1/usage/manual/:id', { preHandler: user }, async (req) => {
+    return { ok: true, entry: usageBoard.manualRemove(req.user!, req.params.id) };
   });
   fastify.get<{ Querystring: { days?: string } }>('/api/v1/usage', { preHandler: supervisor }, async (req) => {
     const days = Math.min(365, Math.max(1, Number(req.query.days ?? 7)));
@@ -1016,6 +1035,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     sujets,
     work,
     audit,
+    usage: usageBoard,
     notifications,
     releases,
     cards,

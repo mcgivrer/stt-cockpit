@@ -75,7 +75,7 @@ try:
         check('budget du jour 86 % · alerte' in camille.inner_text(), 'budget du jour de Camille, tous projets confondus : 86 %, alerte')
         check('budget du jour 9 %' in rows.filter(has_text='Léa').inner_text(), 'budget du jour de Léa : 9 %')
         check('sans prix' in rows.filter(has_text='Léa').inner_text() and '0,42 $' in camille.inner_text(), 'Léa : sans prix ; Camille : coût rapporté')
-        users = f.locator('table.t tbody tr')
+        users = f.locator('table.t:not(.lots-t) tbody tr')
         check(users.count() == 1 and 'Ana L.' in users.first.inner_text() and '475,0 k' in users.first.inner_text(), 'admin : détail par utilisateur')
         check(f.locator('.dbars .dcol').count() == 30 and f.locator('.dcol').last.locator('i.pv-codex').count() == 1, '30 jours, barres par moteur')
         quiet(f)
@@ -88,7 +88,7 @@ try:
         proj = f.locator('section.card', has=f.get_by_role('heading', name='Par projet'))
         check(proj.locator('.between').count() == 2 and 'Atelier STT' in proj.inner_text() and 'Banc IoT' in proj.inner_text(), 'par projet : ' + proj.inner_text().replace(chr(10), ' | '))
         check('dont les miens 320,0 k' in tok.inner_text(), 'ma part : 320 k')
-        check(f.locator('table.t tbody tr').count() == 2, 'deux utilisateurs')
+        check(f.locator('table.t:not(.lots-t) tbody tr').count() == 2, 'deux utilisateurs')
         check(f.locator('.prow', has_text='Nora').count() == 1, 'équipes des projets du périmètre, même sans exécution')
 
         # En direct : une exécution qui se termine met l'écran à jour.
@@ -114,8 +114,8 @@ try:
         f.get_by_role('button', name='Atelier STT').click()
         f.wait_for_timeout(300)
         f.get_by_role('button', name='Tous les projets').click()
-        hum = stat(f, 'Temps humain actif')
-        check(until(lambda: hum.locator('b').inner_text() in ('15 s', '30 s') and 'estimation' in hum.inner_text()), 'temps humain actif : ' + hum.locator('b').inner_text())
+        hum = stat(f, 'Temps humain')
+        check(until(lambda: hum.locator('b').inner_text() in ('15 s', '30 s') and 'estimation' in hum.inner_text() and 'hors outil 0 s' in hum.inner_text()), 'temps humain actif : ' + hum.locator('b').inner_text())
         quiet(f)
         f.screenshot(path=str(V.out / '2-tous-les-projets.png'))
 
@@ -125,7 +125,7 @@ try:
         atok = stat(a, 'Tokens')
         check(until(lambda: atok.locator('b').inner_text() == '580,0 k'), 'Ana : totaux de l’équipe sur son projet, 580 k')
         check('dont les miens 580,0 k' in atok.inner_text(), 'Ana : sa part')
-        check(a.locator('table.t').count() == 0 and a.get_by_text('Le détail des autres utilisateurs est réservé aux admins').count() == 1, 'pas de détail par utilisateur')
+        check(a.locator('table.t:not(.lots-t)').count() == 0 and a.get_by_text('Le détail des autres utilisateurs est réservé aux admins').count() == 1, 'pas de détail par utilisateur')
         a.get_by_role('button', name='Tous les projets').click()
         check(until(lambda: a.get_by_text('Tous les projets que tu vois (1).').count() == 1) and atok.locator('b').inner_text() == '580,0 k', 'Ana ne voit que son projet')
         check(a.locator('.prow').count() == 2 and a.locator('.prow', has_text='Nora').count() == 0, 'seulement l’équipe de son projet')

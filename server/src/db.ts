@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 export type Db = DatabaseSync;
 
-const MIGRATIONS: string[] = [
+export const MIGRATIONS: string[] = [
   `
   CREATE TABLE users (
     id TEXT PRIMARY KEY,
@@ -378,6 +378,51 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX audit_log_action ON audit_log(action, id);
   CREATE INDEX audit_log_actor ON audit_log(actor_id, id);
+  `,
+  // 16 : indicateurs restants (RG_26_05, RG_26_09 à RG_26_11). Temps humain imputé aussi au lot au premier plan, et
+  // distingué entre actif et revue ('' : aucun lot ; 'plan:<id>' : plan pas encore validé) ; saisie manuelle ; attentes
+  // de décision (plan, question d'une persona, revue), avec celles des plans déjà tranchés ; reprises des tâches.
+  `
+  CREATE TABLE human_time_v16 (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL,
+    lot_id TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'active' CHECK (kind IN ('active','review')),
+    hour INTEGER NOT NULL,
+    ms INTEGER NOT NULL,
+    PRIMARY KEY (user_id, project_id, lot_id, kind, hour)
+  );
+  INSERT INTO human_time_v16 (user_id, project_id, lot_id, kind, hour, ms) SELECT user_id, project_id, '', 'active', hour, ms FROM human_time;
+  DROP TABLE human_time;
+  ALTER TABLE human_time_v16 RENAME TO human_time;
+  CREATE TABLE human_manual (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL,
+    lot_id TEXT NOT NULL DEFAULT '',
+    day TEXT NOT NULL,
+    ms INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX human_manual_day ON human_manual(day);
+  CREATE TABLE decisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT,
+    project_id TEXT NOT NULL,
+    lot_id TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL CHECK (kind IN ('plan','question','revue')),
+    asked_at INTEGER NOT NULL,
+    answered_at INTEGER NOT NULL,
+    wait_ms INTEGER NOT NULL
+  );
+  CREATE INDEX decisions_at ON decisions(answered_at);
+  INSERT INTO decisions (user_id, project_id, lot_id, kind, asked_at, answered_at, wait_ms)
+    SELECT decided_by, project_id, coalesce(lot_id, ''), 'plan', created_at, decided_at, coalesce(response_ms, decided_at - created_at)
+    FROM plans WHERE decided_at IS NOT NULL;
+  ALTER TABLE tasks ADD COLUMN reworks INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE tasks ADD COLUMN retries INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE tasks ADD COLUMN review_asked_at INTEGER;
   `,
 ];
 

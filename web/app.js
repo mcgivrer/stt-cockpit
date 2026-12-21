@@ -889,8 +889,18 @@ async function srvLoadUsage() {
 }
 let srvUsageTimer = 0;
 /**
+ * Ce que le compte a au premier plan (lot indicateurs) : une tâche ou un plan, et s'il en fait la revue. Posé par l'écran
+ * qui l'affiche (`owner`), retiré par lui seul.
+ */
+const HUMAN_FOCUS = { owner: null, task: null, plan: null, review: false };
+function humanFocus(f, owner) {
+  if (f) Object.assign(HUMAN_FOCUS, { owner, task: f.task || null, plan: f.plan || null, review: !!f.review });
+  else if (HUMAN_FOCUS.owner === owner) Object.assign(HUMAN_FOCUS, { owner: null, task: null, plan: null, review: false });
+}
+/**
  * Temps humain actif (RG_26_05, lot W8) : toutes les 15 s, si l'onglet est visible et qu'il y a eu une saisie ou un clic
- * dans la minute, un battement au serveur, imputé au projet courant. Le serveur borne chaque battement à 15 s.
+ * dans la minute, un battement au serveur, imputé au projet courant, et à la tâche ou au plan au premier plan (revue
+ * d'un plan ou d'un livrable comprise). Le serveur borne chaque battement à 15 s.
  */
 function srvHeartbeat() {
   let lastInput = 0;
@@ -898,7 +908,8 @@ function srvHeartbeat() {
   for (const ev of ['keydown', 'pointerdown']) window.addEventListener(ev, seen, { capture: true, passive: true });
   setInterval(() => {
     if (!SRV.on || !SRVX.token || !me_() || document.visibilityState !== 'visible' || Date.now() - lastInput > 60_000) return;
-    SRVX.api('/usage/heartbeat', { body: { project_id: curProjId() } }).catch(() => {});
+    const f = HUMAN_FOCUS;
+    SRVX.api('/usage/heartbeat', { body: { project_id: curProjId(), task_id: f.task, plan_id: f.plan, review: f.review } }).catch(() => {});
   }, 15_000);
 }
 function srvUsageSoon() { if (!srvUsageTimer) srvUsageTimer = setTimeout(() => { srvUsageTimer = 0; srvLoadUsage(); }, 800); }
@@ -2498,6 +2509,15 @@ app.component('team-view', {
       pl.status = 'refuse'; addMsg(pl.thread, { from: 'system', text: 'Plan refusé. Précise ta demande à Camille pour un nouveau découpage.' });
     }
     function goPlan(pl) { cur.value = pl.thread; }
+    // Temps humain (RG_26_05) : au premier plan, le plan qui attend une décision dans ce fil (sa revue), ou la tâche dont
+    // c'est le fil d'exécution.
+    if (SRV.on) {
+      watch([cur, () => Object.keys(SRV.plans).length, () => Object.values(SRV.plans).filter(pl => pl.status === 'proposee').length], () => {
+        const pl = Object.values(SRV.plans).find(x => x.status === 'proposee' && srvKeyOf(x.thread_id) === cur.value), tk = srvTaskOfKey(cur.value);
+        humanFocus(pl ? { plan: pl.id, review: true } : tk ? { task: tk.id, review: tk.status === 'en-revue' } : null, 'equipe');
+      }, { immediate: true });
+      onBeforeUnmount(() => humanFocus(null, 'equipe'));
+    }
     const P_ = P;
     const viewer = computed(() => { const v = store.ui.viewer[uid.value]; return v && v.proj === proj.value ? v : null; });
     function mp(m) {
@@ -4216,6 +4236,14 @@ app.component('tasks-view', {
     const lotStats = computed(() => lots.value.map(l => { const ts = tasks.value.filter(w => w.lot === l && w.t.status !== 'annule'); const done = ts.filter(w => w.t.status === 'fait').length;
       const left = ts.filter(w => w.t.status !== 'fait').reduce((a, w) => a + (w.t.est || 0), 0); return { l, done, total: ts.length, left }; }));
     const cur = computed(() => tasks.value.find(w => w.id === open.value));
+    // Temps humain (RG_26_05) : la fiche ouverte est au premier plan ; en revue, c'est du temps de revue.
+    if (SRV.on) {
+      watch(() => [cur.value?.id, cur.value?.srv?.status, cur.value?.srv?.merge_state], () => {
+        const w = cur.value;
+        humanFocus(w?.srv ? { task: w.id, review: reviewable(w) || w.srv.merge_state === 'revue-validee' } : null, 'taches');
+      }, { immediate: true });
+      onBeforeUnmount(() => humanFocus(null, 'taches'));
+    }
     const canCancel = w => (w.srv ? canAct(w) : me.value.role === 'admin' || w.uid === store.session);
     function act(w, a) {
       if (w.srv) return srvAct(w, a);
@@ -4369,12 +4397,56 @@ app.component('srv-usage-view', {
     const keys = computed(() => new Set(days.value.slice(-PERIODS[period.value][1]).map(d => d.k)));
     const rows = computed(() => (data.value?.rows || []).filter(r => keys.value.has(r.k)));
     const human = computed(() => (data.value?.human || []).filter(h => keys.value.has(h.k)));
+    // Lot indicateurs : saisie hors outil (manual) et attentes de décision sur la période.
+    const manual = computed(() => (data.value?.manual || []).filter(h => keys.value.has(h.k)));
+    const decisions = computed(() => (data.value?.decisions || []).filter(d => keys.value.has(d.k)));
     const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
     const totals = computed(() => {
-      const r = rows.value, runs = sum(r, x => x.runs), input = sum(r, x => x.input), mine = r.filter(x => x.user === me.value?.id);
+      const r = rows.value, runs = sum(r, x => x.runs), input = sum(r, x => x.input), mine = r.filter(x => x.user === me.value?.id), myId = me.value?.id;
+      const h = sum(human.value, x => x.ms), m = sum(manual.value, x => x.ms);
       return { t: sum(r, x => x.t), c: sum(r, x => x.c), ms: sum(r, x => x.ms), runs, unpriced: runs - sum(r, x => x.priced), flat: sum(r, x => x.flat || 0), cache: input ? sum(r, x => x.cached) / input : 0,
-        h: sum(human.value, x => x.ms), mine: sum(mine, x => x.t), myH: sum(human.value.filter(x => x.user === me.value?.id), x => x.ms) };
+        h, review: sum(human.value.filter(x => x.kind === 'review'), x => x.ms), manual: m, human: h + m, mine: sum(mine, x => x.t),
+        myH: sum(human.value.filter(x => x.user === myId), x => x.ms) + sum(manual.value.filter(x => x.user === myId), x => x.ms) };
     });
+    // RG_26_09 : attente de décision moyenne, en tout et par type de demande.
+    const WAIT_KINDS = { plan: 'plans', question: 'questions', revue: 'revues' };
+    const waits = computed(() => {
+      const d = decisions.value, n = sum(d, x => x.n), avg = list => { const k = sum(list, x => x.n); return k ? sum(list, x => x.wait_ms) / k : null; };
+      return { n, avg: avg(d), by: Object.keys(WAIT_KINDS).map(k => ({ k, label: WAIT_KINDS[k], n: sum(d.filter(x => x.kind === k), x => x.n), avg: avg(d.filter(x => x.kind === k)) })).filter(x => x.n) };
+    });
+    // RG_26_08, RG_26_10, RG_26_11 : les lots de plan du périmètre, sur toute leur durée.
+    const hours = h => (h == null ? '—' : (Math.round(h * 10) / 10).toString().replace('.', ',') + ' h');
+    const pct = x => (x == null ? '—' : Math.round(x * 100) + ' %');
+    const lots = computed(() => (data.value?.lots || []).map(l => ({ ...l,
+      pname: store.projects.find(p => p.id === l.project)?.name || l.project,
+      rate: l.started ? l.reworked / l.started : null })));
+    const lever = l => (l.lever == null ? '—' : '×' + (l.lever >= 10 ? Math.round(l.lever) : l.lever.toFixed(1).replace('.', ',')));
+    const leverTitle = l => (l.estimate_h == null ? 'Aucune tâche estimée : pas de levier.' : l.human_ms < 60000 ? 'Moins d’une minute de temps humain mesurée sur ce lot : levier non mesuré.'
+      : `${hours(l.estimate_h)} estimées pour un humain ÷ ${fmtDur(l.human_ms)} de temps humain (estimation)`);
+    // Saisie hors outil (RG_26_05, manual) : la sienne, sur les 90 derniers jours.
+    const mine_ = ref([]), mOpen = ref(false), mErr = ref(''), mBusy = ref(false);
+    const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const mf = reactive({ project: '', lot: '', day: localDay(), h: 0, min: 30, label: '' });
+    const mProjects = computed(() => store.projects.filter(p => (data.value?.projects || []).includes(p.id)));
+    const mLots = computed(() => (data.value?.lots || []).filter(l => l.project === mf.project));
+    async function loadMine() { try { mine_.value = (await SRVX.api('/usage/manual')).entries; } catch (e) { /* la liste garde ce qu'elle a */ } }
+    loadMine();
+    function openManual() {
+      const cp = curProjId();
+      Object.assign(mf, { project: cp && mProjects.value.some(p => p.id === cp) ? cp : mProjects.value[0]?.id || '', lot: '', day: localDay(), h: 0, min: 30, label: '' });
+      mErr.value = ''; mOpen.value = true;
+    }
+    watch(() => mf.project, () => { if (!mLots.value.some(l => l.id === mf.lot)) mf.lot = ''; });
+    async function addManual() {
+      mErr.value = ''; mBusy.value = true;
+      try {
+        await SRVX.api('/usage/manual', { body: { project_id: mf.project || null, lot_id: mf.lot || null, day: mf.day, minutes: (+mf.h || 0) * 60 + (+mf.min || 0), label: mf.label } });
+        mOpen.value = false; toast('Temps hors outil ajouté.', 'good'); await Promise.all([loadMine(), load()]);
+      } catch (e) { mErr.value = e.message; } finally { mBusy.value = false; }
+    }
+    async function removeManual(e) { if (await srvTry(() => SRVX.api(`/usage/manual/${e.id}`, { method: 'DELETE' }), 'Saisie retirée.')) await Promise.all([loadMine(), load()]); }
+    const manualWhere = e => [store.projects.find(p => p.id === e.project_id)?.name || (e.project_id ? e.project_id : 'hors projet'), (data.value?.lots || []).find(l => l.id === e.lot_id)?.code].filter(Boolean).join(' · ');
+    const dayLabel = d => new Date(d + 'T12:00:00').toLocaleDateString(loc.value, { weekday: 'short', day: 'numeric', month: 'short' });
     const perDay = computed(() => { const m = {}; for (const r of data.value?.rows || []) { const d = m[r.k] || (m[r.k] = {}); d[r.provider] = (d[r.provider] || 0) + r.t; } return m; });
     const dayTotal = k => Object.values(perDay.value[k] || {}).reduce((a, b) => a + b, 0);
     const dmax = computed(() => Math.max(1, ...days.value.map(d => dayTotal(d.k))));
@@ -4399,8 +4471,9 @@ app.component('srv-usage-view', {
     const byProject = computed(() => group('project', id => store.projects.find(p => p.id === id)?.name || 'hors projet'));
     // RG_28_04 : le détail par utilisateur est réservé aux admins ; les autres voient leur part et le total de l'équipe.
     const byUser = computed(() => {
-      const ids = new Set([...rows.value.map(r => r.user), ...human.value.map(h => h.user)].filter(Boolean));
-      return [...ids].map(id => ({ u: store.users.find(u => u.id === id) || { id, name: id }, t: sum(rows.value.filter(r => r.user === id), x => x.t), h: sum(human.value.filter(x => x.user === id), x => x.ms) })).sort((a, b) => b.t - a.t || b.h - a.h);
+      const ids = new Set([...rows.value.map(r => r.user), ...human.value.map(h => h.user), ...manual.value.map(h => h.user)].filter(Boolean));
+      return [...ids].map(id => ({ u: store.users.find(u => u.id === id) || { id, name: id }, t: sum(rows.value.filter(r => r.user === id), x => x.t),
+        h: sum(human.value.filter(x => x.user === id), x => x.ms) + sum(manual.value.filter(x => x.user === id), x => x.ms) })).sort((a, b) => b.t - a.t || b.h - a.h);
     });
     const loc = computed(() => LOCALE[me.value?.prefs?.lang] || 'fr-FR');
     const money = c => c.toFixed(c < 100 ? 2 : 0).replace('.', ',') + ' $';
@@ -4420,7 +4493,8 @@ app.component('srv-usage-view', {
       // RG_11_03 : l'export est inscrit au journal d'audit.
       SRVX.api('/usage/export', { body: { scope: scope.value === 'all' ? 'all' : curProjId(), days: PERIODS[period.value][1], rows: personas.value.length } }).catch(() => {});
     }
-    return { PERIODS, period, scope, proj, data, err, days, totals, perDay, dayTotal, dmax, provsUsed, personas, pmax, byMachine, byProject, byUser, isAdmin, me, loc, money, costOf, costHelp, costTitle, csv, fmtTok, fmtDur, ENGINES, store };
+    return { PERIODS, period, scope, proj, data, err, days, totals, perDay, dayTotal, dmax, provsUsed, personas, pmax, byMachine, byProject, byUser, isAdmin, me, loc, money, costOf, costHelp, costTitle, csv, fmtTok, fmtDur, ENGINES, store,
+      waits, lots, lever, leverTitle, hours, pct, mine: mine_, mOpen, mErr, mBusy, mf, mProjects, mLots, openManual, addManual, removeManual, manualWhere, dayLabel, SVG };
   },
   template: `<div>
   <div class="between"><div><h1 class="h1">Consommation</h1><p class="sub">Tokens, équivalent coût et temps machine des exécutions ; temps humain actif mesuré par le cockpit.{{ scope==='all' ? ' Tous les projets que tu vois' + (data ? ' (' + data.projects.length + ')' : '') + '.' : proj ? ' Projet ' + proj.name + '.' : '' }}</p></div>
@@ -4429,11 +4503,16 @@ app.component('srv-usage-view', {
       <div class="seg" role="group" aria-label="Période"><button v-for="(v,k) in PERIODS" :key="k" :class="{on: period===k}" :aria-pressed="period===k" @click="period=k">{{ v[0] }}</button></div>
       <button class="btn" :disabled="!data" @click="csv">Copier en CSV</button></div></div>
   <div v-if="err" class="card pad srv-fb bad" role="alert" style="margin-bottom:16px">{{ err }}</div>
-  <div class="stats">
+  <div class="stats s5">
     <div class="card stat"><small>Tokens · {{ PERIODS[period][0].toLowerCase() }}</small><b>{{ fmtTok(totals.t) }}</b><div class="help" style="margin:2px 0 0">dont les miens {{ fmtTok(totals.mine) }} · cache {{ Math.round(totals.cache * 100) }} %</div></div>
     <div class="card stat"><small>Équivalent coût</small><b>{{ money(totals.c) }}</b><div class="help" style="margin:2px 0 0" :title="costTitle">{{ costHelp }}</div></div>
     <div class="card stat"><small>Temps machine</small><b>{{ fmtDur(totals.ms) }}</b><div class="help" style="margin:2px 0 0">{{ totals.runs }} exécution{{ totals.runs > 1 ? 's' : '' }}</div></div>
-    <div class="card stat"><small>Temps humain actif</small><b>{{ fmtDur(totals.h) }}</b><div class="help" style="margin:2px 0 0">estimation · le mien {{ fmtDur(totals.myH) }}</div></div>
+    <div class="card stat"><small>Temps humain</small><b>{{ fmtDur(totals.human) }}</b>
+      <div class="help" style="margin:2px 0 0" title="Actif : battements du cockpit, revue comprise. Hors outil : saisi à la main (réunion, essai sur banc).">actif {{ fmtDur(totals.h) }}, dont revue {{ fmtDur(totals.review) }} · hors outil {{ fmtDur(totals.manual) }}</div>
+      <div class="help" style="margin:0">estimation · le mien {{ fmtDur(totals.myH) }}</div></div>
+    <div class="card stat"><small>Attente de décision</small><b>{{ waits.avg == null ? '—' : fmtDur(waits.avg) }}</b>
+      <div class="help" style="margin:2px 0 0">{{ waits.n ? 'moyenne sur ' + waits.n + ' décision' + (waits.n > 1 ? 's' : '') : 'aucune décision sur la période' }}</div>
+      <div v-if="waits.by.length" class="help" style="margin:0">{{ waits.by.map(x => x.label + ' ' + fmtDur(x.avg)).join(' · ') }}</div></div>
   </div>
   <section class="card pad">
     <div class="between"><h2 class="h2">Tokens par jour et par moteur</h2><div class="row" style="gap:12px;font-size:12.5px"><span v-for="e in provsUsed" :key="e" class="prov" :class="e"><i></i>{{ ENGINES[e].label }}</span></div></div>
@@ -4444,6 +4523,27 @@ app.component('srv-usage-view', {
     </div>
     <div class="dlab"><span>{{ days[0].d.toLocaleDateString(loc, {day:'numeric', month:'short'}) }}</span><span>{{ days[15].d.toLocaleDateString(loc, {day:'numeric', month:'short'}) }}</span><span>aujourd’hui</span></div>
     <p v-if="data && !data.rows.length" class="help" style="margin:8px 0 0">Aucune exécution terminée sur ces 30 jours.</p>
+  </section>
+  <section class="card lots-card" style="margin-top:16px">
+    <div class="card-h"><h3>Par lot</h3><span class="help" style="margin:0">sur toute la durée du lot, toute l’équipe : la période ne s’applique pas</span></div>
+    <div class="scroll"><table class="t stack lots-t" aria-label="Indicateurs par lot">
+      <thead><tr><th>Lot</th><th>Tâches</th><th>Charge estimée</th><th>Temps humain</th><th title="Charge estimée pour un humain ÷ temps humain passé (RG_26_10)">Levier</th><th>Temps machine</th><th>Temps écoulé</th><th title="Tâches renvoyées par la revue ou relancées après un échec, sur les tâches lancées (RG_26_11)">Reprises</th><th>Attente de décision</th></tr></thead>
+      <tbody>
+        <tr v-for="l in lots" :key="l.id">
+          <td class="lead"><b class="mono">{{ l.code }}</b> {{ l.title }}<div v-if="scope==='all'" class="help" style="margin:0">{{ l.pname }}</div></td>
+          <td data-l="Tâches" class="mono">{{ l.done }} / {{ l.tasks }}</td>
+          <td data-l="Charge estimée" class="mono" :title="l.estimated < l.tasks ? (l.tasks - l.estimated) + ' tâche(s) sans estimation' : null">{{ hours(l.estimate_h) }}</td>
+          <td data-l="Temps humain" class="mono">{{ fmtDur(l.human_ms) }}<div v-if="l.review_ms || l.manual_ms" class="help" style="margin:0">{{ [l.review_ms ? 'revue ' + fmtDur(l.review_ms) : '', l.manual_ms ? 'hors outil ' + fmtDur(l.manual_ms) : ''].filter(Boolean).join(' · ') }}</div></td>
+          <td data-l="Levier" class="mono" :title="leverTitle(l)"><b v-if="l.lever != null">{{ lever(l) }}</b><span v-else class="muted">—</span></td>
+          <td data-l="Temps machine" class="mono">{{ fmtDur(l.machine_ms) }}</td>
+          <td data-l="Temps écoulé" class="mono">{{ l.elapsed_ms == null ? '—' : fmtDur(l.elapsed_ms) }}<div v-if="l.open && l.elapsed_ms != null" class="help" style="margin:0">en cours</div></td>
+          <td data-l="Reprises" class="mono" :title="l.reworks + ' renvoi(s) par la revue, ' + l.retries + ' relance(s)'"><span :style="{color: l.rate >= .5 ? 'var(--warn)' : null}">{{ pct(l.rate) }}</span><div class="help" style="margin:0">{{ l.reworked }} / {{ l.started }} tâche{{ l.started > 1 ? 's' : '' }}</div></td>
+          <td data-l="Attente de décision" class="mono">{{ l.decisions ? fmtDur(l.wait_ms / l.decisions) : '—' }}<div v-if="l.decisions" class="help" style="margin:0">{{ l.decisions }} décision{{ l.decisions > 1 ? 's' : '' }}</div></td>
+        </tr>
+        <tr v-if="data && !lots.length"><td colspan="9" class="help">Aucun lot de plan récent ou en cours sur ce périmètre.</td></tr>
+      </tbody>
+    </table></div>
+    <p class="help" style="margin:0;padding:10px 16px 14px">Levier : charge estimée par la cheffe de projet pour un humain, divisée par le temps humain passé sur le lot (actif quand une de ses tâches ou son plan est au premier plan, et hors outil). Une estimation, non mesurée sous une minute.</p>
   </section>
   <div class="cols2">
     <section class="card pad">
@@ -4473,6 +4573,16 @@ app.component('srv-usage-view', {
           <p class="help">Le détail des autres utilisateurs est réservé aux admins ; les totaux de l’équipe sont en haut.</p>
         </div>
       </section>
+      <section class="card pad">
+        <div class="between nw"><h2 class="h2">Mon temps hors outil</h2><button class="btn sm" @click="openManual"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.plus"></svg>Ajouter</button></div>
+        <p class="help" style="margin:2px 0 0">Réunion, essai sur banc, travail fait hors du cockpit : il compte dans le temps humain et dans le levier du lot.</p>
+        <div v-for="e in mine.slice(0, 6)" :key="e.id" class="manual-row">
+          <span class="mono t2">{{ dayLabel(e.day) }}</span><span class="grow"><b>{{ e.label }}</b><span class="help" style="margin:0;display:block">{{ manualWhere(e) }}</span></span>
+          <span class="mono">{{ fmtDur(e.ms) }}</span><button class="btn sm ghost icon" :aria-label="'Retirer ' + e.label" title="Retirer" @click="removeManual(e)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.trash"></svg></button>
+        </div>
+        <p v-if="!mine.length" class="help" style="margin:10px 0 0">Rien de saisi sur les 90 derniers jours.</p>
+        <p v-else-if="mine.length > 6" class="help" style="margin:8px 0 0">et {{ mine.length - 6 }} autre{{ mine.length > 7 ? 's' : '' }} sur les 90 derniers jours.</p>
+      </section>
       <section v-if="scope==='all'" class="card pad">
         <h2 class="h2">Par projet</h2>
         <div v-for="x in byProject" :key="x.k" class="between nw" style="padding:8px 0;border-bottom:1px solid var(--border)"><b>{{ x.name }}</b><span class="mono t2">{{ fmtTok(x.t) }} · {{ money(x.c) }}</span></div>
@@ -4485,6 +4595,19 @@ app.component('srv-usage-view', {
       </section>
     </div>
   </div>
+  <modal-box v-if="mOpen" title="Ajouter du temps hors outil" @close="mOpen=false">
+    <div class="form-grid" style="padding:0">
+      <div class="span2"><label class="label" for="hm-l">Ce que c’était</label><input id="hm-l" class="input" v-model="mf.label" maxlength="120" list="hm-sugg" placeholder="Réunion, essai sur banc…">
+        <datalist id="hm-sugg"><option value="Réunion"></option><option value="Essai sur banc"></option><option value="Relecture hors outil"></option></datalist></div>
+      <div><label class="label" for="hm-d">Jour</label><input id="hm-d" class="input" type="date" v-model="mf.day"></div>
+      <div><span class="label">Durée</span><div class="row nw" style="gap:6px"><input class="input" type="number" min="0" max="12" v-model="mf.h" aria-label="Heures" style="width:76px"><span class="t2">h</span><input class="input" type="number" min="0" max="59" step="5" v-model="mf.min" aria-label="Minutes" style="width:76px"><span class="t2">min</span></div></div>
+      <div><label class="label" for="hm-p">Projet</label><select id="hm-p" class="input" v-model="mf.project"><option v-for="p in mProjects" :key="p.id" :value="p.id">{{ p.name }}</option><option value="">hors projet</option></select></div>
+      <div><label class="label" for="hm-lot">Lot</label><select id="hm-lot" class="input" v-model="mf.lot" :disabled="!mf.project"><option value="">aucun lot</option><option v-for="l in mLots" :key="l.id" :value="l.id">{{ l.code }} · {{ l.title }}</option></select></div>
+    </div>
+    <p v-if="mErr" class="help" role="alert" style="margin:0;color:var(--bad)">{{ mErr }}</p>
+    <p class="help" style="margin:0">De 1 minute à 12 heures, sur les 90 derniers jours. Toi seul vois et retires tes saisies ; les autres n’en voient que le total.</p>
+    <template #foot><button class="btn ghost" @click="mOpen=false">Annuler</button><button class="btn primary" :disabled="mBusy || !mf.label.trim()" @click="addManual">Ajouter</button></template>
+  </modal-box>
 </div>`,
 });
 

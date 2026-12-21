@@ -15,6 +15,8 @@ Scripts lancés à la main, hors `npm test` : ils demandent un navigateur (Playw
 
 - `interface/journal_audit.py` (journal d'audit, RG_28_10) : actions faites par l'API (comptes, invitation, code d'enrôlement, projet, fil privé lu par l'admin, réglages), puis l'écran Journal d'audit : 50 entrées et la page suivante, filtres par famille, auteur et texte, détail avant → après dans la ligne ou replié, entrée en direct quand une utilisatrice change son nom, écran fermé à cette utilisatrice, export de sa consommation inscrit, copie CSV, téléphone. Aucun secret (mot de passe, lien d'invitation, code d'enrôlement) dans la page ni dans la copie. Captures sous `stt-audit/`.
 
+- `interface/indicateurs.py` (lot indicateurs) : runner simulé. Une question de Camille sur une carte, puis son plan relu 15 s dans le fil avant d'être validé ; la fiche d'une tâche en revue relue 15 s, puis renvoyée ; une tâche en échec relancée. Le temps de revue va au lot, les attentes de décision sont comptées par sorte, le temps hors outil se saisit et se retire depuis l'écran Consommation, et le tableau par lot donne charge estimée, levier, reprises et attente de décision. Captures sous `stt-indicateurs/`.
+
 - `interface/connexion_planete.py` : écran de connexion, trois formats (grand écran, écran court, téléphone). La planète est entière, sous le logo et au-dessus du titre. La souris la prend (curseur main), glisser la fait tourner et l'incline, et un geste hors de la planète ne la prend pas. Sur téléphone, la mention passe sous les icônes. WebGL logiciel (SwiftShader) : quelques minutes ici. Captures sous `stt-planete/`.
 
 ```sh
@@ -29,6 +31,7 @@ python3 e2e/interface/w7_personas.py
 python3 e2e/interface/w8_consommation.py
 python3 e2e/interface/w9_releases.py   # demande aussi cargo
 python3 e2e/interface/journal_audit.py
+python3 e2e/interface/indicateurs.py
 python3 e2e/interface/connexion_planete.py
 ```
 

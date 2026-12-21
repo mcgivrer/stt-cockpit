@@ -354,6 +354,22 @@ Premier lot livré par une pull request. Les admins voient qui a fait quoi, quan
 - **Spec Markdown** : [Rôles et droits](spec/comptes-personas-machines.md#rôles-et-droits) (RG_28_10) · [Modèle de données](spec/comptes-personas-machines.md#modèle-de-données-et-api-ajoutés) (`audit_log`)
 - **Vérification** : `server/test/audit.test.ts` (15 tests), fusions et releases inscrites dans leurs tests, `e2e/interface/journal_audit.py` (27 contrôles, deux navigateurs et un téléphone) · décisions [journal d'audit](lots-serveur.md#décisions-prises-pour-le-journal-daudit)
 
+### Indicateurs
+
+L'écran Consommation montre ce que l'équipe humaine passe vraiment, et ce que chaque lot lui rapporte.
+
+**Scope :**
+- **Temps humain par type** : actif, dont la revue d'un plan ou d'un livrable, et le temps hors outil saisi à la main (réunion, essai sur banc).
+- **Attente de décision** : de la demande (plan, question d'une persona, revue) à la réponse, en moyenne et par sorte.
+- **Par lot** : charge estimée, temps humain, levier (RG_26_10), temps machine et temps écoulé (RG_26_08), taux de reprise (RG_26_11), attente de décision.
+
+![Consommation : temps humain par type, attente de décision moyenne, et le lot avec son levier, ses reprises et son attente de décision](avancement/indicateurs-consommation.webp)
+
+![Téléphone : le lot en carte, chaque mesure avec son libellé](avancement/indicateurs-telephone.webp)
+
+- **Spec Markdown** : [Temps humain](spec/harness-multi-personas.md#temps-humain) · [Indicateurs du cockpit](spec/harness-multi-personas.md#indicateurs-du-cockpit) · maquette [11](spec/maquettes-des-ecrans.md#11--consommation)
+- **Vérification** : `server/test/indicateurs.test.ts` (6 tests, migration comprise), `e2e/interface/indicateurs.py` (deux battements réels, plan et livrable relus, saisie hors outil, téléphone) · décisions [indicateurs](lots-serveur.md#décisions-prises-pour-les-indicateurs)
+
 ## Étapes restantes
 
 Toutes les étapes prévues sont faites : chaque écran du prototype travaille sur le serveur. Restent les points ouverts ci-dessous.
@@ -369,7 +385,7 @@ Toutes les étapes prévues sont faites : chaque écran du prototype travaille s
   - SSO Google et GitHub (RG_29_06 à 09) ;
   - inscriptions libres ;
   - second facteur pour les admins (RG_29_15), prévu pour un lot ultérieur.
-- **Indicateurs restants** : temps humain `review`, `decision_wait` et `manual`, levier par lot (RG_26_10) et taux de reprise (RG_26_11). Les tarifs de `config/pricing.yaml` sont à renseigner pour que l'équivalent coût de Codex, d'Antigravity et des modèles Mistral couverts par l'abonnement soit calculé.
+- **Tarifs** : ceux de `config/pricing.yaml` sont à renseigner pour que l'équivalent coût de Codex, d'Antigravity et des modèles Mistral couverts par l'abonnement soit calculé.
 
 ## Vérifier soi-même
 
