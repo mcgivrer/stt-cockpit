@@ -23,7 +23,7 @@ Les comptes, les rôles, l’authentification, la configuration des personas et 
 
 ## Codes des règles
 
-Chaque règle de cette spec porte un code `RG_XX_YY` : XX est la fonction, YY le rang de la règle dans cette fonction. Le registre est commun avec la [spec des écrans](ecrans/index.html), qui porte les codes 00 (règles transverses) et 01 à 18 (un par écran). Un code attribué ne change plus : une règle retirée libère son code, une règle ajoutée prend le numéro suivant.
+Chaque règle de cette spec porte un code `RG_XX_YY` : XX est la fonction, YY le rang de la règle dans cette fonction. Le registre est commun avec la [spec des écrans](ecrans/index.html), qui porte les codes 00 (règles transverses) et 01 à 19 (un par écran), plus 37 pour les écrans de l’application de bureau et 38 pour celui du journal d’audit. Un code attribué ne change plus : une règle retirée libère son code, une règle ajoutée prend le numéro suivant.
 
 | Code | Fonction | Où |
 | --- | --- | --- |
@@ -167,15 +167,17 @@ La CI construit ces cibles en matrice. Les cibles Linux passent par `cargo-zigbu
 ### Mises à jour automatiques
 
 1. `RG_23_02` La CI publie une release : une archive par cible, son SHA-256 et un `manifest.json` signé (version, protocole minimal, URL et empreinte par cible).
-2. `RG_23_03` Le cockpit importe la release dans un canal, `canary` puis `stable`. Par défaut, un runner canari passe d’abord, puis le reste suit après 24 h sans erreur. Un runner peut être épinglé sur une version.
-3. `RG_23_04` À réception de `update.offer`, le runner passe en drain : il n’accepte plus d’exécution et laisse finir les exécutions en cours, avec un délai maximum. Il télécharge ensuite l’archive de sa cible.
+2. `RG_23_03` Le cockpit importe la release dans un canal, `canary` puis `stable`. Il vérifie d’abord sa signature et ne garde que le manifeste ; les runners téléchargent leur binaire à l’adresse qu’il indique. Un admin promeut une version de canary en stable à la main. Une version candidate (rc) ne se promeut pas : on publie la version finale. Un runner peut être épinglé sur une version.
+3. `RG_23_04` À réception de `update.offer`, le runner passe en drain : il n’accepte plus d’exécution et laisse finir les exécutions en cours, 30 minutes au plus, puis arrête proprement celles qui restent. Il télécharge ensuite l’archive de sa cible.
 4. `RG_23_05` Il vérifie l’empreinte et la signature avec la clé publique embarquée dans le binaire. Un cockpit compromis ne peut donc pas pousser un binaire non signé.
-5. `RG_23_06` Il remplace son exécutable de façon atomique en gardant l’ancien (`runner.prev`), puis redémarre via le gestionnaire de service (systemd, launchd ou service Windows).
-6. `RG_23_07` La nouvelle version démarre en probation. Si son `hello` n’a pas abouti au bout de 2 minutes, elle restaure `runner.prev`. Le cockpit affiche le résultat et peut forcer un retour en arrière.
+5. `RG_23_06` Il remplace son exécutable de façon atomique en gardant l’ancien (`runner.prev`), puis se relance lui-même : dans le même processus sous Linux et macOS, sans conflit avec systemd ou launchd, et dans un nouveau processus sous Windows. Avant de basculer, il lance le nouveau binaire, qui doit annoncer la version attendue.
+6. `RG_23_07` La nouvelle version démarre en probation. Si son `hello` n’a pas abouti au bout de 2 minutes, ou après plus de 3 démarrages, elle restaure `runner.prev`. Le cockpit affiche le résultat et peut forcer un retour en arrière. Une version quittée, sur échec ou par retour en arrière, n’est plus proposée d’office à cette machine ; une mise à jour demandée à la main la force.
 
-`RG_23_08` Le binaire embarque deux clés publiques, la courante et la suivante, pour permettre la rotation de la clé de signature. Les crates candidates sont `tokio`, `tokio-tungstenite`, `serde`, `rusqlite`, `sysinfo`, `ed25519-dalek` et `self-replace`. Cette dernière remplace l’exécutable en cours d’exécution, y compris sous Windows.
+`RG_23_08` Le binaire embarque deux clés publiques, la courante et la suivante, pour permettre la rotation de la clé de signature. La signature est en ed25519, sur le manifeste octet pour octet ; la clé privée ne vit que dans un secret de la CI et sur le poste du DP. Crates retenues : `tokio`, `tokio-tungstenite`, `serde`, `sysinfo`, `ring` (déjà tirée par rustls) pour la signature et `ureq` pour le téléchargement. Le remplacement se fait par renommage, sans `self-replace`.
 
 `RG_23_09` Les versions des CLI eux-mêmes (claude, codex, agy, vibe) remontent dans `hello`. Chaque adaptateur déclare la plus ancienne version validée par le banc de contrat : en dessous, le runner n’annonce pas le CLI et donne la commande de mise à jour. Leur mise à jour à distance arrive au lot 6.
+
+`RG_23_10` **Politique de mise à jour**, réglée par un admin : automatique ou non ; fenêtre immédiate, en heures creuses (22 h à 6 h, heure du serveur) ou manuelle ; durée de la probation, 5, 10 ou 30 minutes. « Déployer maintenant » ignore la fenêtre. Une machine en cours de mise à jour ne reçoit ni exécution ni fusion ; une mise à jour sans nouvelles depuis 45 minutes est tenue pour échouée.
 
 ## Serveur embarqué et réseau local
 
@@ -361,7 +363,7 @@ Les conventions diffèrent. Chez OpenAI, le cache et le raisonnement sont déjà
 
 - `RG_26_02` Claude Code fournit `total_cost_usd`, une estimation côté client qui peut différer de la facture. Le cockpit l’enregistre avec `cost_source: reported`.
 - `RG_26_03` Pour les autres, le cockpit calcule le coût à partir de `config/pricing.yaml` (prix par million de tokens, par modèle), avec `cost_source: computed`.
-- `RG_26_04` Avec un abonnement, le vrai coût reste le forfait. L’équivalent API sert à comparer les personas et à régler l’effort.
+- `RG_26_04` Avec un abonnement, le vrai coût reste le forfait. L’équivalent API sert à comparer les personas et à régler l’effort. Un CLI qui déclare 0 $ pour des tokens consommés est au forfait (cost\_source: forfait) : l’équivalent API est calculé d’après config/pricing.yaml si le modèle y a un tarif, sinon l’écran dit « abonnement » plutôt que 0 $.
 
 ### Temps machine
 
@@ -376,25 +378,25 @@ Le temps machine cumulé d’un lot, comparé à son temps écoulé, montre le p
 
 ### Temps humain
 
-`RG_26_05` Le temps humain est mesuré, pas déclaré. Les mesures restent des estimations et l’interface les présente comme telles.
+`RG_26_05` Le temps humain est mesuré, sauf le temps passé hors de l’outil, que chacun déclare. Les mesures restent des estimations et l’interface les présente comme telles.
 
 | Type | Mesure | Ce qu’il montre |
 | --- | --- | --- |
-| `active` | Battement du cockpit toutes les 15 s, si l’onglet est visible et qu’il y a eu une saisie ou un clic dans les 60 s. Imputé au fil, à la persona et à la tâche au premier plan | Ton temps de pilotage |
-| `review` | Part du temps actif passée sur l’écran de revue d’un plan ou d’un livrable | Ton temps de contrôle |
-| `decision_wait` | De la demande (plan, question d’un agent, revue) à ta réponse | Le temps où les agents t’attendent |
-| `manual` | Saisie libre : réunion, essai sur banc | Le travail hors outil |
+| `active` | Battement du cockpit toutes les 15 s, si l’onglet est visible et qu’il y a eu une saisie ou un clic dans les 60 s ; 15 s au plus par battement, un battement en double ignoré. Imputé au projet et au lot de ce qui est au premier plan : la fiche d’une tâche, son fil d’exécution, ou le fil où un plan attend une décision. Le temps passé sur un plan avant sa validation va au lot qu’elle crée | Ton temps de pilotage |
+| `review` | Part du temps actif passée sur un plan qui attend une décision, ou sur la fiche d’une tâche dont la revue ou la fusion attend un humain | Ton temps de contrôle |
+| `decision_wait` | De la demande à ta réponse : un plan proposé jusqu’à sa validation ou son refus, une carte à choix d’une persona jusqu’à ta réponse, une tâche livrée en revue jusqu’au renvoi ou à la validation. Une question écrite sans carte ne se mesure pas | Le temps où les agents t’attendent |
+| `manual` | Saisie par chacun, de 1 min à 12 h, sur l’un des 90 derniers jours, avec un libellé (réunion, essai sur banc), un projet et un lot facultatif | Le travail hors outil |
 
 `RG_26_06` Camille ajoute à chaque tâche une `estimate_human_h`, la charge qu’elle aurait demandée à un humain. Tu peux la corriger.
 
 ### Indicateurs du cockpit
 
 - `RG_26_07` Tokens et équivalent coût par persona, par lot et par jour, avec le taux de cache (`cached_input` ÷ `input`).
-- `RG_26_08` Temps machine cumulé et temps écoulé par lot.
-- `RG_26_09` Temps humain par type, et attente de décision moyenne.
-- `RG_26_10` Levier par lot : charge humaine estimée ÷ temps humain réellement passé.
-- `RG_26_11` Taux de reprise : tâches relancées ou renvoyées par la revue.
-- `RG_26_12` Budget consommé par persona face au plafond de sa fiche, avec une alerte à 80 %.
+- `RG_26_08` Temps machine cumulé et temps écoulé par lot, de la première exécution à la dernière fin, ou jusqu’à maintenant si le lot n’est pas fini.
+- `RG_26_09` Temps humain par type, et attente de décision moyenne, en tout, par sorte de demande et par lot.
+- `RG_26_10` Levier par lot : charge humaine estimée ÷ temps humain du lot (actif, revue comprise, et hors outil). Il est présenté comme une estimation, et n’est pas mesuré sans estimation ou sous une minute de temps humain.
+- `RG_26_11` Taux de reprise : tâches renvoyées par la revue (relecteur ou humain) ou relancées après un échec, sur les tâches lancées au moins une fois. Une tâche de résolution de conflit n’est pas une reprise.
+- `RG_26_12` Budget consommé par persona face au plafond de sa fiche, sur le jour du serveur, en tokens ou en équivalent dollars, la plus haute des deux parts. Une alerte part à 80 %, puis à 100 %.
 
 ## Modèle de données et API
 
@@ -486,12 +488,16 @@ Une notification remonte ce qui demande une action ou signale un incident, à so
 | --- | --- | --- |
 | Plan à valider | Auteur de la demande | Information |
 | Revue demandée, livrable terminé | Membres du projet | Information, succès |
+| Revue validée par un membre, fusion à faire | Superviseur du projet | Information |
+| Tâche de plan terminée sans fusion | Membres du projet | Succès |
 | Fusion d’une branche | Membres du projet | Succès |
-| Échec d’une tâche | Membres du projet | Incident |
-| Budget du jour d’une persona à 80 %, puis 100 % | Comptes qui voient la persona | Alerte, puis incident |
+| Échec d’une tâche | Membres du projet ; pour une demande directe, la personne qui l’a faite | Incident |
+| Budget du jour d’une persona à 80 %, puis 100 % | Admins et comptes des projets actifs dont la persona est dans l’équipe | Alerte, puis incident |
 | Machine hors ligne, puis de retour | Admins | Incident, puis succès |
 | Inscription ou demande d’inscription | Admins | Information |
-| Release de runner publiée | Admins | Succès |
+| Release de runner publiée ou retirée | Les autres admins | Succès |
+| Mise à jour d’un runner échouée, ou retour seul en arrière | Admins | Incident |
+| Retour en arrière demandé depuis le cockpit | Admins | Alerte |
 | Sujet assigné ou réassigné | Personne assignée | Information |
 | Plan d’un sujet validé | Créateur du sujet, s’il n’en est pas l’assigné | Succès |
 
@@ -499,7 +505,7 @@ Une notification remonte ce qui demande une action ou signale un incident, à so
 - `RG_35_02` La lecture est propre à chaque compte. La cloche affiche le nombre de non lues ; le panneau montre les quarante plus récentes.
 - `RG_35_03` Un clic marque la notification lue, bascule sur son projet et ouvre l’écran et l’onglet concernés.
 - `RG_35_04` Une alerte éphémère accompagne l’arrivée d’une notification, sauf si le compte l’a coupée dans Mon compte.
-- `RG_35_05` Une seule notification de budget par seuil, par persona et par jour. Une machine est signalée hors ligne après 3 battements manqués, soit 45 s.
+- `RG_35_05` Une seule notification de budget par seuil, par persona et par jour. Une machine est signalée hors ligne après 3 battements manqués, soit 45 s ; une connexion ouverte mais muette aussi longtemps est fermée et signalée de même. Son retour n’est signalé que si son absence l’a été.
 - `RG_35_06` Les notifications sont transmises en direct par le flux SSE et conservées 30 jours, 200 au plus par compte.
 
 ## Sujets, accueil et cadrage
@@ -564,6 +570,8 @@ Le MVP complet, lots 0 à 5 avec les lots 0b et 0c, représente environ 13,5 jou
 | D2 · Mise à jour de l’application | Publications GitHub (option A retenue), paquets signés, canaux stable et canary, installation quand on quitte l’application, copie de la base, instance unique. Fait et vérifié sous Linux ; runners mis à jour avec le lot 4 | 2 j | Signature Apple 99 $/an et certificat Windows | Une application et un parc à jour sans réinstallation |
 | D3 · Barre d’état | Icône d’état dans la barre du système, menu des runners de l’utilisateur et des runners sur ses tâches, ouverture de la tâche ou du runner, fermer la fenêtre la cache. Fait et vérifié sous Linux | 0,5 j | Faible | Voir d’un coup d’œil si ses tâches tournent et si un runner est tombé, sans ouvrir le cockpit |
 
+État au 21 décembre 2026 : les lots 0 à 5 sont livrés, par les lots S1 à S5 et W1 à W9 du serveur, puis par le journal d’audit, les indicateurs, le second facteur et le SSO. Restent la première publication signée des runners et de l’application, la validation en direct des contrats de Codex et d’Antigravity, et le lot 6.
+
 ## Risques et questions ouvertes
 
 Le risque principal est l’évolution rapide des CLI : Google a remplacé Gemini CLI par Antigravity CLI en 2026. Le harness s’en protège en isolant chaque adaptateur derrière des tests de contrat.
@@ -584,7 +592,7 @@ Le risque principal est l’évolution rapide des CLI : Google a remplacé Gemin
 - [ ] Le runner fait-il office de harness, avec un seul binaire par machine comme proposé ici ? L’autre option, piloter un harness Node séparé sur chaque machine, ajoute un runtime et une pièce à maintenir.
 - [ ] Les noms des personas te conviennent-ils ?
 - [ ] Par quelles cibles commencer ? La proposition est Linux x86\_64 et aarch64, puis macOS et Windows.
-- [ ] Pour les mises à jour, faut-il garder le canari suivi de 24 h par défaut, ou valider chaque release à la main ?
+- [x] Pour les mises à jour, faut-il garder le canari suivi de 24 h par défaut, ou valider chaque release à la main ? À la main : un admin promeut chaque version en stable (RG\_23\_03).
 - [ ] Où le cockpit tourne-t-il : sur un serveur hébergé (VPN, ou domaine public avec TLS), ou embarqué dans l’application de bureau pour un parc sur un même réseau local ?
 - [x] Faut-il signer les binaires et l’application de bureau sous macOS et Windows (notarisation, Authenticode) ? La mise à jour automatique de l’application l’exige sous macOS.
 - [ ] Les conditions d’usage de chaque abonnement couvrent-elles un usage automatisé ? C’est à vérifier fournisseur par fournisseur.

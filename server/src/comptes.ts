@@ -31,6 +31,8 @@ export interface UserRow extends User {
   has_password: boolean;
   /** RG_29_15 : second facteur actif. */
   mfa: boolean;
+  /** RG_16_06 : fournisseurs SSO liés au compte. */
+  sso: string[];
   sessions: number;
 }
 
@@ -55,11 +57,12 @@ export class Comptes {
       .prepare(
         `SELECT u.id, u.email, u.name, u.role, u.status, u.created_at, u.last_login_at, u.password_hash IS NOT NULL AS has_password,
                 u.mfa_enabled_at IS NOT NULL AS mfa,
+                (SELECT group_concat(provider) FROM user_identities i WHERE i.user_id = u.id) AS sso,
                 (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS sessions
          FROM users u ORDER BY u.created_at`,
       )
-      .all(now()) as unknown as Array<Omit<UserRow, 'has_password' | 'mfa'> & { has_password: number; mfa: number }>;
-    return rows.map((r) => ({ ...r, has_password: !!r.has_password, mfa: !!r.mfa }));
+      .all(now()) as unknown as Array<Omit<UserRow, 'has_password' | 'mfa' | 'sso'> & { has_password: number; mfa: number; sso: string | null }>;
+    return rows.map((r) => ({ ...r, has_password: !!r.has_password, mfa: !!r.mfa, sso: r.sso ? r.sso.split(',').sort() : [] }));
   }
 
   private row(id: string): UserRow {
@@ -188,6 +191,20 @@ export class Comptes {
     this.db.prepare('UPDATE account_links SET used_at = ? WHERE id = ?').run(now(), l.id);
     this.revokeSessions(l.user_id!);
     return { kind: l.kind };
+  }
+
+  /**
+   * RG_29_06 : première connexion SSO d'une adresse invitée. Le compte est créé au rôle de l'invitation, sans mot de passe,
+   * et l'invitation est consommée. null : pas d'invitation en cours pour cette adresse.
+   */
+  async acceptBySso(email: string, name: string): Promise<{ user: User; role: Role; link: string } | null> {
+    const l = this.db
+      .prepare("SELECT id, role FROM account_links WHERE kind = 'invitation' AND email = ? AND used_at IS NULL AND expires_at > ? ORDER BY created_at DESC")
+      .get(email.toLowerCase(), now()) as { id: string; role: Role | null } | undefined;
+    if (!l) return null;
+    const user = await this.auth.createUser({ email, name: name.slice(0, 80), role: l.role ?? 'user', password: null });
+    this.db.prepare('UPDATE account_links SET used_at = ?, user_id = ? WHERE id = ?').run(now(), user.id, l.id);
+    return { user, role: l.role ?? 'user', link: l.id };
   }
 
   // ---- compte connecté ----------------------------------------------------------------------------------------------------------

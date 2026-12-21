@@ -6,9 +6,9 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 
 | Méthode | Chemin | Droits | Usage |
 |---|---|---|---|
-| GET | `/info` | public | nom, version, protocole, `setup_required` ; `lan` : `{port, urls, fingerprint}` quand l'écoute réseau local tourne, sinon null |
+| GET | `/info` | public | nom, version, protocole, `setup_required` ; `sso` : moyens de connexion ouverts (`google`, `github`, `password_users`), rien d'autre ; `lan` : `{port, urls, fingerprint}` quand l'écoute réseau local tourne, sinon null |
 | POST | `/setup` | public, une fois | premier compte (admin) |
-| POST | `/auth/login`, `/auth/logout` · GET `/auth/me` | — | session. Avec un second facteur (RG_29_15), un mot de passe bon renvoie `{mfa_required: true, mfa_token, expires_at}` au lieu d'une session : le jeton `sttm_…` vaut 5 minutes et 5 essais. `/auth/me` donne aussi `mfa` (`enabled`, `enabled_at`, `recovery_left`). RG_29_03 : après 5 échecs, par compte et par adresse IP, un délai de 30 s qui double à chaque échec (15 min au plus) ; le 5e échec l'annonce (401 avec `retry_after`, en secondes), puis 429 `too_many_attempts` avec l'en-tête `Retry-After` tant qu'il court, sans vérifier le mot de passe. Derrière un proxy inverse, `STT_TRUST_PROXY=1` prend l'adresse du client dans `X-Forwarded-For` |
+| POST | `/auth/login`, `/auth/logout` · GET `/auth/me` | — | session. Mot de passe coupé pour les utilisateurs (RG_01_03) : 403 `password_disabled`, les admins gardent le leur (RG_29_09). `/auth/me` donne aussi `has_password` et `identities` (comptes Google ou GitHub liés). Avec un second facteur (RG_29_15), un mot de passe bon renvoie `{mfa_required: true, mfa_token, expires_at}` au lieu d'une session : le jeton `sttm_…` vaut 5 minutes et 5 essais. `/auth/me` donne aussi `mfa` (`enabled`, `enabled_at`, `recovery_left`). RG_29_03 : après 5 échecs, par compte et par adresse IP, un délai de 30 s qui double à chaque échec (15 min au plus) ; le 5e échec l'annonce (401 avec `retry_after`, en secondes), puis 429 `too_many_attempts` avec l'en-tête `Retry-After` tant qu'il court, sans vérifier le mot de passe. Derrière un proxy inverse, `STT_TRUST_PROXY=1` prend l'adresse du client dans `X-Forwarded-For` |
 | PATCH | `/auth/me` | connecté | `{name}` : son nom |
 | POST | `/auth/password` | connecté | `{current, password}` : nouveau mot de passe (12 caractères au moins, RG_29_02) ; ses autres sessions sont fermées (`closed`) |
 | POST | `/auth/sessions/close-others` | connecté | ferme ses autres sessions (RG_29_14) ; `closed` |
@@ -26,6 +26,10 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 | GET · POST | `/invitations` | admin | invitations en attente ; `{email, role}` : nouvelle invitation (RG_29_04), `token` (`stti_…`) montré une seule fois, 72 h, à usage unique ; elle remplace celle qui attendait pour le même e-mail |
 | POST · DELETE | `/invitations/:id/renew` · `/invitations/:id` | admin | relance (nouveau lien, l'ancien ne sert plus) ; révocation |
 | GET · POST | `/links/:token` | public | ce qu'ouvre un lien (`kind` : `invitation` ou `reinit`, `email`, `role`, `name`, `expires_at`) ; son usage : invitation `{name, password}` → compte créé et session ouverte (`token`, `user`) ; réinitialisation `{password}` → nouveau mot de passe, toutes les sessions du compte fermées. 404 lien inconnu, 410 `used_link` ou `expired_link` |
+| GET · PATCH | `/settings/sso` | admin | SSO Google et GitHub (écran 16) : pour chacun `enabled`, `client_id`, `secret_set` (le secret n'est jamais renvoyé), `domains` (Google) ou `orgs` (GitHub), `tested` (un test a réussi avec ces identifiant et secret), `redirect_uri` (à déclarer chez le fournisseur) ; `password_users`, `auto_create`, `default_role`. PATCH : `{google?: {client_id?, secret?, domains?, enabled?}, github?: {client_id?, secret?, orgs?, enabled?}, password_users?, auto_create?, default_role?}`. Changer l'identifiant ou le secret coupe le fournisseur et demande un nouveau test ; 409 `not_tested`, `not_configured`, `no_sso` (couper le mot de passe sans SSO actif, RG_16_14). Le dernier SSO coupé rouvre le mot de passe à tous |
+| POST | `/auth/sso/:provider/start` | public ; admin pour `test` | `{mode: login \| test}` → `{url}` : l'adresse du fournisseur, avec `state` (10 min, à usage unique), PKCE et `nonce` pour Google, `read:org` pour GitHub si des organisations sont exigées. `test` essaie les réglages sans connexion (RG_16_16) |
+| GET | `/auth/sso/:provider/callback` | navigateur | retour du fournisseur : échange du code, identité vérifiée, compte retrouvé, lié, créé ou refusé ; redirige vers `<cockpit>/#sso/<code>` |
+| POST | `/auth/sso/exchange` | public | `{code}` (2 min, à usage unique) → `{kind: session, token, user, how}` (`how` : `lie`, `liaison`, `invitation`, `creation`), `{kind: mfa, mfa_token}` (second facteur attendu, à donner à `/auth/login/2fa`), `{kind: test, email, name}`, ou `{kind: error, message}` ; 410 `sso_expired` |
 | GET | `/users/directory` | superviseur, admin | annuaire des comptes actifs (`id`, `name`, `role`, sans e-mail) : pour choisir les membres et le superviseur d'un projet |
 
 ## Journal d'audit (RG_28_10)
@@ -38,7 +42,7 @@ Une entrée : `id`, `at`, `actor_id`, `actor_name` (le nom au moment de l'action
 
 | Famille | Actions |
 |---|---|
-| `compte.` | `premier_admin`, `cree`, `modifie` (rôle, état ; RG_16_04), `sessions_fermees`, `lien_reinit`, `mdp_reinitialise`, `mdp_change` ; second facteur (RG_29_15) : `2fa_active`, `2fa_desactive`, `2fa_codes` (nouveaux codes de secours), `2fa_secours` (connexion avec un code de secours), `2fa_reinit` (retiré par un admin, ou en ligne de commande) |
+| `compte.` | `premier_admin`, `cree` (aussi par création automatique SSO, RG_16_24), `sso_lie` (Google ou GitHub lié à un compte existant à sa connexion), `modifie` (rôle, état ; RG_16_04), `sessions_fermees`, `lien_reinit`, `mdp_reinitialise`, `mdp_change` ; second facteur (RG_29_15) : `2fa_active`, `2fa_desactive`, `2fa_codes` (nouveaux codes de secours), `2fa_secours` (connexion avec un code de secours), `2fa_reinit` (retiré par un admin, ou en ligne de commande) |
 | `profil.` | `modifie` (RG_17_21) |
 | `invitation.` | `creee` (RG_16_02), `renouvelee`, `revoquee`, `acceptee` |
 | `persona.`, `personas.` | `persona.creee`, `persona.modifiee` (RG_13_30), `persona.archivee` (RG_12_28), `persona.restauree` ; `personas.exportees` (RG_12_08), `personas.importees` (import appliqué, pas l'aperçu), `personas.par_defaut` (RG_12_04) |
@@ -46,7 +50,7 @@ Une entrée : `id`, `at`, `actor_id`, `actor_name` (le nom au moment de l'action
 | `tache.` | `fusionnee` : branche fusionnée par le runner (RG_05_14), au nom de qui a lancé la fusion, ou sans auteur pour une fusion d'office |
 | `machine.` | `code_enrolement` (jamais le code), `modifiee`, `revoquee`, `canal` (canal, épinglage ; RG_15_22), `mise_a_jour`, `retour_arriere` |
 | `release.` | `publiee`, `promue` (RG_15_05), `retiree` (RG_15_19), `politique`, `deploiement` |
-| `reglages.` | `modifies` (enrôlement par les utilisateurs) |
+| `reglages.` | `modifies` (enrôlement par les utilisateurs, second facteur exigé), `sso` (mot de passe, fournisseurs, domaines, organisations, création automatique ; un secret n'y figure que par « définie · » et une empreinte de sa version scellée), `sso_teste` |
 | `fil.` | `consulte` : un admin lit le fil privé d'un autre compte (RG_07_12), au plus une fois par heure et par fil |
 | `consommation.` | `exportee` : « Copier en CSV » de l'écran Consommation (RG_11_03) |
 

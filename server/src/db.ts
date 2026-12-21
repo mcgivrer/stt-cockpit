@@ -438,6 +438,20 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (user_id, code_hash)
   );
   `,
+  // 18 : comptes liés à Google ou GitHub (RG_29_06, RG_29_07, RG_16_06) : identité du fournisseur (sub Google, identifiant
+  // numérique GitHub), e-mail vérifié au moment de la liaison. Réglages du SSO dans settings (clé 'sso', secrets scellés).
+  `
+  CREATE TABLE user_identities (
+    provider TEXT NOT NULL CHECK (provider IN ('google','github')),
+    subject TEXT NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_login_at INTEGER,
+    PRIMARY KEY (provider, subject)
+  );
+  CREATE INDEX user_identities_user ON user_identities(user_id);
+  `,
 ];
 
 export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {

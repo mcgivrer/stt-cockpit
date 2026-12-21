@@ -41,6 +41,12 @@ Un utilisateur converse avec les personas des projets dont il est membre ; un su
 
 `RG_28_16` Le serveur vérifie le rôle sur chaque route : l’interface masque les actions interdites, mais ne sert pas de contrôle. Le dernier admin actif ne peut pas retirer son propre rôle ni désactiver son compte.
 
+### Journal d’audit
+
+- `RG_28_20` **Ce qui est inscrit** : chaque action réussie qui change un compte, un rôle, une invitation, un réglage, une persona, une machine, une release, un projet ou une fusion, ainsi que l’export de la consommation et la lecture d’un fil privé par un admin, au plus une fois par heure et par fil. Ni les connexions et leurs échecs, ni les messages, ni les exécutions.
+- `RG_28_21` **Ce qu’une entrée garde** : l’heure, l’auteur (id et nom au moment de l’action), l’adresse IP, l’action, la cible, une note, et l’état avant et après réduit aux champs qui changent. Jamais de mot de passe, de jeton, de lien, de code ni de condensat : un secret n’y figure que par « défini » et une empreinte, un texte long par sa longueur. Le courriel n’y entre qu’à la création d’un compte et dans une invitation.
+- `RG_28_22` **Conservation** : rien n’efface une entrée, et il n’y a pas de purge. L’écran Journal d’audit (écran 23, `RG_38`) les montre aux admins.
+
 ## Authentification
 
 La connexion par mot de passe est toujours disponible à l’installation. Un admin active ensuite Google, GitHub ou les deux depuis la page Utilisateurs et accès, et peut alors désactiver le mot de passe pour les utilisateurs.
@@ -49,9 +55,9 @@ La connexion par mot de passe est toujours disponible à l’installation. Un ad
 
 - `RG_29_01` Hachage Argon2id avec les paramètres recommandés par l’OWASP. Aucun mot de passe n’apparaît dans les journaux.
 - `RG_29_02` 12 caractères au minimum.
-- `RG_29_03` Après 5 échecs, un délai croissant s’applique, par compte et par adresse IP.
-- `RG_29_04` Les comptes se créent sur invitation d’un admin : un lien à usage unique, valable 72 h.
-- `RG_29_05` La réinitialisation passe par un lien à usage unique, envoyé par e-mail si un SMTP est configuré, sinon généré par un admin.
+- `RG_29_03` À partir du 5e échec, par compte et par adresse IP, un délai de 30 s s’applique, doublé à chaque nouvel échec, 15 min au plus. Pendant ce délai, le serveur répond sans vérifier le mot de passe ni donner d’indice. Une connexion réussie remet le compte et l’adresse à zéro.
+- `RG_29_04` Les comptes se créent sur invitation d’un admin : un lien à usage unique, valable 72 h, montré une seule fois à sa création. Le serveur n’en garde que le condensat, et relancer l’invitation rend l’ancien lien inutilisable.
+- `RG_29_05` La réinitialisation passe par un lien à usage unique, envoyé par e-mail si un SMTP est configuré, sinon généré par un admin. Le second facteur reste en place : un lien de réinitialisation ne suffit pas à prendre un compte.
 
 ### SSO Google et GitHub
 
@@ -63,10 +69,12 @@ La connexion par mot de passe est toujours disponible à l’installation. Un ad
 | Restriction possible | Domaines autorisés, via la claim `hd` | Organisations autorisées, portée `read:org` |
 | Réglages admin | Client ID, secret, domaines | Client ID, secret, organisations |
 
-- `RG_29_06` **Création des comptes** : par défaut, une première connexion SSO n’aboutit que si son e-mail correspond à une invitation. L’admin peut activer la création automatique, avec le rôle Utilisateur par défaut.
-- `RG_29_07` **Liaison** : depuis son profil, un utilisateur connecté lie Google ou GitHub à son compte. Aucune liaison automatique ne se fait sur un e-mail non vérifié.
-- `RG_29_08` **Secrets** : les secrets client sont chiffrés au repos avec une clé maîtresse fournie par variable d’environnement. L’interface affiche seulement qu’un secret est défini.
+- `RG_29_06` **Création des comptes** : par défaut, une première connexion SSO n’aboutit que si son e-mail correspond à une invitation ; le compte est alors créé au rôle de l’invitation, sans mot de passe. L’admin peut activer la création automatique, au rôle par défaut qu’il choisit (Utilisateur à l’installation). Sinon, la connexion est refusée avec sa raison.
+- `RG_29_07` **Liaison** : à sa première connexion Google ou GitHub, l’identité se lie au compte qui porte la même adresse, si le fournisseur l’a vérifiée. La liaison est inscrite au journal d’audit, et l’identité liée prime ensuite sur l’adresse. Aucune liaison ne se fait sur un e-mail non vérifié.
+- `RG_29_08` **Secrets** : les secrets client et ceux du second facteur sont chiffrés au repos (AES-256-GCM) avec une clé maîtresse fournie par variable d’environnement, sinon tirée d’un fichier créé dans le dossier des données et lisible par le seul compte du serveur. L’interface affiche seulement qu’un secret est défini. Changer l’identifiant ou le secret d’un fournisseur le coupe jusqu’à un nouveau test réussi.
 - `RG_29_09` **Accès de secours** : même avec le mot de passe désactivé pour les utilisateurs, les admins gardent une connexion par mot de passe, au cas où le fournisseur SSO serait indisponible.
+- `RG_29_16` **Retour au cockpit** : le serveur échange lui-même le code du fournisseur, puis renvoie le navigateur au cockpit avec un code à usage unique valable 2 minutes, qui s’échange contre la session ou contre l’étape du second facteur. Aucun jeton de session ne passe dans une adresse.
+- `RG_29_17` **Application de bureau** : Google refuse OAuth dans une vue web intégrée. Le SSO se fait donc dans un navigateur ; dans l’application, la connexion passe par le mot de passe et, s’il est actif, par le second facteur.
 
 ### Sessions web
 
@@ -75,7 +83,14 @@ La connexion par mot de passe est toujours disponible à l’installation. Un ad
 - `RG_29_12` Un jeton CSRF protège toutes les requêtes qui modifient quelque chose.
 - `RG_29_13` Les API et le flux SSE exigent une session valide. Le canal `/runner` reste authentifié à part, par la clé de la machine.
 - `RG_29_14` Chacun peut fermer toutes ses sessions depuis son profil, et un admin peut révoquer celles d’un utilisateur.
-- `RG_29_15` Un second facteur TOTP pour les admins est prévu dans un lot ultérieur.
+
+### Second facteur
+
+- `RG_29_15` **TOTP** : chaque compte peut activer un second facteur TOTP (RFC 6238 : SHA-1, 6 chiffres, pas de 30 s), lu par toute application d’authentification. Il se met en place depuis Mon compte : QR code ou clé, puis un code qui prouve que l’application a le secret. Un pas de décalage d’horloge est admis, et un code ne se rejoue pas. Ni SMS ni courriel.
+- `RG_29_18` **Codes de secours** : dix codes à usage unique, montrés une seule fois, à copier ou télécharger ; le serveur n’en garde que le condensat. En régénérer demande un code et rend les anciens inutilisables.
+- `RG_29_19` **Connexion en deux temps** : un mot de passe juste, ou un retour de Google ou de GitHub, n’ouvre pas de session mais une étape de 5 minutes et 5 essais, que seul le code complète. Le délai de `RG_29_03` s’applique aussi aux codes, et ne revient à zéro qu’une fois le code accepté.
+- `RG_29_20` **Obligatoire pour les admins** : un réglage, coupé par défaut, l’exige des admins ; seul un admin qui a le sien peut l’activer. Un admin sans second facteur perd alors les actions réservées aux admins jusqu’à ce qu’il active le sien, et un admin ne désactive pas le sien tant que le réglage l’exige.
+- `RG_29_21` **Appareil perdu** : un admin retire le second facteur d’un autre compte. Le seul admin, sans application ni code de secours, le retire par une commande lancée sur la machine du serveur. L’activation, la désactivation, les nouveaux codes, le retrait et chaque connexion par un code de secours sont inscrits au journal d’audit.
 
 ## Personas configurables
 
@@ -155,22 +170,26 @@ Ces tables complètent celles de l’onglet principal, où `runners` devient `ma
 
 | Table | Colonnes clés | Rôle |
 | --- | --- | --- |
-| `users` | id (UUID), email, display\_name, role (`user`, supervisor, `admin`), status (`invited`, `active`, `disabled`), password\_hash, created\_at, last\_login\_at | Comptes |
-| `identities` | user\_id, provider (`password`, `google`, `github`), subject, email, email\_verified, linked\_at | Moyens de connexion liés à un compte |
+| `users` | id (UUID), email, display\_name, role (`user`, supervisor, `admin`), status (`invited`, `active`, `disabled`), password\_hash, mfa\_secret (scellé), mfa\_enabled\_at, mfa\_last\_step, created\_at, last\_login\_at | Comptes |
+| `identities` | user\_id, provider (`password`, `google`, `github`), subject, email, email\_verified, linked\_at, last\_login\_at | Moyens de connexion liés à un compte |
+| `mfa_recovery` | user\_id, code\_hash, created\_at, used\_at | Codes de secours du second facteur |
 | `invitations` | email, role, token\_hash, expires\_at, invited\_by | Invitations en attente |
 | `web_sessions` | id\_hash, user\_id, expires\_at, ip, user\_agent, remember | Sessions du navigateur |
-| `auth_settings` | password\_enabled, google\_enabled, google\_client\_id, google\_secret\_enc, google\_domains, github\_enabled, github\_client\_id, github\_secret\_enc, github\_orgs, auto\_provision, default\_role, users\_can\_enroll | Réglages d’authentification |
+| `auth_settings` | password\_enabled, google\_enabled, google\_client\_id, google\_secret\_enc, google\_domains, github\_enabled, github\_client\_id, github\_secret\_enc, github\_orgs, auto\_provision, default\_role, users\_can\_enroll, require\_2fa\_admins | Réglages d’authentification |
 | `personas`, `persona_versions` | id, current\_version, status (`active`, `archived`) ; persona\_id, version, yaml, created\_by, created\_at | Personas configurées et leur historique |
 | `machines` | id (UUID), name, owner\_user\_id, reserved\_to\_owner, public\_key, os, arch, version, channel, labels, slots, last\_seen, status | Parc de machines |
 | `threads` | id, kind (`private`, `meeting`, `lot`), project\_id, persona\_id, user\_id, lot\_id | Fils de conversation |
-| `audit_log` | at, actor\_user\_id, action, target, before, after | Trace des actions d’admin |
+| `audit_log` | at, actor\_id, actor\_name, ip, action, target\_kind, target\_id, target\_label, note, before, after | Trace des actions sensibles, jamais purgée |
 
 | Méthode | Chemin | Rôle requis | Usage |
 | --- | --- | --- | --- |
 | POST | `/auth/login`, `/auth/logout` | Aucun | Connexion par mot de passe, déconnexion |
-| GET | `/auth/google/start`, `/auth/google/callback` | Aucun | SSO Google |
-| GET | `/auth/github/start`, `/auth/github/callback` | Aucun | SSO GitHub |
+| POST | `/auth/login/2fa` | Aucun | Second temps de la connexion : code de l’application ou code de secours |
+| POST | `/auth/sso/:fournisseur/start` | Aucun, admin pour un test | Adresse de Google ou de GitHub, avec `state`, PKCE et `nonce` |
+| GET | `/auth/sso/:fournisseur/callback` | Aucun | Retour du fournisseur, puis renvoi au cockpit avec un code de 2 minutes |
+| POST | `/auth/sso/exchange` | Aucun | Code de retour échangé contre la session ou l’étape du second facteur |
 | GET, PATCH | `/api/me` | Utilisateur | Profil, mot de passe, comptes liés, sessions |
+| GET, POST | `/auth/2fa`, `/auth/2fa/setup`, `/enable`, `/disable`, `/recovery` | Utilisateur | Second facteur de son compte et codes de secours |
 | GET | `/api/personas/suggest-name?role=` | Admin | Un prénom proposé et trois alternatives |
 | POST, PUT | `/api/personas`, `/api/personas/:id` | Admin | Création, nouvelle version |
 | POST | `/api/personas/:id/archive` | Admin | Archivage |
@@ -179,16 +198,18 @@ Ces tables complètent celles de l’onglet principal, où `runners` devient `ma
 | PATCH | `/api/machines/:uuid` | Admin | Nom, labels, rattachement, réservation |
 | POST | `/api/machines/enroll-token` | Admin, ou utilisateur autorisé | Jeton d’enrôlement, propriétaire en option |
 | GET, POST, PATCH | `/api/users`, `/api/users/:id`, `/api/invitations` | Admin | Comptes, rôles, invitations, désactivation |
-| GET, PUT | `/api/settings/auth` | Admin | Mot de passe, SSO, création automatique des comptes |
+| POST | `/api/users/:id/2fa/reset` | Admin | Retirer le second facteur d’un compte |
+| GET, PUT | `/api/settings/auth` | Admin | Mot de passe, SSO, création automatique des comptes, second facteur exigé des admins |
+| GET | `/api/audit` | Admin | Journal d’audit, filtré par famille d’actions, auteur et texte |
 
 ## Maquettes des écrans
 
-Les vingt-deux écrans du cockpit et de son application de bureau, avec leur capture, sont dans l’onglet Maquettes des écrans. La [spec des écrans](ecrans/index.html) en détaille les repères et les règles codées de `RG_00` à `RG_19`, plus RG\_37 pour l’application de bureau.
+Les vingt-trois écrans du cockpit et de son application de bureau, avec leur capture, sont dans l’onglet Maquettes des écrans. La [spec des écrans](ecrans/index.html) en détaille les repères et les règles codées de `RG_00` à `RG_19`, plus RG\_37 pour l’application de bureau et RG\_38 pour le journal d’audit.
 
 ## Questions ouvertes
 
 - [ ] Faut-il un serveur d’e-mail (SMTP) pour les invitations et les réinitialisations, ou les liens générés par un admin suffisent-ils ?
-- [ ] Les fils privés doivent-ils rester consultables par les admins, avec trace dans l’audit, ou leur être fermés ?
+- [x] Les fils privés doivent-ils rester consultables par les admins, avec trace dans l’audit, ou leur être fermés ? Consultables : chaque lecture par un admin est inscrite au journal d’audit, au plus une fois par heure et par fil (RG\_28\_20).
 - [x] Les utilisateurs peuvent-ils enrôler leurs propres machines dès l’installation, ou seulement après autorisation d’un admin, comme proposé ici ? Après autorisation : fermé par défaut, un admin l’ouvre dans Utilisateurs et accès.
 - [x] Une machine rattachée doit-elle être réservée à son propriétaire par défaut ? Non : la réservation se coche ensuite, et détacher la machine la lève.
-- [ ] Le second facteur TOTP doit-il être obligatoire pour les admins dès le premier lot ?
+- [x] Le second facteur TOTP doit-il être obligatoire pour les admins dès le premier lot ? Non : chaque compte peut l’activer, et un réglage coupé par défaut l’exige des admins (RG\_29\_20).

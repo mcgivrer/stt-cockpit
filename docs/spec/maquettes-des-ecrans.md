@@ -1,12 +1,12 @@
 # Maquettes des écrans
 
-Les vingt-deux écrans du cockpit et de son application de bureau, en 1280 pixels de large : maquettes HTML pour six d’entre eux, captures du prototype et de l’application pour les autres, avec des données fictives. Le numéro de chaque écran est celui de sa famille de règles : l’écran 07 porte les règles `RG_07_01` et suivantes ; les écrans 20 et 21, ceux de l’application de bureau, portent la famille RG\_37 de la spec complète. La [spec des écrans](ecrans/index.html) détaille pour chacun les repères numérotés, les commandes, les règles et les contrôles. Chaque écran affiche son code en petit dans son coin inférieur droit, dans les maquettes comme dans le prototype : `RG_19` pour l’Accueil.
+Les vingt-trois écrans du cockpit et de son application de bureau, en 1280 pixels de large : maquettes HTML pour six d’entre eux, captures du prototype et de l’application pour les autres, avec des données fictives. Le numéro de chaque écran est celui de sa famille de règles : l’écran 07 porte les règles `RG_07_01` et suivantes ; les écrans 20 à 22, ceux de l’application de bureau, portent la famille RG\_37 de la spec complète, et l’écran 23, le journal d’audit, la famille RG\_38. La [spec des écrans](ecrans/index.html) détaille pour chacun les repères numérotés, les commandes, les règles et les contrôles. Chaque écran affiche son code en petit dans son coin inférieur droit, dans les maquettes comme dans le prototype : `RG_19` pour l’Accueil.
 
 La barre du haut est commune à tous les écrans après la connexion : projet courant, fil d’Ariane, compteurs du jour, loupe de la palette de commandes, sélecteur de thème, cloche des notifications et menu du compte. La palette s’ouvre aussi par Ctrl+K (⌘K sur Mac) et donne toutes les commandes permises au rôle (`RG_00_18`) ; le sélecteur de thème (soleil, lune, écran) règle la même préférence que Mon compte (`RG_00_15`).
 
 ## 01 · Connexion
 
-Authentifier la personne par mot de passe, ou par Google ou GitHub quand l’admin a activé le SSO. Rien du cockpit n’est visible avant la connexion : ni personas, ni machines, ni compteurs.
+Authentifier la personne par mot de passe, ou par Google ou GitHub quand l’admin a activé le SSO, puis par le code de son application si le compte a un second facteur. Rien du cockpit n’est visible avant la connexion : ni personas, ni machines, ni compteurs.
 
 Route `/login` · rôle : Public · règles `RG_01` · 9 repères · maquette HTML.
 
@@ -106,7 +106,7 @@ Figure 10. Kanban de STT Cockpit : le lot L1 issu du plan et le lot Demandes dir
 
 ## 11 · Consommation
 
-Rendre visibles les tokens, l’équivalent coût, le temps machine et le temps humain de l’équipe, par jour, par fournisseur, par persona, par utilisateur et par machine, et suivre les budgets du jour de chaque persona.
+Rendre visibles les tokens, l’équivalent coût, le temps machine et le temps humain de l’équipe, par jour, par fournisseur, par persona, par utilisateur et par machine, suivre les budgets du jour de chaque persona, et mesurer chaque lot : levier, reprises, attente de décision.
 
 Route `/consommation` · rôle : Tous les rôles · règles `RG_11` · 11 repères · capture du prototype.
 
@@ -156,7 +156,7 @@ Figure 15. Releases des runners : canaux canary et stable, versions publiées, d
 
 ## 16 · Utilisateurs et accès
 
-Gérer les comptes et leurs rôles, inviter de nouvelles personnes et régler l’authentification : mot de passe, SSO Google, SSO GitHub, création automatique des comptes.
+Gérer les comptes et leurs rôles, inviter de nouvelles personnes et régler l’authentification : mot de passe, SSO Google, SSO GitHub, création automatique des comptes, second facteur exigé des admins.
 
 Route `/config/acces` · rôle : Admin · règles `RG_16` · 16 repères · maquette HTML.
 
@@ -166,7 +166,7 @@ Figure 16. Utilisateurs et accès : trois rôles, moyens de connexion, réglages
 
 ## 17 · Mon compte : profil et activité
 
-Donner à chaque personne connectée ses données de compte et le suivi de son activité : consommation semaine par semaine sur six mois, et intensité de ses séances de prompt et de travail sur une grille calendaire.
+Donner à chaque personne connectée ses données de compte et le suivi de son activité : consommation semaine par semaine sur six mois, et intensité de ses séances de prompt et de travail sur une grille calendaire, ainsi que la sécurité de son compte : second facteur et sessions.
 
 Route `/compte` · rôle : Tous les rôles · règles `RG_17` · 17 repères · capture du prototype.
 
@@ -223,3 +223,13 @@ Application de bureau, icône de la barre d’état du système · rôle : utili
 ![Barre d’état du bureau avec l’icône de STT Cockpit et son menu ouvert : utilisateur, mes runners, runners sur mes tâches, Afficher, Quitter ; à gauche la fiche du runner ouverte depuis le menu et les trois états de l’icône, annotée de 8 repères](ecrans/img/barre-etat.webp)
 
 Figure 22. Icône de la barre d’état en alerte avec deux tâches en cours (un runner de l’utilisateur est hors ligne) et son menu ouvert : choisir « portable-fred » ouvre la fiche du runner dans la fenêtre, à gauche ; en bas, les trois états de l’icône sur barre claire et sombre · capture de l’application de bureau.
+
+## 23 · Journal d’audit
+
+Montrer aux admins les actions sensibles du cockpit : qui, quand, depuis quelle adresse, sur quoi, et ce qui a changé. Mots de passe, jetons et liens d’accès n’y entrent jamais.
+
+Route `/config/audit` · rôle : Admin · règles `RG_38` · 9 repères · capture du cockpit en mode serveur.
+
+![Écran 23, Journal d’audit, avec le code RG_38 dans le coin inférieur droit](ecrans/img/audit.webp)
+
+Figure 23. Journal d’audit : filtres par famille d’actions, auteur et texte, copie en CSV, puis chaque entrée avec son heure, son auteur et son adresse, l’action, la cible et le détail avant → après · capture du cockpit en mode serveur.

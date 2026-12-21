@@ -155,7 +155,7 @@ Prérequis : Node ≥ 22.18 (le serveur exécute ses `.ts` directement ; `nvm us
 
 ```sh
 npm install
-npm test                               # serveur : 140 tests (runner Rust compris s'il est compilé)
+npm test                               # serveur : 146 tests (runner Rust compris s'il est compilé)
 npm run server                         # http://127.0.0.1:7420 ; au premier lancement, la page crée le compte admin
 
 cargo build -p stt-runner
@@ -217,6 +217,7 @@ Variables du serveur pour le réseau local (posées par l'application, utilisabl
 - Jetons Bearer (pas de cookies) ; mots de passe hachés en scrypt ; rôles `user`, `superviseur`, `admin`.
 - Le serveur écoute sur 127.0.0.1 par défaut ; l'exposer derrière un proxy TLS, ou ouvrir l'écoute réseau local (`STT_LAN_PORT`, HTTPS avec certificat épinglé).
 - CORS : seules les origines Tauri et `STT_CORS_ORIGINS` sont acceptées.
+- SSO Google (OpenID Connect, PKCE) et GitHub (OAuth, organisations) : réglés dans Utilisateurs et accès, testés avant activation. Derrière un proxy, `STT_PUBLIC_URL` donne l'adresse de retour à déclarer chez le fournisseur. Le mot de passe peut être réservé aux admins.
 - Second facteur TOTP (RG_29_15) : chacun l'active dans Mon compte (QR code, dix codes de secours) ; un réglage l'exige des admins. Appareil perdu : un admin le retire, ou `node server/src/main.ts --reset-2fa <e-mail>` sur la machine du serveur.
 - Secrets gardés en base (second facteur, puis SSO) : scellés en AES-256-GCM avec `STT_MASTER_KEY` (`openssl rand -base64 32`), sinon avec `master.key`, créé dans le dossier des données. Garder ce fichier avec les sauvegardes de la base.
 - Connexion (RG_29_03) : après 5 échecs, par compte et par adresse IP, un délai de 30 s qui double à chaque échec, jusqu'à 15 min. Derrière un proxy inverse, `STT_TRUST_PROXY=1` : sinon tous les clients ont l'adresse du proxy, et les échecs de l'un retardent les autres.
