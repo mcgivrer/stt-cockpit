@@ -8,10 +8,17 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 |---|---|---|---|
 | GET | `/info` | public | nom, version, protocole, `setup_required` ; `lan` : `{port, urls, fingerprint}` quand l'écoute réseau local tourne, sinon null |
 | POST | `/setup` | public, une fois | premier compte (admin) |
-| POST | `/auth/login`, `/auth/logout` · GET `/auth/me` | — | session. RG_29_03 : après 5 échecs, par compte et par adresse IP, un délai de 30 s qui double à chaque échec (15 min au plus) ; le 5e échec l'annonce (401 avec `retry_after`, en secondes), puis 429 `too_many_attempts` avec l'en-tête `Retry-After` tant qu'il court, sans vérifier le mot de passe. Derrière un proxy inverse, `STT_TRUST_PROXY=1` prend l'adresse du client dans `X-Forwarded-For` |
+| POST | `/auth/login`, `/auth/logout` · GET `/auth/me` | — | session. Avec un second facteur (RG_29_15), un mot de passe bon renvoie `{mfa_required: true, mfa_token, expires_at}` au lieu d'une session : le jeton `sttm_…` vaut 5 minutes et 5 essais. `/auth/me` donne aussi `mfa` (`enabled`, `enabled_at`, `recovery_left`). RG_29_03 : après 5 échecs, par compte et par adresse IP, un délai de 30 s qui double à chaque échec (15 min au plus) ; le 5e échec l'annonce (401 avec `retry_after`, en secondes), puis 429 `too_many_attempts` avec l'en-tête `Retry-After` tant qu'il court, sans vérifier le mot de passe. Derrière un proxy inverse, `STT_TRUST_PROXY=1` prend l'adresse du client dans `X-Forwarded-For` |
 | PATCH | `/auth/me` | connecté | `{name}` : son nom |
 | POST | `/auth/password` | connecté | `{current, password}` : nouveau mot de passe (12 caractères au moins, RG_29_02) ; ses autres sessions sont fermées (`closed`) |
 | POST | `/auth/sessions/close-others` | connecté | ferme ses autres sessions (RG_29_14) ; `closed` |
+| POST | `/auth/login/2fa` | public | second temps de la connexion (RG_29_15) : `{mfa_token, code}` (code de l'application à 6 chiffres, ou code de secours) → `{token, user, mfa_used: totp \| recovery, recovery_left}`. Un code de l'application ne se rejoue pas ; un code de secours ne sert qu'une fois. 401 `bad_code` (avec `retry_after` au 5e échec), `mfa_expired` (jeton inconnu, expiré ou épuisé) ; 429 pendant le délai de RG_29_03, qui court sur le compte et l'adresse et n'est remis à zéro qu'une fois le code donné |
+| GET | `/auth/2fa` | connecté | `mfa` (état du second facteur), `required` (exigé pour ce compte : admin, et réglage `require_2fa_admins`) |
+| POST | `/auth/2fa/setup` | connecté | premier temps de la mise en place : `secret` (base32, 32 caractères), `uri` (`otpauth://totp/…`, pour le QR code), `expires_at` (15 min) ; 409 `mfa_enabled` s'il est déjà actif |
+| POST | `/auth/2fa/enable` | connecté | `{code}` : le code de l'application active le second facteur → `recovery_codes` (dix, montrés une seule fois), `mfa` ; 400 `bad_code`, 410 `mfa_expired` |
+| POST | `/auth/2fa/disable` | connecté | `{password, code}` (code de l'application ou de secours) → `mfa` ; 409 `mfa_required` pour un admin quand le réglage l'exige |
+| POST | `/auth/2fa/recovery` | connecté | `{code}` → dix nouveaux `recovery_codes` ; les anciens ne servent plus |
+| POST | `/users/:id/2fa/reset` | admin | retire le second facteur d'un autre compte (appareil perdu) ; pas le sien (400 `self`) |
 | GET · POST | `/users` | admin | comptes : `role`, `status` (`actif`, `suspendu`), `last_login_at`, `has_password`, `sessions` (ouvertes) ; création directe avec mot de passe |
 | PATCH | `/users/:id` | admin | `{role?, status?}` ; personne ne retire ses propres droits, et le cockpit garde un admin actif (RG_28_16). Suspendre ferme les sessions et les événements en direct du compte (code 4401) ; changer le rôle ferme ses événements en direct (code 4000) : la page se reconnecte avec ses nouveaux droits |
 | POST | `/users/:id/sessions/revoke` | admin | ferme les sessions d'un autre compte (RG_29_14) |
@@ -31,7 +38,7 @@ Une entrée : `id`, `at`, `actor_id`, `actor_name` (le nom au moment de l'action
 
 | Famille | Actions |
 |---|---|
-| `compte.` | `premier_admin`, `cree`, `modifie` (rôle, état ; RG_16_04), `sessions_fermees`, `lien_reinit`, `mdp_reinitialise`, `mdp_change` |
+| `compte.` | `premier_admin`, `cree`, `modifie` (rôle, état ; RG_16_04), `sessions_fermees`, `lien_reinit`, `mdp_reinitialise`, `mdp_change` ; second facteur (RG_29_15) : `2fa_active`, `2fa_desactive`, `2fa_codes` (nouveaux codes de secours), `2fa_secours` (connexion avec un code de secours), `2fa_reinit` (retiré par un admin, ou en ligne de commande) |
 | `profil.` | `modifie` (RG_17_21) |
 | `invitation.` | `creee` (RG_16_02), `renouvelee`, `revoquee`, `acceptee` |
 | `persona.`, `personas.` | `persona.creee`, `persona.modifiee` (RG_13_30), `persona.archivee` (RG_12_28), `persona.restauree` ; `personas.exportees` (RG_12_08), `personas.importees` (import appliqué, pas l'aperçu), `personas.par_defaut` (RG_12_04) |
@@ -60,7 +67,7 @@ Une entrée : `id`, `at`, `actor_id`, `actor_name` (le nom au moment de l'action
 | POST | `/machines/enrollments` | admin, ou tout compte si `user_enroll` (RG_28_06) | `{label?, owner_id?}` → jeton d'enrôlement `sttj_…` à usage unique, `code`, `expires_at`, `owner_id` ; avec l'écoute réseau local, `code` vaut `stt1.<jeton>.<empreinte>` et la réponse donne `fingerprint` (`sha256:…`) et `urls`. Un admin choisit le rattachement (`owner_id`, compte actif, ou rien : partagée) ; un utilisateur enrôle toujours une machine rattachée à lui. La machine reçoit ce rattachement à sa première connexion |
 | PATCH | `/machines/:uuid` | admin (RG_28_07) | `name` (64 caractères, lettres, chiffres, espace, `._-`), `slots` (entier de 1 à 64), `labels` (20 au plus, 32 caractères, sans espace), `owner_id` (compte actif ou `null`), `reserved`. Une machine partagée n'est réservée à personne : détacher lève la réservation |
 | DELETE | `/machines/:uuid` | admin | révocation : la clé du runner ne sert plus, sa connexion est fermée (4001), la machine quitte le cockpit (`machine.removed`) |
-| GET · PATCH | `/settings` | connecté · admin | réglages du cockpit : `user_enroll` (les utilisateurs enrôlent leurs machines, rattachées à eux ; non par défaut) |
+| GET · PATCH | `/settings` | connecté · admin | réglages du cockpit : `user_enroll` (les utilisateurs enrôlent leurs machines, rattachées à eux ; non par défaut) ; `require_2fa_admins` (RG_29_15, non par défaut ; seul un admin qui a le sien peut l'activer, 409 `mfa_required` sinon). Quand il est actif, un admin sans second facteur reçoit 403 `mfa_required` sur les routes réservées aux admins, et garde le reste, Mon compte compris |
 
 ## Releases des runners (lot S5, RG_23, écran 15)
 

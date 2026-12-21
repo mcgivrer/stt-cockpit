@@ -29,6 +29,8 @@ export interface UserRow extends User {
   created_at: number;
   last_login_at: number | null;
   has_password: boolean;
+  /** RG_29_15 : second facteur actif. */
+  mfa: boolean;
   sessions: number;
 }
 
@@ -52,11 +54,12 @@ export class Comptes {
     const rows = this.db
       .prepare(
         `SELECT u.id, u.email, u.name, u.role, u.status, u.created_at, u.last_login_at, u.password_hash IS NOT NULL AS has_password,
+                u.mfa_enabled_at IS NOT NULL AS mfa,
                 (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS sessions
          FROM users u ORDER BY u.created_at`,
       )
-      .all(now()) as unknown as Array<Omit<UserRow, 'has_password'> & { has_password: number }>;
-    return rows.map((r) => ({ ...r, has_password: !!r.has_password }));
+      .all(now()) as unknown as Array<Omit<UserRow, 'has_password' | 'mfa'> & { has_password: number; mfa: number }>;
+    return rows.map((r) => ({ ...r, has_password: !!r.has_password, mfa: !!r.mfa }));
   }
 
   private row(id: string): UserRow {

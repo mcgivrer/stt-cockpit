@@ -17,6 +17,8 @@ Scripts lancés à la main, hors `npm test` : ils demandent un navigateur (Playw
 
 - `interface/indicateurs.py` (lot indicateurs) : runner simulé. Une question de Camille sur une carte, puis son plan relu 15 s dans le fil avant d'être validé ; la fiche d'une tâche en revue relue 15 s, puis renvoyée ; une tâche en échec relancée. Le temps de revue va au lot, les attentes de décision sont comptées par sorte, le temps hors outil se saisit et se retire depuis l'écran Consommation, et le tableau par lot donne charge estimée, levier, reprises et attente de décision. Captures sous `stt-indicateurs/`.
 
+- `interface/second_facteur.py` (RG_29_15) : mise en place depuis Mon compte (QR code, clé, mauvais code refusé, dix codes de secours copiés), connexion en deux temps avec le code de l'application puis avec un code de secours, réglage « obligatoire pour les admins » (Bob, sans second facteur, voit le bandeau, l'active et retrouve les écrans de configuration), retrait par un admin pour un appareil perdu, étape du code sur téléphone, journal d'audit. Le test calcule les codes comme une application d'authentification. Captures sous `stt-2fa/`.
+
 - `interface/connexion_planete.py` : écran de connexion, trois formats (grand écran, écran court, téléphone). La planète est entière, sous le logo et au-dessus du titre. La souris la prend (curseur main), glisser la fait tourner et l'incline, et un geste hors de la planète ne la prend pas. Sur téléphone, la mention passe sous les icônes. WebGL logiciel (SwiftShader) : quelques minutes ici. Captures sous `stt-planete/`.
 
 ```sh
@@ -32,6 +34,7 @@ python3 e2e/interface/w8_consommation.py
 python3 e2e/interface/w9_releases.py   # demande aussi cargo
 python3 e2e/interface/journal_audit.py
 python3 e2e/interface/indicateurs.py
+python3 e2e/interface/second_facteur.py
 python3 e2e/interface/connexion_planete.py
 ```
 

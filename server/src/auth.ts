@@ -61,14 +61,27 @@ export class Auth {
     return { id, email: input.email.toLowerCase(), name: input.name, role: input.role, status: 'actif' };
   }
 
-  async login(email: string, password: string): Promise<{ token: string; user: User } | null> {
+  /** Le compte actif dont c'est le mot de passe, sans ouvrir de session (le second facteur peut encore manquer). */
+  async checkPassword(email: string, password: string): Promise<User | null> {
     const row = this.db.prepare('SELECT * FROM users WHERE email = ?').get(email.toLowerCase()) as
       | (User & { password_hash: string | null })
       | undefined;
     // Même coût de calcul que l'utilisateur existe ou non, pour ne pas révéler les comptes.
     const ok = await verifyPassword(password, row?.password_hash ?? 'scrypt$AAAAAAAAAAAAAAAAAAAAAA==$' + 'A'.repeat(86) + '==');
     if (!row || !ok || row.status !== 'actif') return null;
-    return { token: this.openSession(row.id), user: { id: row.id, email: row.email, name: row.name, role: row.role, status: row.status } };
+    return { id: row.id, email: row.email, name: row.name, role: row.role, status: row.status };
+  }
+
+  /** Mot de passe et session d'un coup : pour un compte sans second facteur. */
+  async login(email: string, password: string): Promise<{ token: string; user: User } | null> {
+    const user = await this.checkPassword(email, password);
+    return user ? { token: this.openSession(user.id), user } : null;
+  }
+
+  /** Un compte actif, par son identifiant. */
+  userById(id: string): User | null {
+    const row = this.db.prepare('SELECT id, email, name, role, status FROM users WHERE id = ?').get(id) as User | undefined;
+    return row && row.status === 'actif' ? row : null;
   }
 
   /** Nouvelle session pour un compte (connexion, ou compte tout juste créé par une invitation) ; note la dernière connexion. */

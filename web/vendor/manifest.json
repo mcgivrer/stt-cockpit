@@ -58,6 +58,14 @@
       ]
     },
     {
+      "name": "qrcode-generator",
+      "version": "2.0.4",
+      "license": "MIT",
+      "files": [
+        "qrcode.js"
+      ]
+    },
+    {
       "name": "@fontsource/inter",
       "version": "5.3.2",
       "license": "OFL-1.1",
@@ -298,6 +306,7 @@
     "marked.umd.js": "ea991c98719f156fce04f95081916679f274f1e5c54ae37f33df69daf162b70e",
     "mermaid.min.js": "bf855332d909c8a5ec994c173e012110dea009ff1fc5d562cd736a76d4971bc5",
     "purify.min.js": "a13be6d8a4a810f42894a3112b219d642e403146100afee22d923a0ae9476d64",
+    "qrcode.js": "79ec86f82856005b1c887905cfccfcfbec3821ca61c7fd5a952faa5f778f791c",
     "temml.min.js": "1e43ebf42cc38da23ce77bc31fad7bce034998af75ca5123ecf60eeeaa0189af",
     "three.min.js": "9274bbcec8d96168626c732b5d31c775aa8cfb7eaa0599bec0c175908a2c1ce2",
     "vue.global.prod.js": "9cbaaaee9dbf12051365b6564302bf263ba9bb1779a00ec4947e70e4521fde8e"

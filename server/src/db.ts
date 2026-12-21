@@ -424,6 +424,20 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE tasks ADD COLUMN retries INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE tasks ADD COLUMN review_asked_at INTEGER;
   `,
+  // 17 : second facteur TOTP (RG_29_15) : secret scellé par le coffre (secrets.ts), dernier pas de temps utilisé (un code
+  // ne se rejoue pas), codes de secours gardés par leur condensat.
+  `
+  ALTER TABLE users ADD COLUMN mfa_secret TEXT;
+  ALTER TABLE users ADD COLUMN mfa_enabled_at INTEGER;
+  ALTER TABLE users ADD COLUMN mfa_last_step INTEGER;
+  CREATE TABLE mfa_recovery (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    used_at INTEGER,
+    PRIMARY KEY (user_id, code_hash)
+  );
+  `,
 ];
 
 export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {
