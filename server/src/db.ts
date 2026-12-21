@@ -359,6 +359,26 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE runs ADD COLUMN waiting TEXT;
   `,
+  // 15 : journal d'audit (RG_28_10) : qui a fait quoi, quand, depuis où, sur quoi, avant et après. Nom de l'auteur gardé
+  // tel qu'il était (pas de clé étrangère : l'entrée survit au compte). Jamais de secret (voir audit.ts).
+  `
+  CREATE TABLE audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL,
+    actor_id TEXT,
+    actor_name TEXT,
+    action TEXT NOT NULL,
+    target_kind TEXT,
+    target_id TEXT,
+    target_label TEXT,
+    before TEXT,
+    after TEXT,
+    note TEXT,
+    ip TEXT
+  );
+  CREATE INDEX audit_log_action ON audit_log(action, id);
+  CREATE INDEX audit_log_actor ON audit_log(actor_id, id);
+  `,
 ];
 
 export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {

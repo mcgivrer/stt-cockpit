@@ -185,4 +185,6 @@ export type ClientEvent =
   // Lot S4 : notifications (au seul destinataire) et réponses aux cartes des fils.
   | { type: 'notification.created'; notification: unknown; unread: number }
   | { type: 'notification.read'; ids: string[] | 'all'; unread: number }
-  | { type: 'card.answered'; message_id: string; card: number; answer: unknown };
+  | { type: 'card.answered'; message_id: string; card: number; answer: unknown }
+  // Journal d'audit : une entrée inscrite (aux admins seulement).
+  | { type: 'audit.created'; entry: unknown };

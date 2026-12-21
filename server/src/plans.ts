@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ValidateFunction } from 'ajv';
 import AjvModule from 'ajv/dist/2020.js';
+import type { Audit } from './audit.ts';
 import type { User } from './auth.ts';
 import { type Card, type CardAction, cleanCard } from './cards.ts';
 import { type Db, json, now, parse } from './db.ts';
@@ -194,6 +195,8 @@ export class Work {
   repos: Repos | null = null;
   /** Lot S4 : notifications (RG_35). */
   notes: Notifications | null = null;
+  /** Journal d'audit : les fusions réussies y sont inscrites (RG_05_14). */
+  audit: Audit | null = null;
   validatePlan: ValidateFunction;
   validateReport: ValidateFunction;
   validateLead: ValidateFunction;
@@ -1126,6 +1129,12 @@ export class Work {
       const who = t.merged_by ? this.userPerson(t.merged_by)?.name : null;
       const after = this.setTask(t.id, { status: 'terminee', merge_state: 'fusionnee', merged_at: now(), merge_note: msg.head, ended_at: t.ended_at ?? now() });
       this.note(after, `Branche ${t.branch} fusionnée dans ${p?.main_branch ?? 'la branche principale'}${who ? ` par ${who}` : ' d’office (pas de relecteur)'}.`);
+      this.audit?.record({
+        actor: t.merged_by ? { id: t.merged_by, name: who ?? t.merged_by } : null,
+        action: 'tache.fusionnee',
+        target: { kind: 'tache', id: t.id, label: `${t.code} · ${t.title}` },
+        note: `${t.branch} → ${p?.main_branch ?? 'branche principale'} (${String(msg.head ?? '').slice(0, 12)})${t.merged_by ? '' : ', d’office : pas de relecteur'} · projet ${t.project_id}`,
+      });
       this.cleanWorktrees(after);
       if (p) void this.repos?.refresh(p).catch(() => undefined);
     } else {

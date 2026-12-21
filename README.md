@@ -155,7 +155,7 @@ Prérequis : Node ≥ 22.18 (le serveur exécute ses `.ts` directement ; `nvm us
 
 ```sh
 npm install
-npm test                               # serveur : 107 tests (runner Rust compris s'il est compilé)
+npm test                               # serveur : 123 tests (runner Rust compris s'il est compilé)
 npm run server                         # http://127.0.0.1:7420 ; au premier lancement, la page crée le compte admin
 
 cargo build -p stt-runner
@@ -218,6 +218,7 @@ Variables du serveur pour le réseau local (posées par l'application, utilisabl
 - Le serveur écoute sur 127.0.0.1 par défaut ; l'exposer derrière un proxy TLS, ou ouvrir l'écoute réseau local (`STT_LAN_PORT`, HTTPS avec certificat épinglé).
 - CORS : seules les origines Tauri et `STT_CORS_ORIGINS` sont acceptées.
 - Connexion (RG_29_03) : après 5 échecs, par compte et par adresse IP, un délai de 30 s qui double à chaque échec, jusqu'à 15 min. Derrière un proxy inverse, `STT_TRUST_PROXY=1` : sinon tous les clients ont l'adresse du proxy, et les échecs de l'un retardent les autres.
+- Journal d'audit (RG_28_10), lu par les admins seuls (Configuration › Journal d’audit, `GET /api/v1/audit`) : comptes, invitations, personas, projets et leur équipe, machines, releases, réglages, fusions, fils privés lus par un admin, exports. Qui, quand, depuis quelle adresse, avant et après ; jamais de mot de passe, de jeton ni de lien d'accès.
 - Dépôts : https ou ssh. `STT_ALLOW_FILE_REPOS=1` accepte aussi `file:///…`, seulement quand serveur et runners partagent le disque (tests, poste unique).
 - Les agents tournent avec les droits du runner : un harness en écriture agit sur le disque de la machine. Restreindre l'accès (`read-only`, `docs-only`, `write`) par persona.
 

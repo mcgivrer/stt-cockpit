@@ -128,6 +128,7 @@ const SVG = {
   file: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>', chev: '<path d="M9 6l6 6-6 6"/>', merge: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10M8 5.8c5 .5 8 2.6 8 6.2"/>',
   archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   release: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
+  audit: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2.8h6V4M9 10h6M9 14h6M9 18h3"/>',
   play: '<path d="M7 5l12 7-12 7z"/>', thread: '<path d="M4 5h16v11H9l-5 4z"/>', shield: '<path d="M12 3l8 3v6c0 4.5-3.4 7.8-8 9-4.6-1.2-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>', logout: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
 };
 const LOGO = `<svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4cc9f0"/><stop offset="1" stop-color="#7c6cff"/></linearGradient></defs><circle cx="16" cy="16" r="6.5" fill="url(#lg)"/><ellipse cx="16" cy="16" rx="14" ry="5.5" fill="none" stroke="url(#lg)" stroke-width="1.6" transform="rotate(-24 16 16)"/><circle cx="28.2" cy="10.6" r="1.8" fill="#e7ecff"/></svg>`;
@@ -411,12 +412,12 @@ function toast(text, kind = '') { const t = { id: Math.random(), text, kind }; t
    navigateur sauf les préférences d'affichage. Les écrans pas encore branchés montrent un panneau d'attente plutôt que
    les données de la démo. Hors serveur, rien ne change : c'est la démo du prototype. */
 const SRVX = window.STTServer || null;
-const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', link: null, settings: { user_enroll: false }, catalog: null, usageTick: 0, releasesTick: 0, tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
+const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', link: null, settings: { user_enroll: false }, catalog: null, usageTick: 0, releasesTick: 0, auditNew: null, tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
 /** État des fils (W2) : fils connus par id, id par clé du prototype, exécutions en cours, projets chargés, consommation, fichiers lus. */
 function srvThreadState() { return { threads: {}, keys: {}, runs: {}, loaded: {}, asked: {}, msgs: {}, usage: null, files: {}, repo: {}, dir: null }; }
 const SRV_UI = 'stt-cockpit-serveur-v1';
 /** Écrans branchés sur le serveur ; les autres attendent la suite du lot W. */
-const SRV_WIRED = ['accueil', 'equipe', 'taches', 'projets', 'projet', 'acces', 'compte', 'machines', 'personas', 'persona', 'consommation', 'releases'];
+const SRV_WIRED = ['accueil', 'equipe', 'taches', 'projets', 'projet', 'acces', 'compte', 'machines', 'personas', 'persona', 'consommation', 'releases', 'audit'];
 const SRV_TASK = { 'a-faire': 'a-faire', prete: 'a-faire', 'en-cours': 'en-cours', 'en-revue': 'revue', terminee: 'fait', bloquee: 'bloquee', echec: 'echec', annulee: 'annule' };
 /** État de la demande de fusion d'une tâche (S3), pour le kanban et sa fiche. */
 const SRV_MERGE = { ouverte: ['revue ouverte', 'warn'], 'revue-approuvee': ['relue, à valider', 'warn'], 'revue-validee': ['revue validée, fusion attendue', 'warn'],
@@ -661,6 +662,7 @@ function srvEvent(ev) {
     case 'machine.updated': if (ev.machine) srvUpsert(SRV.machines, ev.machine, 'uuid'); break;
     case 'machine.removed': { const i = SRV.machines.findIndex(m => m.uuid === ev.uuid); if (i >= 0) SRV.machines.splice(i, 1); break; }
     case 'release.updated': SRV.releasesTick++; break;
+    case 'audit.created': SRV.auditNew = ev.entry; break;
     case 'persona.updated': srvUpsert(store.personas, srvPersona(ev.persona)); break;
     case 'notification.created': {
       if (store.notifs.some(n => n.id === ev.notification.id)) break;
@@ -1405,8 +1407,8 @@ const app = createApp({
     const drawer = ref(false), userMenu = ref(false), dialog = ref(null);
     const me = computed(() => store.users.find(u => u.id === store.session));
     const isAdmin = computed(() => me.value?.role === 'admin');
-    const ADMIN = ['personas', 'persona', 'machines', 'acces', 'releases'];
-    const view0 = computed(() => (ADMIN.includes(route.value) && !isAdmin.value ? 'interdit' : ['accueil', 'projets', 'projet', 'equipe', 'taches', 'consommation', 'personas', 'persona', 'machines', 'releases', 'acces', 'compte'].includes(route.value) ? route.value : 'accueil'));
+    const ADMIN = ['personas', 'persona', 'machines', 'acces', 'releases', 'audit'];
+    const view0 = computed(() => (ADMIN.includes(route.value) && !isAdmin.value ? 'interdit' : ['accueil', 'projets', 'projet', 'equipe', 'taches', 'consommation', 'personas', 'persona', 'machines', 'releases', 'acces', 'audit', 'compte'].includes(route.value) ? route.value : 'accueil'));
     // Mode serveur : un écran pas encore branché attend la suite du lot W.
     const view = computed(() => (SRV.on && view0.value !== 'interdit' && !SRV_WIRED.includes(view0.value) ? 'attente' : view0.value));
     const mq = matchMedia('(prefers-color-scheme: light)'); const sysLight = ref(mq.matches); mq.addEventListener?.('change', e => (sysLight.value = e.matches));
@@ -1417,7 +1419,7 @@ const app = createApp({
       document.documentElement.dataset.ui = light ? 'light' : 'dark'; uiTheme.value = light ? 'light' : 'dark';
     }, { immediate: true });
     watch(() => me.value?.prefs?.lang, l => { document.documentElement.lang = l || 'fr'; }, { immediate: true });
-    const crumbs = { accueil: ['', 'Accueil'], projets: ['', 'Projets'], projet: ['Projets › ', 'Projet'], equipe: ['', 'Équipe'], personas: ['Configuration › ', 'Personas'], persona: ['Configuration › Personas › ', 'Éditeur'], machines: ['', 'Machines'], acces: ['Configuration › ', 'Utilisateurs et accès'], compte: ['', 'Mon compte'], taches: ['', 'Tâches'], consommation: ['', 'Consommation'], releases: ['Configuration › ', 'Releases des runners'], interdit: ['', 'Accès refusé'] };
+    const crumbs = { accueil: ['', 'Accueil'], projets: ['', 'Projets'], projet: ['Projets › ', 'Projet'], equipe: ['', 'Équipe'], personas: ['Configuration › ', 'Personas'], persona: ['Configuration › Personas › ', 'Éditeur'], machines: ['', 'Machines'], acces: ['Configuration › ', 'Utilisateurs et accès'], compte: ['', 'Mon compte'], taches: ['', 'Tâches'], consommation: ['', 'Consommation'], releases: ['Configuration › ', 'Releases des runners'], audit: ['Configuration › ', 'Journal d’audit'], interdit: ['', 'Accès refusé'] };
     const meter = computed(() => store.usage);
     function logout() { userMenu.value = false; notifOpen.value = false; if (SRV.on) { srvLogout(); return; } store.session = null; }
     const notifOpen = ref(false), nTab = ref('toutes');
@@ -1490,6 +1492,7 @@ const app = createApp({
         add('Aller à', 'go-personas', 'Personas', 'personas', () => go('personas'), { kw: 'configuration fiches équipe' });
         add('Aller à', 'go-releases', 'Releases des runners', 'release', () => go('releases'), { kw: 'versions mise à jour déploiement' });
         add('Aller à', 'go-acces', 'Utilisateurs et accès', 'lock', () => go('acces'), { kw: 'comptes rôles invitations demandes' });
+        if (SRV.on) add('Aller à', 'go-audit', 'Journal d’audit', 'audit', () => go('audit'), { kw: 'audit traces historique qui a fait quoi sécurité' });
       }
       // Créer
       if (projs.value.length) add('Créer', 'new-sujet', 'Nouveau sujet', 'plus', () => { intent('nouveau-sujet'); go('accueil'); }, { kw: 'besoin cadrer demande' });
@@ -1638,6 +1641,7 @@ const app = createApp({
         <a href="#personas" :class="{on: view0==='personas' || view0==='persona'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.personas"></svg>Personas<span class="count">{{ active().length }}</span></a>
         <a href="#releases" :class="{on: view0==='releases'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.release"></svg>Releases des runners<span class="count" v-if="lateMachines" style="color:var(--warn)">{{ lateMachines }}</span></a>
         <a href="#acces" :class="{on: view0==='acces'}" style="order:0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.lock"></svg>Utilisateurs et accès<span class="count" v-if="store.users.some(u=>u.status==='demande')" style="color:var(--warn)">{{ store.users.filter(u=>u.status==='demande').length }}</span></a>
+        <a v-if="SRV.on" href="#audit" :class="{on: view0==='audit'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.audit"></svg>Journal d’audit</a>
       </template>
       <div class="nav-title">Compte</div>
       <a href="#compte" :class="{on: view0==='compte'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.personas"></svg>Mon compte</a>
@@ -1724,6 +1728,8 @@ const app = createApp({
       <srv-machines-view v-else-if="view==='machines' && SRV.on"/>
       <machines-view v-else-if="view==='machines'"/>
       <access-view v-else-if="view==='acces'"/>
+      <srv-audit-view v-else-if="view==='audit' && SRV.on"/>
+      <div v-else-if="view==='audit'" class="card pad forbidden"><h1 class="h1">Journal d’audit</h1><p class="sub">Le journal d’audit vit sur le serveur : il trace les actions réelles des comptes. Ouvre le cockpit depuis un serveur pour le consulter.</p><p><a class="btn" href="#accueil">Revenir à l’accueil</a></p></div>
       <account-view v-else-if="view==='compte'" :key="me.id"/>
       <tasks-view v-else-if="view==='taches'" :key="curProj"/>
       <srv-usage-view v-else-if="view==='consommation' && SRV.on" :key="curProj"/>
@@ -2178,7 +2184,7 @@ app.component('runner-card', {
 app.component('srv-pending', {
   props: { route: String },
   setup(props) {
-    const NAMES = { projets: 'Projets', projet: 'Projet', equipe: 'Équipe', taches: 'Tâches', consommation: 'Consommation', personas: 'Personas', persona: 'Éditeur de persona', machines: 'Machines', releases: 'Releases des runners', acces: 'Utilisateurs et accès', compte: 'Mon compte' };
+    const NAMES = { projets: 'Projets', projet: 'Projet', equipe: 'Équipe', taches: 'Tâches', consommation: 'Consommation', personas: 'Personas', persona: 'Éditeur de persona', machines: 'Machines', releases: 'Releases des runners', acces: 'Utilisateurs et accès', audit: 'Journal d’audit', compte: 'Mon compte' };
     const name = computed(() => NAMES[props.route] || 'Cet écran');
     return { name };
   },
@@ -4411,6 +4417,8 @@ app.component('srv-usage-view', {
     function csv() {
       const head = ['persona', 'role', 'moteur', 'tokens', 'cout_usd', 'temps_machine_s', 'executions', 'budget_jour_pct'];
       copy([head].concat(personas.value.map(x => [x.p.id, x.p.role, x.p.engine, x.t, x.c.toFixed(4), Math.round(x.ms / 1000), x.runs, x.pct ?? ''])).map(r => r.join(';')).join('\n'));
+      // RG_11_03 : l'export est inscrit au journal d'audit.
+      SRVX.api('/usage/export', { body: { scope: scope.value === 'all' ? 'all' : curProjId(), days: PERIODS[period.value][1], rows: personas.value.length } }).catch(() => {});
     }
     return { PERIODS, period, scope, proj, data, err, days, totals, perDay, dayTotal, dmax, provsUsed, personas, pmax, byMachine, byProject, byUser, isAdmin, me, loc, money, costOf, costHelp, costTitle, csv, fmtTok, fmtDur, ENGINES, store };
   },
@@ -4762,6 +4770,146 @@ app.component('srv-releases-view', {
     <template #foot><button class="btn ghost" @click="modal=false">Annuler</button><button class="btn primary" :disabled="busy || !nf.version.trim()" @click="publish">{{ busy ? 'Vérification…' : 'Publier' }}</button></template>
   </modal-box>
   <confirm-dialog v-if="dialog" :d="dialog" @close="dialog=null"/>
+</div>`,
+});
+
+/* ---------- mode serveur : journal d'audit (RG_28_10, admins) ---------- */
+/** Libellé et ton de chaque action inscrite ; le ton n'est jamais seul, le libellé l'accompagne toujours. */
+const AUDIT_ACTIONS = {
+  'compte.premier_admin': ['Premier admin', 'good'], 'compte.cree': ['Compte créé', 'good'], 'compte.modifie': ['Compte modifié', 'warn'],
+  'compte.sessions_fermees': ['Sessions fermées', 'warn'], 'compte.lien_reinit': ['Lien de réinitialisation', 'warn'],
+  'compte.mdp_reinitialise': ['Mot de passe réinitialisé', 'warn'], 'compte.mdp_change': ['Mot de passe changé', ''], 'profil.modifie': ['Profil modifié', ''],
+  'invitation.creee': ['Invitation créée', 'good'], 'invitation.renouvelee': ['Invitation relancée', ''], 'invitation.revoquee': ['Invitation révoquée', 'bad'],
+  'invitation.acceptee': ['Invitation acceptée', 'good'],
+  'persona.creee': ['Persona créée', 'good'], 'persona.modifiee': ['Persona modifiée', 'warn'], 'persona.archivee': ['Persona archivée', 'bad'],
+  'persona.restauree': ['Persona restaurée', 'good'], 'personas.exportees': ['Personas exportées', ''], 'personas.importees': ['Personas importées', 'warn'],
+  'personas.par_defaut': ['Configuration par défaut', 'warn'], 'reglages.modifies': ['Réglages modifiés', 'warn'],
+  'machine.code_enrolement': ['Code d’enrôlement', ''], 'machine.modifiee': ['Machine modifiée', 'warn'], 'machine.revoquee': ['Machine révoquée', 'bad'],
+  'machine.canal': ['Canal de la machine', 'warn'], 'machine.mise_a_jour': ['Mise à jour lancée', ''], 'machine.retour_arriere': ['Retour arrière', 'bad'],
+  'projet.cree': ['Projet créé', 'good'], 'projet.modifie': ['Projet modifié', 'warn'], 'projet.archive': ['Projet archivé', 'bad'],
+  'projet.restaure': ['Projet restauré', 'good'], 'projet.supprime': ['Projet supprimé', 'bad'],
+  'release.publiee': ['Version publiée', 'good'], 'release.promue': ['Version promue', 'good'], 'release.retiree': ['Version retirée', 'bad'],
+  'release.politique': ['Politique de mise à jour', 'warn'], 'release.deploiement': ['Déploiement lancé', ''],
+  'fil.consulte': ['Fil privé consulté', 'warn'], 'consommation.exportee': ['Consommation exportée', ''], 'tache.fusionnee': ['Branche fusionnée', 'good'],
+};
+const AUDIT_FAMILIES = [['', 'Toutes les actions'], ['compte.', 'Comptes'], ['invitation.', 'Invitations'], ['profil.', 'Profils'], ['persona.', 'Personas'], ['personas.', 'Personas : import, export'],
+  ['projet.', 'Projets'], ['tache.', 'Fusions'], ['machine.', 'Machines'], ['release.', 'Releases'], ['reglages.', 'Réglages'], ['fil.', 'Fils privés lus'], ['consommation.', 'Consommation']];
+const AUDIT_FIELDS = { name: 'nom', role: 'rôle', status: 'état', email: 'e-mail', members: 'membres', supervisor: 'superviseur', repo_url: 'dépôt', main_branch: 'branche principale',
+  slots: 'emplacements', reserved: 'réservée', labels: 'étiquettes', channel: 'canal', pinned_version: 'version épinglée', owner: 'compte', user_enroll: 'enrôlement par les utilisateurs',
+  window: 'fenêtre', auto: 'automatique', probation_min: 'probation (min)', effort_bounds: 'bornes d’effort', access: 'accès', placement: 'placement', review_by: 'relue par' };
+const AUDIT_KINDS = { compte: 'Compte', invitation: 'Invitation', persona: 'Persona', projet: 'Projet', machine: 'Machine', release: 'Version', canal: 'Canal', reglages: 'Réglages', fil: 'Fil', tache: 'Tâche', consommation: 'Consommation' };
+function auditValue(v) {
+  if (v === null || v === undefined || v === '') return '—';
+  if (v === true) return 'oui';
+  if (v === false) return 'non';
+  if (Array.isArray(v)) return v.length ? v.map(auditValue).join(', ') : 'aucun';
+  if (typeof v === 'object') return Object.entries(v).map(([k, x]) => `${AUDIT_FIELDS[k] || k} ${auditValue(x)}`).join(', ');
+  return String(v);
+}
+/** Champs d'une entrée : avant → après, ou l'état créé, ou l'état supprimé. */
+function auditChanges(e) {
+  const b = e.before || {}, a = e.after || {};
+  return [...new Set([...Object.keys(b), ...Object.keys(a)])].map(k => ({
+    k, label: AUDIT_FIELDS[k] || k, from: e.before ? auditValue(b[k]) : null, to: e.after ? auditValue(a[k]) : null,
+  }));
+}
+
+app.component('srv-audit-view', {
+  setup() {
+    const rows = ref([]), next = ref(null), actors = ref([]), err = ref(''), busy = ref(false), loaded = ref(false), open = ref(null);
+    const f = reactive({ action: '', actor: '', q: '' });
+    const query = before => {
+      const p = new URLSearchParams();
+      if (f.action) p.set('action', f.action);
+      if (f.actor) p.set('actor', f.actor);
+      if (f.q.trim()) p.set('q', f.q.trim());
+      if (before) p.set('before', before);
+      return p.toString();
+    };
+    let seq = 0;
+    async function load(more = false) {
+      const n = ++seq; busy.value = true;
+      try {
+        const r = await SRVX.api(`/audit?${query(more ? next.value : null)}`);
+        if (n !== seq) return;
+        rows.value = more ? rows.value.concat(r.entries) : r.entries;
+        next.value = r.next; actors.value = r.actors; err.value = ''; loaded.value = true;
+      } catch (e) { if (n === seq) err.value = e.message; } finally { if (n === seq) busy.value = false; }
+    }
+    load();
+    let soon = null;
+    watch(() => [f.action, f.actor], () => load());
+    watch(() => f.q, () => { clearTimeout(soon); soon = setTimeout(() => load(), 300); });
+    onBeforeUnmount(() => clearTimeout(soon));
+    // En direct : une entrée qui répond aux filtres arrive en tête.
+    const fresh = ref(new Set());
+    watch(() => SRV.auditNew, e => {
+      if (!e || rows.value.some(x => x.id === e.id)) return;
+      if (f.action && !(f.action.endsWith('.') ? e.action.startsWith(f.action) : e.action === f.action)) return;
+      if (f.actor && e.actor_id !== f.actor) return;
+      if (f.q.trim()) return;
+      rows.value.unshift(e);
+      fresh.value = new Set([...fresh.value, e.id]);
+      if (e.actor_id && !actors.value.some(a => a.id === e.actor_id)) actors.value.push({ id: e.actor_id, name: e.actor_name });
+    });
+    const filtered = computed(() => !!(f.action || f.actor || f.q.trim()));
+    function reset() { Object.assign(f, { action: '', actor: '', q: '' }); }
+    const label = a => (AUDIT_ACTIONS[a] || [a, ''])[0];
+    const tone = a => (AUDIT_ACTIONS[a] || ['', ''])[1];
+    const when = t => new Date(t).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const whenFull = t => new Date(t).toLocaleString('fr-FR', { dateStyle: 'full', timeStyle: 'medium' });
+    // Réglages : leur libellé suffit (« Réglages du cockpit », « Politique de mise à jour »).
+    const target = e => (!e.target_kind ? '—' : e.target_kind === 'reglages' && e.target_label ? e.target_label
+      : `${AUDIT_KINDS[e.target_kind] || e.target_kind}${e.target_label ? ' · ' + e.target_label : e.target_id ? ' · ' + e.target_id : ''}`);
+    const changes = e => auditChanges(e);
+    // Deux champs au plus : le détail se lit dans la ligne ; au-delà, il s'ouvre à la demande.
+    const inline = e => changes(e).length <= 2;
+    // Copie des entrées affichées, au format CSV (point-virgule), pour un tableur.
+    function csv() {
+      const cell = v => { const t = String(v ?? '').replace(/\r?\n/g, ' '); return /[;"]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+      const head = ['date', 'auteur', 'adresse', 'action', 'cible', 'note', 'avant', 'apres'];
+      copy([head].concat(rows.value.map(e => [new Date(e.at).toISOString(), e.actor_name || '', e.ip || '', e.action, target(e), e.note || '',
+        e.before ? JSON.stringify(e.before) : '', e.after ? JSON.stringify(e.after) : ''])).map(r => r.map(cell).join(';')).join('\n'));
+    }
+    return { rows, next, actors, err, busy, loaded, open, f, fresh, filtered, reset, load, label, tone, when, whenFull, target, changes, inline, csv, FAMILIES: AUDIT_FAMILIES, SVG };
+  },
+  template: `<div>
+  <h1 class="h1">Journal d’audit</h1><p class="sub">Les actions sensibles du cockpit : qui, quand, depuis quelle adresse, sur quoi, et ce qui a changé. Mots de passe, jetons et liens d’accès n’y entrent jamais ; un long texte n’y laisse que sa longueur.</p>
+  <div class="row audit-filters" role="search" aria-label="Filtrer le journal">
+    <select class="input" v-model="f.action" aria-label="Famille d’actions"><option v-for="[k,l] in FAMILIES" :key="k" :value="k">{{ l }}</option></select>
+    <select class="input" v-model="f.actor" aria-label="Auteur"><option value="">Tous les auteurs</option><option v-for="a in actors" :key="a.id" :value="a.id">{{ a.name }}</option></select>
+    <label class="audit-q"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" v-html="SVG.search"></svg><input class="input" v-model="f.q" type="search" placeholder="Nom, cible, note, valeur…" aria-label="Rechercher dans le journal"></label>
+    <button v-if="filtered" class="btn ghost sm" @click="reset">Effacer les filtres</button>
+    <button class="btn audit-csv" :disabled="!rows.length" title="Copie les entrées affichées, séparateur point-virgule" @click="csv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.copy"></svg>Copier en CSV</button>
+  </div>
+  <div v-if="err" class="card pad srv-fb bad" role="alert">{{ err }}</div>
+  <section class="card" style="margin-top:12px">
+    <div class="scroll"><table class="t stack audit-t" aria-label="Entrées du journal d’audit">
+      <thead><tr><th>Quand</th><th>Qui</th><th>Action</th><th>Cible</th><th>Détail</th></tr></thead>
+      <tbody>
+        <tr v-for="e in rows" :key="e.id" :class="{fresh: fresh.has(e.id)}">
+          <td class="mono t2 nw" data-l="Quand" :title="whenFull(e.at)">{{ when(e.at) }}</td>
+          <td class="lead"><b>{{ e.actor_name || 'lien d’accès' }}</b><div v-if="e.ip" class="mono muted" style="font-size:11.5px">{{ e.ip }}</div></td>
+          <td data-l="Action"><span class="badge" :class="tone(e.action)"><span class="dot"></span>{{ label(e.action) }}</span><div class="mono muted" style="font-size:11px;margin-top:3px">{{ e.action }}</div></td>
+          <td class="t2" data-l="Cible">{{ target(e) }}</td>
+          <td class="audit-d" data-l="Détail"><div class="audit-dc">
+            <div v-if="e.note" class="t2">{{ e.note }}</div>
+            <template v-if="changes(e).length">
+              <button v-if="!inline(e)" class="chip" :aria-expanded="open===e.id" @click="open = open===e.id ? null : e.id">{{ changes(e).length }} champ{{ changes(e).length>1?'s':'' }} {{ e.before && e.after ? 'modifié' + (changes(e).length>1?'s':'') : e.after ? 'à la création' : 'à la suppression' }}</button>
+              <dl v-if="inline(e) || open===e.id" class="audit-diff">
+                <template v-for="c in changes(e)" :key="c.k"><dt>{{ c.label }}</dt>
+                  <dd v-if="c.from!==null && c.to!==null"><del>{{ c.from }}</del><span aria-hidden="true"> → </span><span class="sr">devient</span><ins>{{ c.to }}</ins></dd>
+                  <dd v-else-if="c.to!==null">{{ c.to }}</dd><dd v-else><del>{{ c.from }}</del></dd></template>
+              </dl>
+            </template>
+            <span v-if="!e.note && !changes(e).length" class="muted">—</span>
+          </div></td>
+        </tr>
+        <tr v-if="loaded && !rows.length"><td colspan="5" class="help">{{ filtered ? 'Aucune entrée ne répond à ces filtres.' : 'Aucune entrée pour l’instant : les actions sensibles s’inscriront ici.' }}</td></tr>
+      </tbody>
+    </table></div>
+    <div v-if="next" class="audit-more"><button class="btn sm" :disabled="busy" @click="load(true)">{{ busy ? 'Chargement…' : 'Entrées plus anciennes' }}</button></div>
+  </section>
 </div>`,
 });
 

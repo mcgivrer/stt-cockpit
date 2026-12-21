@@ -13,6 +13,8 @@ Scripts lancés à la main, hors `npm test` : ils demandent un navigateur (Playw
 - `interface/w8_consommation.py` (lot W, étape 8) : même serveur, un runner simulé ; exécutions sur deux projets avec coût rapporté ou sans prix, et une exécution Mistral Vibe au forfait d'un abonnement (0 $ déclaré : « abonnement », pas 0,00 $). Tokens, coût, cache et temps machine du projet, budgets du jour (alerte à 80 %, tous projets confondus), détail par utilisateur pour l'admin, tous les projets, mise à jour en direct à la fin d'une exécution, période, temps humain actif après un battement, et la vue d'une utilisatrice (totaux de son projet et sa part, sans le détail des autres).
 - `interface/w9_releases.py` (lots S5 et W, étape 9) : de vrais runners, pas de runner simulé. Le test crée une clé de test hors du dépôt (`scripts/runner-release.mjs keygen`, qui refuse un chemin dans le dépôt) et compile deux runners qui l'embarquent, en 0.8.0 et 0.9.0 (dans `target/e2e-w9`, quelques minutes la première fois). Il signe leurs releases (`manifest`, `verify`) et les sert en local comme GitHub. Ensuite : publication refusée pour une version absente, puis acceptée depuis l'écran ; le runner 0.8.0 passe seul en 0.9.0 (même processus, `stt-runner.prev` gardé, période probatoire) ; retour arrière depuis l'écran, avec la version écartée ; politique manuelle ; binaire défectueux refusé avant installation ; version retirée ; rc dont la promotion est bloquée. Captures sous `stt-w9/`.
 
+- `interface/journal_audit.py` (journal d'audit, RG_28_10) : actions faites par l'API (comptes, invitation, code d'enrôlement, projet, fil privé lu par l'admin, réglages), puis l'écran Journal d'audit : 50 entrées et la page suivante, filtres par famille, auteur et texte, détail avant → après dans la ligne ou replié, entrée en direct quand une utilisatrice change son nom, écran fermé à cette utilisatrice, export de sa consommation inscrit, copie CSV, téléphone. Aucun secret (mot de passe, lien d'invitation, code d'enrôlement) dans la page ni dans la copie. Captures sous `stt-audit/`.
+
 - `interface/connexion_planete.py` : écran de connexion, trois formats (grand écran, écran court, téléphone). La planète est entière, sous le logo et au-dessus du titre. La souris la prend (curseur main), glisser la fait tourner et l'incline, et un geste hors de la planète ne la prend pas. Sur téléphone, la mention passe sous les icônes. WebGL logiciel (SwiftShader) : quelques minutes ici. Captures sous `stt-planete/`.
 
 ```sh
@@ -26,6 +28,7 @@ python3 e2e/interface/w6_machines.py
 python3 e2e/interface/w7_personas.py
 python3 e2e/interface/w8_consommation.py
 python3 e2e/interface/w9_releases.py   # demande aussi cargo
+python3 e2e/interface/journal_audit.py
 python3 e2e/interface/connexion_planete.py
 ```
 

@@ -6,6 +6,7 @@ import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { Audit } from './audit.ts';
 import { Auth, type Role, bearer, passwordProblem, requireRole, sha256 } from './auth.ts';
 import { Comptes } from './comptes.ts';
 import { UsageBoard } from './usage.ts';
@@ -17,7 +18,7 @@ import { Machines } from './machines.ts';
 import { Notifications, Presence } from './notifications.ts';
 import { isLeadRole, opensNewVersion, type Persona, Personas } from './personas.ts';
 import { Work } from './plans.ts';
-import { Problem, Projects, Sujets } from './projects.ts';
+import { type Project, Problem, Projects, Sujets } from './projects.ts';
 import { Repos } from './repos.ts';
 import { enrollmentCode, fingerprintOf, type LanInfo, listenLan, showFingerprint } from './lan.ts';
 import { PROTOCOL_MIN, PROTOCOL_VERSION, type RunnerToServer } from './protocol.ts';
@@ -44,6 +45,8 @@ export interface App {
   cards: Cards;
   comptes: Comptes;
   presence: Presence;
+  /** Journal d'audit (RG_28_10). */
+  audit: Audit;
   /** Écoute réseau local en cours (lot D), ou null. */
   lan: LanInfo | null;
   /** Démarre l'écoute HTTPS du réseau local (config.lanPort, tlsCert, tlsKey), après `fastify.listen`. */
@@ -89,6 +92,10 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   const loginThrottle = new LoginThrottle();
   const fastify = Fastify({ logger: process.env.STT_LOG === '1' ? { level: 'info' } : false, bodyLimit: 1_000_000, trustProxy: config.trustProxy });
   fastify.decorateRequest('user', null);
+  // Journal d'audit (RG_28_10) : les routes inscrites se déclarent avec audit.route(garde, {...}).
+  const audit = new Audit(db, hub);
+  audit.attach(fastify);
+  work.audit = audit;
 
   // CORS : les webviews Tauri n'ont pas la même origine que le serveur. Les jetons voyagent dans l'en-tête Authorization,
   // jamais dans des cookies, donc aucun risque de requête forgée depuis un autre site.
@@ -103,6 +110,24 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   const user = requireRole(auth);
   const admin = requireRole(auth, 'admin');
   const supervisor = requireRole(auth, 'superviseur');
+
+  // États gardés au journal d'audit : des champs choisis, les comptes par leur nom.
+  const nameOf = (id: string | null | undefined): string | null =>
+    id ? ((db.prepare('SELECT name FROM users WHERE id = ?').get(id) as { name: string } | undefined)?.name ?? id) : null;
+  const accountOf = (id: string) => (db.prepare('SELECT name, role, status FROM users WHERE id = ?').get(id) as { name: string; role: string; status: string } | undefined) ?? null;
+  const accountTarget = (id: string | null | undefined, label?: string | null) => (id ? { kind: 'compte', id, label: label ?? nameOf(id) } : null);
+  const machineOf = (uuid: string) => {
+    const m = machines.get(uuid);
+    return m && { name: m.name, owner: nameOf(m.owner_id), reserved: m.reserved, slots: m.slots, labels: m.labels, channel: m.channel, pinned_version: m.pinned_version };
+  };
+  const projectOf = (p: Project | null) =>
+    p && { name: p.name, description: p.description, repo_url: p.repo_url, main_branch: p.main_branch, status: p.status, supervisor: nameOf(p.supervisor_id), members: p.members.map(nameOf), personas: p.personas };
+  const personaOf = (id: string) => {
+    const p = personas.get(id);
+    return p ? { ...p } : null;
+  };
+  const personaTarget = (id: string) => ({ kind: 'persona', id, label: personas.get(id)?.name ?? id });
+  const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 
   // ---- public -------------------------------------------------------------------------------------------------------------
   // Écoute réseau local : son certificat est connu dès le départ, son port une fois l'écoute ouverte.
@@ -119,7 +144,13 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     lan: lan.info ? { port: lan.info.port, urls: lan.info.urls, fingerprint: showFingerprint(lan.info.fingerprint) } : null,
   }));
 
-  fastify.post<{ Body: { email: string; name: string; password: string } }>('/api/v1/setup', async (req, reply) => {
+  const setupAudit = audit.route(null, {
+    action: 'compte.premier_admin',
+    actor: (_q, res) => (res?.user ? { id: res.user.id, name: res.user.name } : null),
+    target: (_q, res) => accountTarget(res?.user?.id, res?.user?.name),
+    after: (_q, res) => (res?.user ? { ...accountOf(res.user.id), email: res.user.email } : null),
+  });
+  fastify.post<{ Body: { email: string; name: string; password: string } }>('/api/v1/setup', setupAudit, async (req, reply) => {
     if (auth.userCount() > 0) return reply.code(409).send({ error: 'already_setup', message: 'Le serveur est déjà initialisé.' });
     const b = req.body ?? ({} as never);
     if (!EMAIL.test(b.email ?? '') || !b.name) return reply.code(400).send({ error: 'invalid', message: 'E-mail et nom requis.' });
@@ -164,7 +195,14 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   fastify.get('/api/v1/users/directory', { preHandler: supervisor }, async () => ({
     users: db.prepare("SELECT id, name, role FROM users WHERE status = 'actif' ORDER BY name").all(),
   }));
-  fastify.post<{ Body: { email: string; name: string; role: Role; password: string } }>('/api/v1/users', { preHandler: admin }, async (req, reply) => {
+  fastify.post<{ Body: { email: string; name: string; role: Role; password: string } }>(
+    '/api/v1/users',
+    audit.route(admin, {
+      action: 'compte.cree',
+      target: (_q, res) => accountTarget(res?.user?.id, res?.user?.name),
+      after: (_q, res) => (res?.user ? { ...accountOf(res.user.id), email: res.user.email } : null),
+    }),
+    async (req, reply) => {
     const b = req.body ?? ({} as never);
     if (!EMAIL.test(b.email ?? '') || !b.name || !['user', 'superviseur', 'admin'].includes(b.role)) return reply.code(400).send({ error: 'invalid', message: 'E-mail, nom et rôle valides requis.' });
     const problem = passwordProblem(b.password ?? '');
@@ -174,35 +212,124 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     } catch {
       return reply.code(409).send({ error: 'exists', message: 'Cet e-mail est déjà utilisé.' });
     }
-  });
-  fastify.patch<{ Params: { id: string }; Body: { role?: Role; status?: string } }>('/api/v1/users/:id', { preHandler: admin }, async (req) => ({
-    user: comptes.update(req.user!, req.params.id, req.body ?? {}),
-  }));
-  fastify.post<{ Params: { id: string } }>('/api/v1/users/:id/sessions/revoke', { preHandler: admin }, async (req) => {
-    if (req.params.id === req.user!.id) throw new Problem(400, 'self', 'Pour tes propres sessions, passe par Mon compte.');
-    return { closed: comptes.revokeSessions(req.params.id) };
-  });
-  // RG_29_05 : lien de réinitialisation du mot de passe, transmis par l'admin (pas de SMTP).
-  fastify.post<{ Params: { id: string } }>('/api/v1/users/:id/reset-link', { preHandler: admin }, async (req, reply) => reply.code(201).send(comptes.resetLink(req.user!, req.params.id)));
-  // RG_29_04 : invitations, lien à usage unique valable 72 h.
+  },
+  );
+  // RG_16_04 : rôle et état d'un compte, inscrits à l'audit.
+  fastify.patch<{ Params: { id: string }; Body: { role?: Role; status?: string } }>(
+    '/api/v1/users/:id',
+    audit.route(admin, {
+      action: 'compte.modifie',
+      before: (req) => accountOf((req.params as { id: string }).id),
+      after: (req) => accountOf((req.params as { id: string }).id),
+      target: (req) => accountTarget((req.params as { id: string }).id),
+    }),
+    async (req) => ({ user: comptes.update(req.user!, req.params.id, req.body ?? {}) }),
+  );
+  fastify.post<{ Params: { id: string } }>(
+    '/api/v1/users/:id/sessions/revoke',
+    audit.route(admin, {
+      action: 'compte.sessions_fermees',
+      target: (req) => accountTarget((req.params as { id: string }).id),
+      note: (_q, res) => plural(res?.closed ?? 0, 'session fermée', 'sessions fermées'),
+    }),
+    async (req) => {
+      if (req.params.id === req.user!.id) throw new Problem(400, 'self', 'Pour tes propres sessions, passe par Mon compte.');
+      return { closed: comptes.revokeSessions(req.params.id) };
+    },
+  );
+  // RG_29_05 : lien de réinitialisation du mot de passe, transmis par l'admin (pas de SMTP). Le lien n'entre pas au journal.
+  fastify.post<{ Params: { id: string } }>(
+    '/api/v1/users/:id/reset-link',
+    audit.route(admin, {
+      action: 'compte.lien_reinit',
+      target: (req) => accountTarget((req.params as { id: string }).id),
+      note: () => 'lien de réinitialisation créé, valable 72 h',
+    }),
+    async (req, reply) => reply.code(201).send(comptes.resetLink(req.user!, req.params.id)),
+  );
+  // RG_29_04, RG_16_02 : invitations, lien à usage unique valable 72 h, inscrites à l'audit.
+  const invitationTarget = (l: { id: string; email: string } | null | undefined) => (l ? { kind: 'invitation', id: l.id, label: l.email } : null);
+  const invitationOf = (id: string) => {
+    const l = comptes.invitations().find((x) => x.id === id);
+    return l ? { email: l.email, role: l.role } : null;
+  };
   fastify.get('/api/v1/invitations', { preHandler: admin }, async () => ({ invitations: comptes.invitations() }));
-  fastify.post<{ Body: { email?: string; role?: string } }>('/api/v1/invitations', { preHandler: admin }, async (req, reply) => reply.code(201).send(comptes.invite(req.user!, req.body ?? {})));
-  fastify.post<{ Params: { id: string } }>('/api/v1/invitations/:id/renew', { preHandler: admin }, async (req) => comptes.renew(req.user!, req.params.id));
-  fastify.delete<{ Params: { id: string } }>('/api/v1/invitations/:id', { preHandler: admin }, async (req) => {
-    comptes.revoke(req.params.id);
-    return { ok: true };
-  });
+  fastify.post<{ Body: { email?: string; role?: string } }>(
+    '/api/v1/invitations',
+    audit.route(admin, { action: 'invitation.creee', target: (_q, res) => invitationTarget(res?.link), after: (_q, res) => (res?.link ? { email: res.link.email, role: res.link.role } : null) }),
+    async (req, reply) => reply.code(201).send(comptes.invite(req.user!, req.body ?? {})),
+  );
+  fastify.post<{ Params: { id: string } }>(
+    '/api/v1/invitations/:id/renew',
+    audit.route(admin, { action: 'invitation.renouvelee', target: (_q, res) => invitationTarget(res?.link), note: () => 'nouveau lien, valable 72 h' }),
+    async (req) => comptes.renew(req.user!, req.params.id),
+  );
+  fastify.delete<{ Params: { id: string } }>(
+    '/api/v1/invitations/:id',
+    audit.route(admin, {
+      action: 'invitation.revoquee',
+      before: (req) => invitationOf((req.params as { id: string }).id),
+      target: (req, _r, before) => ({ kind: 'invitation', id: (req.params as { id: string }).id, label: before?.email ?? null }),
+      after: () => null,
+    }),
+    async (req) => {
+      comptes.revoke(req.params.id);
+      return { ok: true };
+    },
+  );
   // Page d'arrivée d'un lien (public) : ce qu'il ouvre, puis son usage (création du compte, ou nouveau mot de passe).
   fastify.get<{ Params: { token: string } }>('/api/v1/links/:token', async (req) => ({ link: comptes.peek(req.params.token) }));
-  fastify.post<{ Params: { token: string }; Body: { name?: string; password?: string } }>('/api/v1/links/:token', async (req) => comptes.use(req.params.token, req.body ?? {}));
+  // Usage d'un lien, inscrit au nom du compte qui s'en sert ; ni le lien ni le mot de passe n'entrent au journal.
+  const linkUser = (before: { kind?: string; email?: string } | null, res: { user?: { id: string; name: string } } | null) =>
+    res?.user ?? (before?.email ? ((db.prepare('SELECT id, name FROM users WHERE email = ?').get(before.email) as { id: string; name: string } | undefined) ?? null) : null);
+  fastify.post<{ Params: { token: string }; Body: { name?: string; password?: string } }>(
+    '/api/v1/links/:token',
+    audit.route(null, {
+      action: (_q, _r, before) => (before?.kind === 'invitation' ? 'invitation.acceptee' : 'compte.mdp_reinitialise'),
+      before: (req) => comptes.peek((req.params as { token: string }).token),
+      actor: (_q, res, before) => linkUser(before, res),
+      target: (_q, res, before) => {
+        const u = linkUser(before, res);
+        return u ? accountTarget(u.id, u.name) : null;
+      },
+      note: (_q, _r, before) => (before?.kind === 'invitation' ? `compte créé au rôle ${before.role ?? 'user'}` : 'mot de passe changé par lien, sessions fermées'),
+    }),
+    async (req) => comptes.use(req.params.token, req.body ?? {}),
+  );
 
   // ---- compte connecté (Mon compte) ------------------------------------------------------------------------------------------------
-  fastify.patch<{ Body: { name?: string } }>('/api/v1/auth/me', { preHandler: user }, async (req) => ({ user: comptes.rename(req.user!, String(req.body?.name ?? '')) }));
-  fastify.post<{ Body: { current?: string; password?: string } }>('/api/v1/auth/password', { preHandler: user }, async (req) => ({
-    closed: await comptes.changePassword(req.user!, bearer(req)!, String(req.body?.current ?? ''), String(req.body?.password ?? '')),
-  }));
+  // RG_17_21 : profil enregistré, inscrit à l'audit.
+  fastify.patch<{ Body: { name?: string } }>(
+    '/api/v1/auth/me',
+    audit.route(user, {
+      action: 'profil.modifie',
+      before: (req) => ({ name: req.user!.name }),
+      after: (_q, res) => (res?.user ? { name: res.user.name } : null),
+      target: (req) => accountTarget(req.user!.id),
+    }),
+    async (req) => ({ user: comptes.rename(req.user!, String(req.body?.name ?? '')) }),
+  );
+  fastify.post<{ Body: { current?: string; password?: string } }>(
+    '/api/v1/auth/password',
+    audit.route(user, {
+      action: 'compte.mdp_change',
+      target: (req) => accountTarget(req.user!.id),
+      note: (_q, res) => `autres sessions fermées : ${res?.closed ?? 0}`,
+    }),
+    async (req) => ({
+      closed: await comptes.changePassword(req.user!, bearer(req)!, String(req.body?.current ?? ''), String(req.body?.password ?? '')),
+    }),
+  );
   // RG_29_14 : fermer toutes ses autres sessions.
-  fastify.post('/api/v1/auth/sessions/close-others', { preHandler: user }, async (req) => ({ closed: comptes.revokeSessions(req.user!.id, sha256(bearer(req)!)) }));
+  fastify.post(
+    '/api/v1/auth/sessions/close-others',
+    audit.route(user, {
+      action: 'compte.sessions_fermees',
+      target: (req) => accountTarget(req.user!.id),
+      note: (_q, res) => `par le compte lui-même : ${plural(res?.closed ?? 0, 'session fermée', 'sessions fermées')}`,
+    }),
+    async (req) => ({ closed: comptes.revokeSessions(req.user!.id, sha256(bearer(req)!)) }),
+  );
 
   // ---- personas -------------------------------------------------------------------------------------------------------------
   fastify.get<{ Querystring: { archived?: string } }>('/api/v1/personas', { preHandler: user }, async (req) => ({ personas: personas.list(req.query.archived === '1') }));
@@ -219,29 +346,61 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     const version = cur ? cur.version + (opensNewVersion(cur, p) ? 1 : 0) : 1;
     return { problems, prompt: problems.some((x) => x.startsWith('prompt')) ? '' : personas.systemPrompt(p), version };
   });
-  fastify.get<{ Querystring: { archived?: string } }>('/api/v1/personas/export', { preHandler: admin }, async (req, reply) =>
-    reply.type('application/yaml; charset=utf-8').send(personas.exportYaml(req.query.archived === '1')),
+  fastify.get<{ Querystring: { archived?: string } }>(
+    '/api/v1/personas/export',
+    audit.route(admin, {
+      action: 'personas.exportees',
+      note: (req) => ((req.query as { archived?: string }).archived === '1' ? 'export YAML, archivées comprises' : 'export YAML des fiches actives'),
+    }),
+    async (req, reply) =>
+      reply.type('application/yaml; charset=utf-8').send(personas.exportYaml(req.query.archived === '1')),
   );
-  fastify.post<{ Body: { yaml?: string; apply?: boolean } }>('/api/v1/personas/import', { preHandler: admin }, async (req, reply) => {
+  const importNote = (rows: { kind: string; name: string }[] = []) => {
+    const n = (k: string) => rows.filter((r) => r.kind === k).length;
+    return `${plural(n('ajout'), 'ajout', 'ajouts')}, ${plural(n('modification'), 'modification', 'modifications')} : ${rows
+      .filter((r) => r.kind !== 'erreur')
+      .map((r) => r.name)
+      .join(', ')}`;
+  };
+  fastify.post<{ Body: { yaml?: string; apply?: boolean } }>(
+    '/api/v1/personas/import',
+    audit.route(admin, { action: (_q, res) => (res?.applied ? 'personas.importees' : null), note: (_q, res) => importNote(res?.rows) }),
+    async (req, reply) => {
     if (typeof req.body?.yaml !== 'string' || !req.body.yaml.trim()) return reply.code(400).send({ error: 'invalid', message: 'Colle au moins une fiche.' });
     if (req.body.yaml.length > 512_000) return reply.code(413).send({ error: 'too_large', message: 'Import limité à 500 Ko.' });
     const r = personas.importYaml(req.body.yaml, !!req.body.apply, req.user!.id);
     if ('fatal' in r) return reply.code(400).send({ error: 'invalid', message: r.fatal });
     if (r.applied) for (const row of r.rows) hub.broadcast({ type: 'persona.updated', persona: personas.get(row.id) });
     return r;
-  });
-  fastify.post<{ Body: { mode?: string } }>('/api/v1/personas/restore', { preHandler: admin }, async (req, reply) => {
+  },
+  );
+  fastify.post<{ Body: { mode?: string } }>(
+    '/api/v1/personas/restore',
+    audit.route(admin, {
+      action: 'personas.par_defaut',
+      note: (req, res) =>
+        `${(req.body as { mode?: string })?.mode === 'replace' ? 'tout remplacer' : 'ajouter les manquantes'} : ` +
+        [['ajoutées', res?.added], ['remplacées', res?.replaced], ['archivées', res?.archived], ['occupées, laissées', res?.busy]]
+          .filter(([, l]) => (l as string[] | undefined)?.length)
+          .map(([k, l]) => `${k} ${(l as string[]).join(', ')}`)
+          .join(' ; '),
+    }),
+    async (req, reply) => {
     const mode = req.body?.mode;
     if (mode !== 'add' && mode !== 'replace') return reply.code(400).send({ error: 'invalid', message: 'Mode : add ou replace.' });
     const r = personas.restoreDefaults(mode, req.user!.id);
     for (const id of [...r.added, ...r.replaced, ...r.archived]) hub.broadcast({ type: 'persona.updated', persona: personas.get(id) });
     return r;
-  });
+  },
+  );
   fastify.get<{ Params: { id: string } }>('/api/v1/personas/:id/history', { preHandler: admin }, async (req, reply) => {
     if (!personas.get(req.params.id)) return reply.code(404).send({ error: 'not_found', message: 'Persona inconnue.' });
     return { history: personas.history(req.params.id) };
   });
-  fastify.post<{ Body: Persona }>('/api/v1/personas', { preHandler: admin }, async (req, reply) => {
+  fastify.post<{ Body: Persona }>(
+    '/api/v1/personas',
+    audit.route(admin, { action: 'persona.creee', target: (_q, res) => (res?.persona ? personaTarget(res.persona.id) : null), after: (_q, res) => (res?.persona ? personaOf(res.persona.id) : null) }),
+    async (req, reply) => {
     const p = { ...(req.body ?? {}) } as Persona;
     delete (p as { status?: string }).status;
     if (typeof p.id === 'string' && personas.get(p.id)) return reply.code(409).send({ error: 'exists', message: 'Cet identifiant est déjà pris.' });
@@ -252,8 +411,13 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     const saved = personas.commit(p, req.user!.id);
     hub.broadcast({ type: 'persona.updated', persona: personas.get(saved.id) });
     return reply.code(201).send({ persona: personas.get(saved.id) });
-  });
-  fastify.put<{ Params: { id: string }; Body: Persona }>('/api/v1/personas/:id', { preHandler: admin }, async (req, reply) => {
+  },
+  );
+  const pid = (req: { params: unknown }) => (req.params as { id: string }).id;
+  fastify.put<{ Params: { id: string }; Body: Persona }>(
+    '/api/v1/personas/:id',
+    audit.route(admin, { action: 'persona.modifiee', before: (req) => personaOf(pid(req)), after: (req) => personaOf(pid(req)), target: (req) => personaTarget(pid(req)) }),
+    async (req, reply) => {
     const cur = personas.get(req.params.id);
     if (!cur) return reply.code(404).send({ error: 'not_found', message: 'Persona inconnue.' });
     const next = { ...req.body, id: cur.id } as Persona;
@@ -266,8 +430,15 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     personas.commit(next, req.user!.id);
     hub.broadcast({ type: 'persona.updated', persona: personas.get(cur.id) });
     return { persona: personas.get(cur.id) };
-  });
-  fastify.post<{ Params: { id: string; action: string } }>('/api/v1/personas/:id/:action', { preHandler: admin }, async (req, reply) => {
+  },
+  );
+  fastify.post<{ Params: { id: string; action: string } }>(
+    '/api/v1/personas/:id/:action',
+    audit.route(admin, {
+      action: (req) => ({ archive: 'persona.archivee', restore: 'persona.restauree' })[(req.params as { action: string }).action] ?? null,
+      target: (req) => personaTarget(pid(req)),
+    }),
+    async (req, reply) => {
     const p = personas.get(req.params.id);
     if (!p) return reply.code(404).send({ error: 'not_found', message: 'Persona inconnue.' });
     if (req.params.action === 'archive') {
@@ -281,7 +452,8 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     } else return reply.code(404).send({ error: 'not_found', message: 'Action inconnue.' });
     hub.broadcast({ type: 'persona.updated', persona: personas.get(p.id) });
     return { persona: personas.get(p.id) };
-  });
+  },
+  );
 
   // ---- machines ---------------------------------------------------------------------------------------------------------------
   fastify.get('/api/v1/machines', { preHandler: user }, async () => ({ machines: machines.list() }));
@@ -289,15 +461,28 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   const setting = (key: string, fallback: string) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? fallback;
   const settingsView = () => ({ user_enroll: setting('user_enroll', '0') === '1' });
   fastify.get('/api/v1/settings', { preHandler: user }, async () => ({ settings: settingsView() }));
-  fastify.patch<{ Body: { user_enroll?: boolean } }>('/api/v1/settings', { preHandler: admin }, async (req) => {
+  fastify.patch<{ Body: { user_enroll?: boolean } }>(
+    '/api/v1/settings',
+    audit.route(admin, { action: 'reglages.modifies', before: () => settingsView(), after: () => settingsView(), target: () => ({ kind: 'reglages', id: null, label: 'Réglages du cockpit' }) }),
+    async (req) => {
     if (req.body?.user_enroll !== undefined) {
       if (typeof req.body.user_enroll !== 'boolean') throw new Problem(400, 'invalid', 'user_enroll : vrai ou faux.');
       db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('user_enroll', req.body.user_enroll ? '1' : '0');
     }
     return { settings: settingsView() };
-  });
+  },
+  );
+  const mid = (req: { params: unknown }) => (req.params as { uuid: string }).uuid;
+  const machineTarget = (uuid: string) => ({ kind: 'machine', id: uuid, label: machines.get(uuid)?.name ?? null });
   // Un admin enrôle une machine, partagée ou rattachée à un compte ; un utilisateur, si un admin l'autorise, la sienne seulement.
-  fastify.post<{ Body: { label?: string; owner_id?: string | null } }>('/api/v1/machines/enrollments', { preHandler: user }, async (req, reply) => {
+  fastify.post<{ Body: { label?: string; owner_id?: string | null } }>(
+    '/api/v1/machines/enrollments',
+    audit.route(user, {
+      action: 'machine.code_enrolement',
+      target: (req) => ({ kind: 'machine', id: null, label: (req.body as { label?: string } | null)?.label || null }),
+      note: (_q, res) => `code valable jusqu’au ${new Date(res?.expires_at ?? 0).toISOString().slice(0, 16).replace('T', ' ')} UTC${res?.owner_id ? `, rattachée à ${nameOf(res.owner_id)}` : ', partagée'}`,
+    }),
+    async (req, reply) => {
     const u = req.user!;
     if (u.role !== 'admin' && !settingsView().user_enroll) throw new Problem(403, 'forbidden', 'Seul un admin enrôle une machine ; il peut autoriser chacun à enrôler les siennes.');
     const owner = u.role === 'admin' ? (req.body?.owner_id ?? null) : u.id;
@@ -309,10 +494,11 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
       fingerprint: fingerprint ? showFingerprint(fingerprint) : null,
       urls: lan.info?.urls ?? [],
     });
-  });
+  },
+  );
   fastify.patch<{ Params: { uuid: string }; Body: { name?: string; owner_id?: string | null; reserved?: boolean; slots?: number; labels?: string[] } }>(
     '/api/v1/machines/:uuid',
-    { preHandler: admin },
+    audit.route(admin, { action: 'machine.modifiee', before: (req) => machineOf(mid(req)), after: (req) => machineOf(mid(req)), target: (req) => machineTarget(mid(req)) }),
     async (req, reply) => {
       const m = machines.update(req.params.uuid, req.body ?? {});
       if (!m) return reply.code(404).send({ error: 'not_found', message: 'Machine inconnue.' });
@@ -321,11 +507,20 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
       return { machine: m };
     },
   );
-  fastify.delete<{ Params: { uuid: string } }>('/api/v1/machines/:uuid', { preHandler: admin }, async (req, reply) => {
-    if (!machines.revoke(req.params.uuid)) return reply.code(404).send({ error: 'not_found', message: 'Machine inconnue.' });
-    hub.broadcast({ type: 'machine.removed', uuid: req.params.uuid });
-    return { ok: true };
-  });
+  fastify.delete<{ Params: { uuid: string } }>(
+    '/api/v1/machines/:uuid',
+    audit.route(admin, {
+      action: 'machine.revoquee',
+      before: (req) => machineOf(mid(req)),
+      after: () => null,
+      target: (req, _r, before) => ({ kind: 'machine', id: mid(req), label: before?.name ?? null }),
+    }),
+    async (req, reply) => {
+      if (!machines.revoke(req.params.uuid)) return reply.code(404).send({ error: 'not_found', message: 'Machine inconnue.' });
+      hub.broadcast({ type: 'machine.removed', uuid: req.params.uuid });
+      return { ok: true };
+    },
+  );
 
   // Erreurs métier (projets, sujets) : code HTTP et message tels quels.
   // Un POST sans corps (ouvrir un cadrage, annuler) peut arriver avec un content-type JSON : corps vide = objet vide.
@@ -348,9 +543,17 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
 
   // ---- projets (RG_33) -------------------------------------------------------------------------------------------------------
   fastify.get('/api/v1/projects', { preHandler: user }, async (req) => ({ projects: projects.list(req.user!) }));
-  fastify.post<{ Body: Record<string, unknown> }>('/api/v1/projects', { preHandler: user }, async (req, reply) => {
-    return reply.code(201).send({ project: projects.create(req.user!, (req.body ?? {}) as never) });
-  });
+  const prid = (req: { params: unknown }) => (req.params as { id: string }).id;
+  const projectTarget = (id: string, label?: string | null) => ({ kind: 'projet', id, label: label ?? projects.get(id)?.name ?? id });
+  fastify.post<{ Body: Record<string, unknown> }>(
+    '/api/v1/projects',
+    audit.route(user, {
+      action: 'projet.cree',
+      target: (_q, res) => (res?.project ? projectTarget(res.project.id, res.project.name) : null),
+      after: (_q, res) => (res?.project ? projectOf(projects.get(res.project.id)) : null),
+    }),
+    async (req, reply) => reply.code(201).send({ project: projects.create(req.user!, (req.body ?? {}) as never) }),
+  );
   fastify.get<{ Params: { id: string } }>('/api/v1/projects/:id', { preHandler: user }, async (req, reply) => {
     const p = projects.get(req.params.id);
     if (!p || !projects.canSee(p, req.user!)) return reply.code(404).send({ error: 'not_found', message: 'Projet introuvable.' });
@@ -358,15 +561,36 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     const people = db.prepare(`SELECT id, name, role FROM users WHERE id IN (${[p.supervisor_id, ...p.members].map(() => '?').join(',')})`).all(p.supervisor_id, ...p.members);
     return { project: p, people, team: projects.team(p), lead: projects.lead(p)?.id ?? null };
   });
-  fastify.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/v1/projects/:id', { preHandler: user }, async (req) => {
-    const project = projects.update(req.user!, req.params.id, (req.body ?? {}) as never);
-    work.dispatch(); // un projet restauré reprend ses tâches
-    return { project };
-  });
-  fastify.delete<{ Params: { id: string } }>('/api/v1/projects/:id', { preHandler: user }, async (req) => {
-    projects.remove(req.user!, req.params.id);
-    return { ok: true };
-  });
+  // RG_03_21 : archivage et restauration ; RG_04_13 : tout changement d'équipe (superviseur, membres, personas).
+  fastify.patch<{ Params: { id: string }; Body: Record<string, unknown> }>(
+    '/api/v1/projects/:id',
+    audit.route(user, {
+      action: (_q, res, before) =>
+        before?.status !== res?.project?.status ? (res?.project?.status === 'archive' ? 'projet.archive' : 'projet.restaure') : 'projet.modifie',
+      before: (req) => projectOf(projects.get(prid(req))),
+      after: (req) => projectOf(projects.get(prid(req))),
+      target: (req) => projectTarget(prid(req)),
+    }),
+    async (req) => {
+      const project = projects.update(req.user!, req.params.id, (req.body ?? {}) as never);
+      work.dispatch(); // un projet restauré reprend ses tâches
+      return { project };
+    },
+  );
+  // RG_03_23 : suppression définitive, inscrite à l'audit avec l'état du projet.
+  fastify.delete<{ Params: { id: string } }>(
+    '/api/v1/projects/:id',
+    audit.route(user, {
+      action: 'projet.supprime',
+      before: (req) => projectOf(projects.get(prid(req))),
+      after: () => null,
+      target: (req, _r, before) => projectTarget(prid(req), before?.name),
+    }),
+    async (req) => {
+      projects.remove(req.user!, req.params.id);
+      return { ok: true };
+    },
+  );
   fastify.get<{ Params: { id: string } }>('/api/v1/projects/:id/threads', { preHandler: user }, async (req, reply) => {
     const p = projects.get(req.params.id);
     if (!p || !projects.canSee(p, req.user!)) return reply.code(404).send({ error: 'not_found', message: 'Projet introuvable.' });
@@ -479,7 +703,10 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     return reply.code(201).send({ thread: runs.createThread(req.user!.id, pid, title) });
   });
   fastify.get<{ Params: { id: string } }>('/api/v1/threads/:id/messages', { preHandler: user }, async (req, reply) => {
-    if (!readable(req.params.id, req.user!)) return reply.code(404).send({ error: 'not_found', message: 'Fil introuvable.' });
+    const t = readable(req.params.id, req.user!);
+    if (!t) return reply.code(404).send({ error: 'not_found', message: 'Fil introuvable.' });
+    // RG_07_12 : un admin qui lit le fil privé d'un autre compte est inscrit à l'audit (une fois par heure et par fil).
+    if (req.user!.role === 'admin' && t.kind !== 'reunion' && t.user_id !== req.user!.id) audit.threadRead(req.user!, t, nameOf(t.user_id), req.ip);
     return { messages: runs.messages(req.params.id) };
   });
   fastify.post<{ Params: { id: string }; Body: { text: string } }>('/api/v1/threads/:id/messages', { preHandler: user }, async (req, reply) => {
@@ -530,25 +757,85 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   }));
   // Lot S5 + W9 : releases des runners (écran 15, admins).
   fastify.get('/api/v1/releases', { preHandler: admin }, async () => releases.view());
-  fastify.post<{ Body: { version?: string; channel?: string; notes?: string } }>('/api/v1/releases', { preHandler: admin }, async (req, reply) =>
-    reply.code(201).send({ release: await releases.publish(req.user!.id, req.body ?? {}) }),
+  // Inscrits à l'audit : publication, promotion (RG_15_05), retrait (RG_15_19), politique, déploiement d'un canal,
+  // canal et épinglage d'une machine (RG_15_22), mise à jour et retour arrière d'une machine.
+  const releaseTarget = (version: string | null | undefined) => (version ? { kind: 'release', id: version, label: version } : null);
+  fastify.post<{ Body: { version?: string; channel?: string; notes?: string } }>(
+    '/api/v1/releases',
+    audit.route(admin, { action: 'release.publiee', target: (_q, res) => releaseTarget(res?.release?.version), note: (_q, res) => (res?.release ? `canal ${res.release.channel}` : null) }),
+    async (req, reply) => reply.code(201).send({ release: await releases.publish(req.user!.id, req.body ?? {}) }),
   );
-  fastify.post('/api/v1/releases/promote', { preHandler: admin }, async () => ({ release: releases.promote() }));
-  fastify.post<{ Params: { version: string } }>('/api/v1/releases/:version/yank', { preHandler: admin }, async (req) => releases.yank(req.params.version, req.user!.id));
-  fastify.patch<{ Body: Partial<{ auto: boolean; window: 'immediat' | 'creuses' | 'manuel'; drain: boolean; probation_min: 5 | 10 | 30 }> }>('/api/v1/releases/policy', { preHandler: admin }, async (req) => ({
-    policy: releases.setPolicy(req.body ?? {}),
-  }));
+  fastify.post(
+    '/api/v1/releases/promote',
+    audit.route(admin, {
+      action: 'release.promue',
+      before: () => releases.channels(),
+      after: () => releases.channels(),
+      target: (_q, res) => releaseTarget(res?.release?.version),
+    }),
+    async () => ({ release: releases.promote() }),
+  );
+  fastify.post<{ Params: { version: string } }>(
+    '/api/v1/releases/:version/yank',
+    audit.route(admin, {
+      action: 'release.retiree',
+      before: () => releases.channels(),
+      after: () => releases.channels(),
+      target: (req) => releaseTarget((req.params as { version: string }).version),
+    }),
+    async (req) => releases.yank(req.params.version, req.user!.id),
+  );
+  fastify.patch<{ Body: Partial<{ auto: boolean; window: 'immediat' | 'creuses' | 'manuel'; drain: boolean; probation_min: 5 | 10 | 30 }> }>(
+    '/api/v1/releases/policy',
+    audit.route(admin, {
+      action: 'release.politique',
+      before: () => ({ ...releases.policy() }),
+      after: () => ({ ...releases.policy() }),
+      target: () => ({ kind: 'reglages', id: 'releases', label: 'Politique de mise à jour' }),
+    }),
+    async (req) => ({ policy: releases.setPolicy(req.body ?? {}) }),
+  );
   // RG_15_06 : « Déployer maintenant » un canal, hors fenêtre.
-  fastify.post<{ Params: { channel: string } }>('/api/v1/releases/channels/:channel/deploy', { preHandler: admin }, async (req, reply) => {
-    const ch = req.params.channel;
-    if (ch !== 'stable' && ch !== 'canary') return reply.code(400).send({ error: 'invalid', message: 'Canal : stable ou canary.' });
-    return { offered: releases.tick(releases.clock(), ch) };
-  });
-  fastify.patch<{ Params: { uuid: string }; Body: { channel?: string; pinned_version?: string | null } }>('/api/v1/machines/:uuid/release', { preHandler: admin }, async (req) => ({
-    machine: releases.setMachine(req.params.uuid, req.body ?? {}),
-  }));
-  fastify.post<{ Params: { uuid: string } }>('/api/v1/machines/:uuid/update', { preHandler: admin }, async (req) => ({ machine: releases.updateNow(req.params.uuid) }));
-  fastify.post<{ Params: { uuid: string } }>('/api/v1/machines/:uuid/rollback', { preHandler: admin }, async (req) => ({ machine: releases.rollback(req.params.uuid) }));
+  fastify.post<{ Params: { channel: string } }>(
+    '/api/v1/releases/channels/:channel/deploy',
+    audit.route(admin, {
+      action: 'release.deploiement',
+      target: (req) => {
+        const ch = (req.params as { channel: string }).channel as 'stable' | 'canary';
+        return { kind: 'canal', id: ch, label: `${ch} · ${releases.channels()[ch] ?? 'aucune version'}` };
+      },
+      note: (_q, res) => `proposée à ${plural(Array.isArray(res?.offered) ? res.offered.length : Number(res?.offered ?? 0), 'machine', 'machines')}`,
+    }),
+    async (req, reply) => {
+      const ch = req.params.channel;
+      if (ch !== 'stable' && ch !== 'canary') return reply.code(400).send({ error: 'invalid', message: 'Canal : stable ou canary.' });
+      return { offered: releases.tick(releases.clock(), ch) };
+    },
+  );
+  const machineRelease = (uuid: string) => {
+    const m = machines.get(uuid);
+    return m && { channel: m.channel, pinned_version: m.pinned_version, version: m.version };
+  };
+  fastify.patch<{ Params: { uuid: string }; Body: { channel?: string; pinned_version?: string | null } }>(
+    '/api/v1/machines/:uuid/release',
+    audit.route(admin, { action: 'machine.canal', before: (req) => machineRelease(mid(req)), after: (req) => machineRelease(mid(req)), target: (req) => machineTarget(mid(req)) }),
+    async (req) => ({ machine: releases.setMachine(req.params.uuid, req.body ?? {}) }),
+  );
+  fastify.post<{ Params: { uuid: string } }>(
+    '/api/v1/machines/:uuid/update',
+    audit.route(admin, { action: 'machine.mise_a_jour', target: (req) => machineTarget(mid(req)), note: (_q, res) => (res?.machine?.update ? `vers ${res.machine.update.version}` : null) }),
+    async (req) => ({ machine: releases.updateNow(req.params.uuid) }),
+  );
+  fastify.post<{ Params: { uuid: string } }>(
+    '/api/v1/machines/:uuid/rollback',
+    audit.route(admin, {
+      action: 'machine.retour_arriere',
+      before: (req) => machineRelease(mid(req)),
+      target: (req) => machineTarget(mid(req)),
+      note: (_q, res, before) => `depuis ${before?.version ?? '?'} vers ${res?.machine?.update?.version ?? 'la version gardée'}`,
+    }),
+    async (req) => ({ machine: releases.rollback(req.params.uuid) }),
+  );
 
   // Lot W8 : tableau de bord de la consommation (RG_26_07 à RG_26_12, RG_28_04) et battement du temps humain actif (RG_26_05).
   fastify.get<{ Querystring: { scope?: string; days?: string; tz?: string } }>('/api/v1/usage/board', { preHandler: user }, async (req) =>
@@ -562,6 +849,33 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   fastify.get<{ Querystring: { days?: string } }>('/api/v1/usage', { preHandler: supervisor }, async (req) => {
     const days = Math.min(365, Math.max(1, Number(req.query.days ?? 7)));
     return runs.usage(now() - days * 86400_000);
+  });
+
+  // RG_11_03 : « Copier en CSV » de la consommation, inscrit à l'audit. La copie se fait dans le navigateur, sur des
+  // données déjà affichées : l'écran déclare l'export, le serveur l'inscrit.
+  fastify.post<{ Body: { scope?: string; days?: number; rows?: number } }>(
+    '/api/v1/usage/export',
+    audit.route(user, {
+      action: 'consommation.exportee',
+      target: (req) => {
+        const scope = String((req.body as { scope?: string } | null)?.scope ?? 'all').slice(0, 64);
+        return scope === 'all' ? { kind: 'consommation', id: null, label: 'Tous les projets visibles' } : projectTarget(scope);
+      },
+      note: (req) => {
+        const b = (req.body ?? {}) as { days?: number; rows?: number };
+        return `CSV, ${plural(Math.max(0, Math.trunc(Number(b.rows) || 0)), 'ligne', 'lignes')}, ${plural(Math.min(366, Math.max(1, Math.trunc(Number(b.days) || 1))), 'jour', 'jours')}`;
+      },
+    }),
+    async () => ({ ok: true }),
+  );
+
+  // ---- journal d'audit (RG_28_10, admins) ---------------------------------------------------------------------------------------
+  fastify.get<{ Querystring: { action?: string; actor?: string; q?: string; before?: string; limit?: string } }>('/api/v1/audit', { preHandler: admin }, async (req) => {
+    const q = req.query;
+    return {
+      ...audit.list({ action: q.action || undefined, actor: q.actor || undefined, q: q.q?.slice(0, 200), before: Number(q.before) || undefined, limit: Number(q.limit) || undefined }),
+      actors: audit.actors(),
+    };
   });
 
   // ---- WebSocket clients (navigateur, Tauri) --------------------------------------------------------------------------------
@@ -701,6 +1015,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     projects,
     sujets,
     work,
+    audit,
     notifications,
     releases,
     cards,
