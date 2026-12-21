@@ -1673,7 +1673,7 @@ const app = createApp({
     const projName = computed(() => curProject()?.name || '');
     const needsProj = computed(() => ['equipe', 'taches', 'consommation', 'projet'].includes(view.value) && !curProj.value);
     const lateMachines = computed(() => store.machines.filter(m => m.version !== store.releases.channels[m.channel]).length);
-    const SCREEN_RG = { accueil: 19, projets: 3, taches: 10, consommation: 11, personas: 12, persona: 13, machines: 14, releases: 15, acces: 16 };
+    const SCREEN_RG = { accueil: 19, projets: 3, taches: 10, consommation: 11, personas: 12, persona: 13, machines: 14, releases: 15, acces: 16, audit: 38 };
     const screenCode = computed(() => {
       const rg = n => 'RG_' + String(n).padStart(2, '0');
       if (!me.value) return rg(['login', 'mfa'].includes(screenUi.login) ? 1 : 2);

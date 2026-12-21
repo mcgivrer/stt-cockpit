@@ -351,8 +351,9 @@ Premier lot livré par une pull request. Les admins voient qui a fait quoi, quan
 
 ![Téléphone : une carte par entrée, l'auteur en tête, le détail sur toute la largeur](avancement/audit-telephone.webp)
 
-- **Spec Markdown** : [Rôles et droits](spec/comptes-personas-machines.md#rôles-et-droits) (RG_28_10) · [Modèle de données](spec/comptes-personas-machines.md#modèle-de-données-et-api-ajoutés) (`audit_log`)
-- **Vérification** : `server/test/audit.test.ts` (15 tests), fusions et releases inscrites dans leurs tests, `e2e/interface/journal_audit.py` (27 contrôles, deux navigateurs et un téléphone) · décisions [journal d'audit](lots-serveur.md#décisions-prises-pour-le-journal-daudit)
+- **Spec Markdown** : [Journal d’audit](spec/comptes-personas-machines.md#journal-daudit) (RG_28_10, RG_28_20 à RG_28_22) · [Modèle de données](spec/comptes-personas-machines.md#modèle-de-données-et-api-ajoutés) (`audit_log`) · maquette [23](spec/maquettes-des-ecrans.md#23--journal-daudit)
+- **Spec HTML** : [Journal d’audit](spec/ecrans/index.html#audit) (RG_38)
+- **Vérification** : `server/test/audit.test.ts` (15 tests), fusions et releases inscrites dans leurs tests, `e2e/interface/journal_audit.py` (28 contrôles, deux navigateurs et un téléphone) · décisions [journal d'audit](lots-serveur.md#décisions-prises-pour-le-journal-daudit)
 
 ### Indicateurs
 
@@ -368,6 +369,7 @@ L'écran Consommation montre ce que l'équipe humaine passe vraiment, et ce que 
 ![Téléphone : le lot en carte, chaque mesure avec son libellé](avancement/indicateurs-telephone.webp)
 
 - **Spec Markdown** : [Temps humain](spec/harness-multi-personas.md#temps-humain) · [Indicateurs du cockpit](spec/harness-multi-personas.md#indicateurs-du-cockpit) · maquette [11](spec/maquettes-des-ecrans.md#11--consommation)
+- **Spec HTML** : [Consommation](spec/ecrans/index.html#consommation) (RG_11_21 à RG_11_24)
 - **Vérification** : `server/test/indicateurs.test.ts` (6 tests, migration comprise), `e2e/interface/indicateurs.py` (deux battements réels, plan et livrable relus, saisie hors outil, téléphone) · décisions [indicateurs](lots-serveur.md#décisions-prises-pour-les-indicateurs)
 
 ### Second facteur
@@ -385,7 +387,8 @@ Un code TOTP en plus du mot de passe, pour chaque compte qui le veut, et exigibl
 
 ![Connexion : le second temps, après le mot de passe](avancement/2fa-connexion.webp)
 
-- **Spec Markdown** : [Authentification](spec/comptes-personas-machines.md#authentification) (RG_29_08, RG_29_15)
+- **Spec Markdown** : [Second facteur](spec/comptes-personas-machines.md#second-facteur) (RG_29_15, RG_29_18 à RG_29_21) · [Secrets](spec/comptes-personas-machines.md#sso-google-et-github) (RG_29_08)
+- **Spec HTML** : [Connexion](spec/ecrans/index.html#connexion) (RG_01_19, RG_01_20) · [Utilisateurs et accès](spec/ecrans/index.html#acces) (RG_16_29 à RG_16_32) · [Mon compte](spec/ecrans/index.html#compte) (RG_17_31, RG_17_32)
 - **Vérification** : `server/test/mfa.test.ts` (11 tests : vecteurs de la RFC 6238, coffre, connexion, rejeu, codes de secours, réglage, délai, ligne de commande), `e2e/interface/second_facteur.py` (21 contrôles, deux navigateurs et un téléphone) · décisions [second facteur](lots-serveur.md#décisions-prises-pour-le-second-facteur)
 
 ### SSO Google et GitHub
@@ -406,7 +409,7 @@ Les comptes se connectent avec Google ou GitHub, sous le contrôle de l'admin.
 
 ![Écran de connexion avec Google, mot de passe réservé aux admins](avancement/sso-connexion.webp)
 
-- **Spec Markdown** : [SSO Google et GitHub](spec/comptes-personas-machines.md#sso-google-et-github) (RG_29_06 à RG_29_09)
+- **Spec Markdown** : [SSO Google et GitHub](spec/comptes-personas-machines.md#sso-google-et-github) (RG_29_06 à RG_29_09, RG_29_16, RG_29_17)
 - **Spec HTML** : [Connexion](spec/ecrans/index.html#connexion) · [Utilisateurs et accès](spec/ecrans/index.html#acces)
 - **Vérification** : `server/test/sso.test.ts` (6 tests, fournisseurs Google et GitHub simulés), `e2e/interface/sso.py` (23 contrôles, fournisseur OpenID Connect simulé) · décisions [SSO](lots-serveur.md#décisions-prises-pour-le-sso)
 

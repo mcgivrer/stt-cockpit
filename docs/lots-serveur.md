@@ -52,6 +52,14 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 - **Dépôts locaux** : `STT_ALLOW_FILE_REPOS=1` accepte `file:///…` pour les tests et le poste unique (serveur embarqué, lot D).
 - **Protocole v2** : un runner v1 est refusé avec la consigne de se mettre à jour.
 
+## Écarts entre la spec et le code
+
+Relevés à la régénération de la spec du 2026-12-21, laissés tels quels dans la spec : ils demandent une décision.
+
+- **Session web** (RG_29_10 à RG_29_12, RG_01_06) : la spec demande un cookie `HttpOnly`, `Secure`, `SameSite=Lax` et un jeton CSRF. Le serveur utilise un jeton porteur dans l'en-tête `Authorization`, gardé par le navigateur, parce que les vues web de l'application de bureau n'ont pas l'origine du serveur. Sans cookie, il n'y a pas de requête forgée à craindre ; en revanche, un script injecté dans la page pourrait lire le jeton, ce qu'un cookie `HttpOnly` empêche.
+- **Budget dépassé** (RG_11_17) : la spec coupe les exécutions d'une persona au-delà de 100 % de son budget du jour. Le serveur alerte à 80 % et à 100 %, mais ne coupe rien.
+- **Mot de passe d'un compte SSO** (écran 17, états particuliers) : la spec propose « Définir un mot de passe » à un compte sans mot de passe. Le bouton n'apparaît pas, et rien ne permet encore d'en définir un.
+
 ## Décisions prises pour le SSO
 
 - **Flux** (RG_01_11 à RG_01_14) : Google en OpenID Connect, flux code avec PKCE (S256), `state` et `nonce` vérifiés au retour ; GitHub en OAuth 2.0, flux code avec `state`. Le navigateur revient sur le serveur (`/api/v1/auth/sso/<fournisseur>/callback`), qui échange le code, puis le renvoie sur `#sso/<code>` : ce code de 2 minutes, à usage unique, s'échange contre le résultat. Aucun jeton de session ne passe dans une adresse, et le code quitte l'adresse dès l'ouverture.
@@ -81,7 +89,7 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 - **Attente de décision** (`decision_wait`, RG_26_09) : mesurée à la réponse, de la demande à la décision. Il y a trois sortes de demandes. Plan : de sa proposition à sa validation ou à son refus ; les plans déjà tranchés sont repris par la migration. Question d'une persona : une carte à choix, de son message à la réponse ; une question écrite sans carte ne se mesure pas. Revue : de la fin de la tâche, quand sa revue attend un humain, au renvoi ou à la validation. L'écran donne la moyenne sur la période, en tout et par sorte, et par lot.
 - **Temps hors outil** (`manual`) : saisi par chacun, de 1 minute à 12 heures, sur l'un des 90 derniers jours, avec un libellé (réunion, essai sur banc), un projet et un lot facultatif. Chacun voit et retire les siennes ; un admin peut retirer celles des autres. Les autres comptes n'en voient que le total. Il compte dans le temps humain et dans le levier du lot.
 - **Par lot** (RG_26_08, RG_26_10, RG_26_11) : lots de plan des 90 derniers jours ou encore ouverts, 40 au plus, sur toute leur durée et toute l'équipe ; la période de l'écran ne s'y applique pas. Charge estimée : la somme des `estimate_human_h` des tâches (une tâche estimée à 0 h ne compte pas). Levier : charge estimée ÷ temps humain du lot (actif, revue comprise, et hors outil), présenté comme une estimation et non mesuré sous une minute. Temps écoulé : de la première exécution à la dernière fin, ou jusqu'à maintenant si le lot n'est pas fini. Taux de reprise : tâches renvoyées par la revue (relecteur ou humain) ou relancées après un échec, sur les tâches lancées au moins une fois ; une tâche de résolution de conflit n'est pas une reprise.
-- **Nouvelles règles de l'écran Consommation**, numérotées à la suite (à porter dans la spec) : `RG_11_21` temps humain par type (actif dont revue, hors outil) et attente de décision moyenne par sorte ; `RG_11_22` saisie du temps hors outil, la sienne seulement, 1 min à 12 h sur 90 jours ; `RG_11_23` tableau par lot : tâches, charge estimée, temps humain, levier, temps machine et écoulé, reprises, attente de décision ; `RG_11_24` levier présenté comme une estimation, non mesuré sans estimation ou sous une minute de temps humain.
+- **Nouvelles règles de l'écran Consommation**, numérotées à la suite (portées dans la spec le 2026-12-21) : `RG_11_21` temps humain par type (actif dont revue, hors outil) et attente de décision moyenne par sorte ; `RG_11_22` saisie du temps hors outil, la sienne seulement, 1 min à 12 h sur 90 jours ; `RG_11_23` tableau par lot : tâches, charge estimée, temps humain, levier, temps machine et écoulé, reprises, attente de décision ; `RG_11_24` levier présenté comme une estimation, non mesuré sans estimation ou sous une minute de temps humain.
 
 ## Décisions prises pour le journal d'audit
 
