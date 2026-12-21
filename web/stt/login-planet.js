@@ -5,7 +5,11 @@
    - ciel étoilé : couches « skybox » du module cosmos de STT (mêmes tirages d'étoiles, corps noir,
      magnitude apparente), avec bien moins d'étoiles ;
    - rien d'autre du jeu n'est chargé : ni système, ni vaisseau, ni galaxie.
+   - la planète se fait tourner à la souris ou au doigt : glisser sur elle la fait tourner sur son axe
+     (horizontal) et l'incline (vertical, à la souris), avec de l'inertie ; la rotation lente reprend ensuite.
    STTLoginPlanet.mount(élément, options) → Promise<{ dispose, snapshot }> ou null sans WebGL.
+   options.input : élément qui reçoit la souris (défaut : le parent de l'élément, pour passer sous le texte).
+   options.avoid : { top, bottom } : la planète tient entre le bas de `top` et le haut de `bottom` (logo et titre).
    ===================================================================== */
 (function(){
 'use strict';
@@ -158,20 +162,34 @@ async function mount(host, o = {}){
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(R, 32, 24), new THREE.MeshBasicMaterial()); grp.add(mesh);
   const p = { mesh, kind, radius: R, seedNoise: o.planetSeed || 41.7, oceanFrac: kind.ocean, hueShift: o.hue || 0, isHabitable: kind.life, hasAtmosphere: kind.atmo, position: new THREE.Vector3() };
   PL.enhance(p);
-  grp.rotation.set(.18, 0, .41);                                          // inclinaison de l'axe
+  const TILT = .18;                                                       // inclinaison de l'axe vers l'observateur, au repos
+  grp.rotation.set(TILT, 0, .41);
   const sun = new THREE.Color(1, .95, .88), starPos = new THREE.Vector3();
 
   let w = 0, h = 0, raf = 0, alive = true;
+  const disc = { x: 0, y: 0, r: 0 };                                      // la planète à l'écran, en pixels CSS : cadrage et prise à la souris
+  // Bande libre entre le logo et le titre, en pixels de l'élément (mesurée à chaque image : le texte bouge au chargement des polices).
+  function band(){
+    const b = host.getBoundingClientRect(), A = o.avoid || {};
+    const top = A.top ? A.top.getBoundingClientRect().bottom - b.top + 14 : h*.08;
+    const bottom = A.bottom ? A.bottom.getBoundingClientRect().top - b.top - 14 : h*.62;
+    return { top, bottom: Math.max(bottom, top + 120) };
+  }
   function frame(){
-    // cadrage : planète à droite et en bas sur un écran large, centrée et basse sur un écran étroit
-    const a = w/Math.max(1, h), t = Math.tan(cam.fov*Math.PI/360);
-    if(a < 1.15 && h < 560){                                              // bandeau bas et large (téléphone) : planète en haut à droite
-      const D = R*3.1; grp.position.set(D*t*a*.62, D*t*.05, -D);
-    } else {                                                              // panneau haut : planète en bas à droite, le texte reste sur le ciel
-      const D = R*4.6; grp.position.set(D*t*a*1.12, -D*t*.5, -D);
+    // Cadrage en pixels, la planète entière dans la place que le texte laisse libre :
+    // écran étroit (téléphone), en haut à droite, à côté du logo et au-dessus du titre ; sinon au-dessus du titre, à droite.
+    const f = band();
+    if(w < 640){
+      disc.r = Math.min(w*.21, 96); disc.x = w - disc.r - 18; disc.y = Math.min(disc.r + 28, f.bottom - disc.r);
+    } else {
+      disc.r = Math.max(90, Math.min((f.bottom - f.top)/2, w*.27, 300));
+      disc.x = Math.min(w*.64, w - disc.r - 24); disc.y = Math.max(f.top + disc.r, (f.top + f.bottom)/2);
     }
+    const a = w/Math.max(1, h), t = Math.tan(cam.fov*Math.PI/360);
+    const D = R/Math.sin(Math.atan(disc.r/(h/2)*t));                      // distance qui donne ce rayon apparent
+    grp.position.set((disc.x/w*2 - 1)*D*t*a, (1 - disc.y/h*2)*D*t, -D);
     p.position.copy(grp.position);
-    starPos.set(-1.0, .42, .35).normalize().multiplyScalar(1.5e11).add(grp.position);  // soleil en haut à gauche : la face éclairée regarde le texte
+    starPos.set(-.8, .45, .9).normalize().multiplyScalar(1.5e11).add(grp.position);  // soleil en haut à gauche et devant : planète en gibbeuse, côté texte
   }
   function resize(){
     w = host.clientWidth; h = host.clientHeight; if(!w || !h) return;
@@ -181,19 +199,85 @@ async function mount(host, o = {}){
     frame(); draw(performance.now());
   }
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches || o.still;
+  // Rotation : `spin` autour de l'axe de la planète, `tilt` vers l'observateur ; vitesses en radians par milliseconde.
+  const rot = { spin: 2.2, tilt: TILT, vSpin: 0, vTilt: 0, drag: null, idleSince: 0 };
+  const AUTO = .012/1000;                                                 // la rotation lente d'origine, 0,012 rad/s
+  let prev = 0;
+  function step(now){
+    const dt = Math.min(64, prev ? now - prev : 16); prev = now;
+    if(rot.drag) return;
+    if(!still){
+      rot.spin += (rot.vSpin + AUTO)*dt; rot.tilt += rot.vTilt*dt;
+      const f = Math.exp(-dt/420); rot.vSpin *= f; rot.vTilt *= f;        // inertie : la planète ralentit d'elle-même
+    }
+    // l'inclinaison revient doucement au repos quelques secondes après le dernier geste
+    if(now - rot.idleSince > 3500) rot.tilt += (TILT - rot.tilt)*(1 - Math.exp(-dt/1800));
+    rot.tilt = Math.max(-1.1, Math.min(1.3, rot.tilt));
+  }
   function draw(now){
     const T = now/1000;
-    mesh.rotation.y = 2.2 + (still ? 0 : T*.012);
+    frame(); step(now);
+    mesh.rotation.y = rot.spin; grp.rotation.x = rot.tilt;
     skyCam.rotation.set(0, still ? 0 : T*.0012, 0);
     PL.update(p, starPos, sun, T, cam.position, still ? 40 : 40 + T*6);
     renderer.clear(); renderer.render(sky, skyCam); renderer.clearDepth(); renderer.render(scene, cam);
   }
   function loop(now){ if(!alive) return; if(!document.hidden) draw(now); raf = requestAnimationFrame(loop); }
+
+  // ---------- la planète à la souris et au doigt ----------
+  const input = o.input || host.parentElement || host;
+  const local = e => { const b = host.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
+  const onPlanet = q => Math.hypot(q.x - disc.x, q.y - disc.y) <= disc.r*1.04;
+  function down(e){
+    if(e.button !== 0 || !onPlanet(local(e))) return;
+    e.preventDefault();                                                   // pas de sélection du texte voisin
+    const q = local(e);
+    rot.drag = { id: e.pointerId, x: q.x, y: q.y, t: performance.now(), touch: e.pointerType === 'touch' };
+    rot.vSpin = rot.vTilt = 0;
+    try { input.setPointerCapture(e.pointerId); } catch(_){ /* déjà relâché */ }
+    input.style.cursor = 'grabbing';
+  }
+  function move(e){
+    const q = local(e), d = rot.drag;
+    if(!d || d.id !== e.pointerId){ input.style.cursor = onPlanet(q) ? 'grab' : ''; return; }
+    const now = performance.now(), dt = Math.max(1, now - d.t), k = Math.PI/(2*disc.r);  // un diamètre parcouru : un demi-tour
+    const ds = (q.x - d.x)*k, dtl = d.touch ? 0 : (q.y - d.y)*k;          // au doigt, le glissement vertical reste au défilement
+    rot.spin += ds; rot.tilt = Math.max(-1.1, Math.min(1.3, rot.tilt + dtl));
+    rot.vSpin = .7*rot.vSpin + .3*ds/dt; rot.vTilt = .7*rot.vTilt + .3*dtl/dt;
+    d.x = q.x; d.y = q.y; d.t = now;
+    if(still) draw(now);                                                  // sans animation : on redessine au fil du geste
+  }
+  function up(e){
+    const d = rot.drag; if(!d || d.id !== e.pointerId) return;
+    if(performance.now() - d.t > 90) rot.vSpin = rot.vTilt = 0;            // relâchée sans élan
+    if(still) rot.vSpin = rot.vTilt = 0;
+    rot.drag = null; rot.idleSince = performance.now(); prev = 0;
+    input.style.cursor = onPlanet(local(e)) ? 'grab' : '';
+  }
+  function leave(){ if(!rot.drag) input.style.cursor = ''; }
+  input.addEventListener('pointerdown', down);
+  input.addEventListener('pointermove', move);
+  input.addEventListener('pointerup', up);
+  input.addEventListener('pointercancel', up);
+  input.addEventListener('pointerleave', leave);
+  const touchAction = input.style.touchAction;
+  input.style.touchAction = 'pan-y';                                       // au doigt : glisser à l'horizontale tourne la planète, la page défile toujours
+
   const ro = new ResizeObserver(resize); ro.observe(host);
+  for(const el of [o.avoid?.top, o.avoid?.bottom]) if(el) ro.observe(el);
+  document.fonts?.ready.then(() => { if(alive) resize(); });
   resize();
   if(!still) raf = requestAnimationFrame(loop);
   return {
-    dispose(){ alive = false; cancelAnimationFrame(raf); ro.disconnect(); scene.traverse(x => { x.geometry?.dispose(); x.material?.dispose?.(); }); sky.traverse(x => { x.geometry?.dispose(); x.material?.dispose?.(); }); renderer.dispose(); canvas.remove(); },
+    dispose(){
+      alive = false; cancelAnimationFrame(raf); ro.disconnect();
+      input.removeEventListener('pointerdown', down); input.removeEventListener('pointermove', move); input.removeEventListener('pointerup', up);
+      input.removeEventListener('pointercancel', up); input.removeEventListener('pointerleave', leave);
+      input.style.cursor = ''; input.style.touchAction = touchAction;
+      scene.traverse(x => { x.geometry?.dispose(); x.material?.dispose?.(); }); sky.traverse(x => { x.geometry?.dispose(); x.material?.dispose?.(); }); renderer.dispose(); canvas.remove();
+    },
+    /** Pour les tests : la planète à l'écran, en pixels CSS, et sa rotation. */
+    state(){ return { disc: { ...disc }, spin: rot.spin, tilt: rot.tilt, dragging: !!rot.drag }; },
     snapshot(type = 'image/jpeg', q = .9){ draw(performance.now()); return canvas.toDataURL(type, q); }
   };
 }

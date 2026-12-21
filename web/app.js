@@ -1909,20 +1909,22 @@ app.component('login-screen', {
     }
     const sky = ref(null); let planet = null, gone = false;
     onMounted(async () => {
-      try { const pl = await window.STTLoginPlanet?.mount(sky.value, { kind: 'continental', planetSeed: 41.7 }); if (gone) pl?.dispose(); else planet = pl; }
+      const hero = sky.value?.parentElement;
+      try { const pl = await window.STTLoginPlanet?.mount(sky.value, { kind: 'continental', planetSeed: 41.7, avoid: { top: hero?.querySelector('.brand'), bottom: hero?.querySelector('h1') } }); if (gone) pl?.dispose(); else { planet = pl; window.__sttLoginPlanet = pl; } }
       catch (e) { /* sans WebGL : le fond dégradé reste */ }
     });
-    onBeforeUnmount(() => { gone = true; planet?.dispose(); });
+    onBeforeUnmount(() => { gone = true; planet?.dispose(); if (window.__sttLoginPlanet === planet) window.__sttLoginPlanet = null; });
     return { pwa, installApp, sky, store, email, pwd, err, submit, sso, enter, crew, LOGO, SVG, mode, reg, regErr, register, done, ssoRegister, strength, GRADES, SRV, busy, host, setup, setupErr, setupStrength, submitSetup,
       lk, lkStrength, leaveLink, submitLink, me: computed(() => me_()) };
   },
   template: `<div class="login">
   <section class="hero">
-    <div class="hero-sky" ref="sky"><span class="sky-credit">Planète procédurale de STT · McG games</span></div>
+    <div class="hero-sky" ref="sky"></div>
     <div class="brand" style="position:relative"><span v-html="LOGO"></span><div><b>STT Cockpit</b><small>Projet STT</small></div></div>
     <h1>Ton équipe d’agents, pilotée depuis un seul cockpit.</h1>
     <p>Chaque persona a son rôle, son moteur, son effort et sa session. Camille découpe tes demandes ; les runners exécutent sur tes machines.</p>
     <div class="crew"><p-icon v-for="p in crew" :key="p.id" :p="p" :size="40"/></div>
+    <span class="sky-credit">Planète procédurale de STT · McG games · fais-la tourner en la faisant glisser</span>
   </section>
   <section class="login-panel">
     <form v-if="mode==='login'" class="form" @submit.prevent="submit" novalidate>
