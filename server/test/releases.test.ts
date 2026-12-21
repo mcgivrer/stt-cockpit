@@ -233,4 +233,25 @@ describe('lot S5 : releases des runners', () => {
     assert.deepEqual([mf.online, mf.protocol, mf.update], [true, 2, null]);
     assert.match((await api(`/api/v1/machines/${F}/update`, { token: tok, body: {} })).json.message, /protocole 2/);
   });
+
+  it('RG_15_05, RG_15_19, RG_15_22 : publications, promotion, retrait, politique et canaux inscrits au journal d’audit', async () => {
+    const all = (await api('/api/v1/audit?action=release.&limit=200', { token: tok })).json.entries as any[];
+    const of = (action: string) => all.filter((e) => e.action === action);
+    assert.deepEqual(of('release.publiee').map((e) => e.target_id).reverse().slice(-2), ['0.6.0-rc.1', '0.6.0']);
+    // Promotion : le canal stable passe de 0.5.0 à 0.6.0, l'échec (rc) n'est pas inscrit.
+    assert.equal(of('release.promue').length, 1);
+    assert.deepEqual([of('release.promue')[0].before?.stable, of('release.promue')[0].after?.stable], ['0.5.0', '0.6.0']);
+    const yank = of('release.retiree');
+    assert.equal(yank.length, 1, 'le retrait refusé (no_previous) n’est pas inscrit');
+    assert.deepEqual([yank[0].target_id, yank[0].before.stable, yank[0].after.stable], ['0.6.0', '0.6.0', '0.5.0']);
+    const pol = of('release.politique');
+    assert.ok(pol.some((e) => e.before?.window === 'immediat' && e.after?.window === 'creuses'));
+    assert.ok(!pol.some((e) => e.after?.window === 'jamais'), 'une politique refusée (400) n’est pas inscrite');
+    assert.equal(of('release.deploiement')[0].note, 'proposée à 1 machine');
+    // RG_15_22 : canal et épinglage d'une machine, avant et après.
+    const canal = (await api('/api/v1/audit?action=machine.canal', { token: tok })).json.entries as any[];
+    assert.ok(canal.some((e) => e.target_id === B && e.before.channel === 'stable' && e.after.channel === 'canary'));
+    assert.ok(canal.some((e) => e.before.pinned_version === null && e.after.pinned_version === '0.6.0-rc.1'));
+    assert.equal(canal.filter((e) => e.after?.pinned_version === '9.9.9').length, 0);
+  });
 });

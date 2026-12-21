@@ -21,6 +21,28 @@ REST sous `/api/v1`, JSON, jeton `Authorization: Bearer stts_…` obtenu par `PO
 | GET · POST | `/links/:token` | public | ce qu'ouvre un lien (`kind` : `invitation` ou `reinit`, `email`, `role`, `name`, `expires_at`) ; son usage : invitation `{name, password}` → compte créé et session ouverte (`token`, `user`) ; réinitialisation `{password}` → nouveau mot de passe, toutes les sessions du compte fermées. 404 lien inconnu, 410 `used_link` ou `expired_link` |
 | GET | `/users/directory` | superviseur, admin | annuaire des comptes actifs (`id`, `name`, `role`, sans e-mail) : pour choisir les membres et le superviseur d'un projet |
 
+## Journal d'audit (RG_28_10)
+
+| Méthode | Chemin | Droits | Usage |
+|---|---|---|---|
+| GET | `/audit?action=&actor=&q=&before=&limit=` | admin | entrées les plus récentes d'abord, 50 par page (`limit` : 200 au plus) ; `next` : l'`id` à passer en `before` pour la page suivante, `null` à la fin. Filtres : `action` exacte (`compte.modifie`) ou famille terminée par un point (`persona.`), `actor` (id du compte), `q` (texte cherché dans l'auteur, la cible, la note et les valeurs). `actors` : les auteurs présents au journal, pour le filtre de l'écran |
+
+Une entrée : `id`, `at`, `actor_id`, `actor_name` (le nom au moment de l'action ; `null` pour un lien d'invitation ou de réinitialisation utilisé sans compte connecté, sauf quand le compte est connu), `action`, `target_kind`, `target_id`, `target_label`, `before`, `after` (les seuls champs qui changent ; l'état entier pour une création ou une suppression), `note`, `ip`. Seules les actions réussies (2xx) sont inscrites. Jamais de mot de passe, de jeton, de lien d'accès, de code d'enrôlement ni de condensat ; un texte de plus de 160 caractères (consignes d'une persona) n'y laisse que sa longueur ; les comptes y figurent par leur nom.
+
+| Famille | Actions |
+|---|---|
+| `compte.` | `premier_admin`, `cree`, `modifie` (rôle, état ; RG_16_04), `sessions_fermees`, `lien_reinit`, `mdp_reinitialise`, `mdp_change` |
+| `profil.` | `modifie` (RG_17_21) |
+| `invitation.` | `creee` (RG_16_02), `renouvelee`, `revoquee`, `acceptee` |
+| `persona.`, `personas.` | `persona.creee`, `persona.modifiee` (RG_13_30), `persona.archivee` (RG_12_28), `persona.restauree` ; `personas.exportees` (RG_12_08), `personas.importees` (import appliqué, pas l'aperçu), `personas.par_defaut` (RG_12_04) |
+| `projet.` | `cree`, `modifie` (équipe comprise, RG_04_13), `archive`, `restaure` (RG_03_21), `supprime` (RG_03_23, avec l'état du projet) |
+| `tache.` | `fusionnee` : branche fusionnée par le runner (RG_05_14), au nom de qui a lancé la fusion, ou sans auteur pour une fusion d'office |
+| `machine.` | `code_enrolement` (jamais le code), `modifiee`, `revoquee`, `canal` (canal, épinglage ; RG_15_22), `mise_a_jour`, `retour_arriere` |
+| `release.` | `publiee`, `promue` (RG_15_05), `retiree` (RG_15_19), `politique`, `deploiement` |
+| `reglages.` | `modifies` (enrôlement par les utilisateurs) |
+| `fil.` | `consulte` : un admin lit le fil privé d'un autre compte (RG_07_12), au plus une fois par heure et par fil |
+| `consommation.` | `exportee` : « Copier en CSV » de l'écran Consommation (RG_11_03) |
+
 ## Personas et machines
 
 | Méthode | Chemin | Droits | Usage |
@@ -120,6 +142,7 @@ Une branche absente du clone le fait relire une fois (une tâche vient peut-êtr
 |---|---|---|
 | GET, POST | `/threads/:id/messages` | lecture ; envoi (`@nom`, `@nom!effort`, ou `!effort` seul pour les personas visées sans effort propre, retiré du prompt) ; sans mention, la persona du fil répond, ou la cheffe de projet dans la réunion (RG_30_13) ; refusé (409) dans un projet archivé |
 | GET · POST `/runs/:id/cancel` | `/runs/:id` | détail et événements d'une exécution, annulation. En file, `waiting` dit ce qu'elle attend : aucune machine en ligne, aucune qui a le moteur, aucune qui annonce le modèle de la persona, aucune avec git, placement, réservation, machines occupées, ou la machine qui garde sa session |
+| POST | `/usage/export` | `{scope, days, rows}` : l'écran Consommation déclare un « Copier en CSV », inscrit au journal d'audit (RG_11_03) ; la copie se fait dans le navigateur, sur des données déjà affichées |
 | GET | `/usage/board?scope=&days=&tz=` | tableau de bord de l'écran Consommation (lot W8) : `scope` un projet visible ou `all` (les projets visibles ; pour un admin, aussi les fils hors projet), `days` (30 par défaut, 90 au plus), `tz` (décalage du navigateur). Renvoie `projects`, `rows` (par jour local, persona, moteur, machine, compte et projet : `t` tokens, `input`, `cached`, `c` équivalent coût, `priced` exécutions dont le coût est connu, `ms` temps machine, `runs`), `human` (temps humain actif par jour, compte et projet) et `budgets` (budget du jour de chaque persona active, toutes exécutions confondues : `tokens`, `usd`, plafonds, `ratio`). Les autres comptes n'y sont nommés que pour un admin (`user` null, RG_28_04) |
 | POST | `/usage/heartbeat` | battement du temps humain actif (RG_26_05) : `{project_id}` (projet visible, ou null) ; le serveur ajoute le temps écoulé depuis le battement précédent du compte, 15 s au plus, et ignore un battement en double (`counted_ms`) |
 | GET | `/usage?days=` | consommation agrégée (superviseur, admin) |
@@ -157,6 +180,6 @@ Un message de persona peut porter des cartes de décision (bloc ```` ```card ```
 
 ## Événements (`/ws/client?token=…`)
 
-`message.created`, `run.updated`, `run.event`, `machine.updated`, `machine.removed` (`uuid`), `persona.updated`, `project.updated`, `project.deleted`, `sujet.updated`, `plan.updated`, `task.updated`, `card.answered` (`message_id`, `card`, `answer`), `release.updated` (versions, canaux ou politique changés ; admins). Chaque événement ne part qu'aux comptes concernés (propriétaire du fil, membres du projet pour le fil de réunion et le projet, assigné, créateur et superviseur pour un sujet) ; les admins reçoivent tout.
+`message.created`, `run.updated`, `run.event`, `machine.updated`, `machine.removed` (`uuid`), `persona.updated`, `project.updated`, `project.deleted`, `sujet.updated`, `plan.updated`, `task.updated`, `card.answered` (`message_id`, `card`, `answer`), `release.updated` (versions, canaux ou politique changés ; admins), `audit.created` (`entry` : une entrée du journal d'audit ; admins). Chaque événement ne part qu'aux comptes concernés (propriétaire du fil, membres du projet pour le fil de réunion et le projet, assigné, créateur et superviseur pour un sujet) ; les admins reçoivent tout.
 
 `notification.created` (`notification`, `unread`) et `notification.read` (`ids` ou `"all"`, `unread`) ne partent qu'au compte destinataire, admins compris (RG_35_01).

@@ -336,6 +336,24 @@ Retours du DP sur ses premiers essais, et les gains rapides de la liste des poin
 
 - **Vérification** : tests du serveur (routage, délai de connexion, chemin et journal avec le vrai runner), W1 (délai de connexion), W4 (chemins) · décisions [après W9](lots-serveur.md#décisions-prises-après-w9)
 
+### Journal d'audit
+
+Premier lot livré par une pull request. Les admins voient qui a fait quoi, quand, depuis où, et ce qui a changé.
+
+**Scope :**
+- **Inscrit** : comptes et invitations, profil, personas (fiche, archivage, import, export, configuration par défaut), projets et leur équipe, archivage et suppression, fusions, machines (enrôlement, réglages, révocation, canal), releases (publication, promotion, retrait, politique, déploiement), réglages du cockpit, fils privés lus par un admin, export de la consommation.
+- **Jamais** : mot de passe, jeton, lien d'accès, code d'enrôlement ; un long texte n'y laisse que sa longueur.
+- **Écran** : Configuration › Journal d’audit, filtres par famille, auteur et texte, détail avant → après, entrées en direct, copie CSV.
+
+![Journal d'audit : le profil modifié par Ana arrive en direct, avec son ancien et son nouveau nom ; les réglages changés par l'admin, avant → après](avancement/audit-journal.webp)
+
+![Détail replié au-delà de deux champs : la création d'un projet, ses huit champs, dont le superviseur et les membres par leur nom](avancement/audit-detail.webp)
+
+![Téléphone : une carte par entrée, l'auteur en tête, le détail sur toute la largeur](avancement/audit-telephone.webp)
+
+- **Spec Markdown** : [Rôles et droits](spec/comptes-personas-machines.md#rôles-et-droits) (RG_28_10) · [Modèle de données](spec/comptes-personas-machines.md#modèle-de-données-et-api-ajoutés) (`audit_log`)
+- **Vérification** : `server/test/audit.test.ts` (15 tests), fusions et releases inscrites dans leurs tests, `e2e/interface/journal_audit.py` (27 contrôles, deux navigateurs et un téléphone) · décisions [journal d'audit](lots-serveur.md#décisions-prises-pour-le-journal-daudit)
+
 ## Étapes restantes
 
 Toutes les étapes prévues sont faites : chaque écran du prototype travaille sur le serveur. Restent les points ouverts ci-dessous.
@@ -350,7 +368,6 @@ Toutes les étapes prévues sont faites : chaque écran du prototype travaille s
 - **Sécurité des comptes** ([authentification](spec/comptes-personas-machines.md#authentification), [rôles et droits](spec/comptes-personas-machines.md#rôles-et-droits)) :
   - SSO Google et GitHub (RG_29_06 à 09) ;
   - inscriptions libres ;
-  - journal d'audit (RG_28_10), avec les publications, promotions et retours arrière des runners (RG_15_05, RG_15_19, RG_15_22) ;
   - second facteur pour les admins (RG_29_15), prévu pour un lot ultérieur.
 - **Indicateurs restants** : temps humain `review`, `decision_wait` et `manual`, levier par lot (RG_26_10) et taux de reprise (RG_26_11). Les tarifs de `config/pricing.yaml` sont à renseigner pour que l'équivalent coût de Codex, d'Antigravity et des modèles Mistral couverts par l'abonnement soit calculé.
 

@@ -686,3 +686,29 @@ kbd { font: 600 11px/1 var(--mono, ui-monospace, monospace); padding: 3px 6px; b
 @media (max-width: 640px) { .pdir { grid-template-columns: 1fr auto; } .pdir .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
 .pdir .dot.good { background: var(--good); }
 .pdir .path { grid-column: 1 / -1; } }
+
+/* Journal d'audit (RG_28_10) */
+.audit-filters { gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.audit-filters .audit-csv { margin-left: auto; }
+.audit-filters select.input { width: auto; min-height: 36px; font-size: 14px; }
+.audit-q { position: relative; flex: 1 1 240px; max-width: 420px; display: block; }
+.audit-q svg { position: absolute; left: 10px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.audit-q .input { padding-left: 32px; min-height: 36px; font-size: 14px; }
+.audit-t td { vertical-align: top; }
+.audit-t tr.fresh td { animation: audit-fresh 2.4s ease-out; }
+@keyframes audit-fresh { from { background: rgba(76, 201, 240, .14); } to { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .audit-t tr.fresh td { animation: none; background: rgba(76, 201, 240, .06); } }
+.audit-d { min-width: 220px; max-width: 460px; font-size: 13px; }
+.audit-dc { display: grid; gap: 6px; justify-items: start; }
+.audit-diff { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 2px 0 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); width: 100%; }
+.audit-diff dt { color: var(--muted); font-size: 12px; }
+.audit-diff dd { margin: 0; overflow-wrap: anywhere; }
+.audit-diff del { color: var(--bad); text-decoration-thickness: 1px; }
+.audit-diff ins { color: var(--good); text-decoration: none; }
+.audit-more { display: flex; justify-content: center; padding: 12px; border-top: 1px solid var(--border); }
+@media (max-width: 760px) {
+  .audit-d { max-width: none; } .audit-t td.lead { order: -1; } .audit-filters .audit-csv { margin-left: 0; }
+  /* Le détail prend toute la largeur, son libellé au-dessus. */
+  .audit-t td.audit-d { padding-inline-start: 0; }
+  .audit-t td.audit-d::before { float: none; display: block; width: auto; margin: 0 0 4px; }
+}

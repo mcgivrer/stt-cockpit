@@ -241,6 +241,12 @@ describe('lots S2b et S3 : sortie structurée, branches et fusion', () => {
     assert.deepEqual(removed, [t2.workspace.key, t3.wt_key].sort());
     after = await byCode('T2');
     assert.deepEqual([after.status, after.merge_state, after.merged_by], ['terminee', 'fusionnee', uid.sup]);
+    // RG_05_14 : la fusion réussie est inscrite au journal d'audit, au nom de qui l'a lancée.
+    const fusions = (await api('/api/v1/audit?action=tache.fusionnee', { token: tok.admin })).json.entries;
+    const f = fusions.find((e: any) => e.target_id === after.id);
+    assert.ok(f, 'fusion de T2 au journal');
+    assert.equal(f.actor_id, uid.sup);
+    assert.match(f.note, /→ main \(beef\)/);
     const t4 = await runner.start('yann');
     assert.equal(t4.workspace.mode, 'read', 'Yann est en lecture seule : pas de branche');
     assert.equal(t4.workspace.branch, null);

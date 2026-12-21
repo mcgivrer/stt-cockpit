@@ -120,4 +120,4 @@ Le test de bout en bout crée une clé de test, compile deux runners qui l'embar
 - Les binaires macOS et Windows ne sont pas signés par Apple ni Microsoft : Gatekeeper et SmartScreen peuvent bloquer leur première exécution à la main. La mise à jour par le runner n'est pas concernée.
 - La cible `aarch64-pc-windows-msvc` demande clang sur la machine de construction (crate `ring`) : à confirmer au premier passage de la CI.
 - La promotion automatique en stable après 24 h sans erreur (RG_23_03) n'est pas faite : promotion à la main, choix du DP.
-- Le journal d'audit des publications, promotions et retours arrière (RG_15_05, RG_15_19, RG_15_22) viendra avec celui des comptes (RG_28_10).
+- Publications, promotions, retraits, politique, déploiements, canal et épinglage des machines, mises à jour et retours arrière demandés depuis l'écran sont inscrits au journal d'audit (RG_15_05, RG_15_19, RG_15_22 ; [API](api.md#journal-daudit-rg_28_10)). Une mise à jour faite d'office par la politique ne l'est pas : c'est le cockpit qui agit, pas un compte.
