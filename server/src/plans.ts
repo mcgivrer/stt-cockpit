@@ -43,7 +43,19 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
   echec: 'en échec',
   annulee: 'annulée',
 };
-const MOVE_LABEL: Record<string, string> = { 'en-cours': 'En cours', 'a-faire': 'À faire', annulee: 'Annulée', terminee: 'Terminée', 'en-revue': 'En revue' };
+const MOVE_LABEL: Record<string, string> = { 'en-cours': 'En cours', 'a-faire': 'À faire', annulee: 'Annulée', terminee: 'Terminée', 'en-revue': 'En revue', fusionnee: 'Fusionnée' };
+/** Où en est la branche d'une tâche en revue, pour la cheffe de projet. */
+const MERGE_LABEL: Record<MergeState, string> = {
+  ouverte: 'revue de la persona relectrice attendue',
+  'revue-approuvee': 'revue approuvée par la persona relectrice, fusion possible',
+  'revue-validee': 'revue validée par un humain, fusion possible',
+  'a-fusionner': 'fusion demandée',
+  'en-cours': 'fusion en cours',
+  fusionnee: 'fusionnée',
+  conflit: 'fusion en conflit, résolution en cours',
+  'tests-ko': 'vérification du dépôt en échec, résolution en cours',
+  erreur: 'fusion impossible, le superviseur doit intervenir',
+};
 /** Déplacements au plus par réponse de la cheffe de projet. */
 const MAX_MOVES = 20;
 
@@ -149,6 +161,8 @@ export interface TaskRow {
   review_asked_at: number | null;
   /** Remise au backlog : la tâche ne part pas d'elle-même, même quand le lancement du projet est automatique. */
   held: boolean;
+  /** Fusion demandée par la cheffe de projet (sa persona), sans validation humaine. */
+  merged_by_persona: string | null;
 }
 
 export type TaskView = TaskRow & { usage: { runs: number; tokens: number; machine_ms: number; cost_usd: number }; run_machine: string | null };
@@ -263,7 +277,7 @@ export class Work {
             required: ['task', 'to', 'reason'],
             properties: {
               task: { type: 'string', description: 'Lot et tâche, par exemple « L1/T3 ».' },
-              to: { type: 'string', enum: ['en-cours', 'a-faire', 'annulee'] },
+              to: { type: 'string', enum: ['en-cours', 'a-faire', 'annulee', 'fusionnee'] },
               reason: { type: 'string' },
             },
           },
@@ -431,7 +445,14 @@ export class Work {
         .filter((t) => t.status !== 'terminee' && t.status !== 'annulee')
         .map((t) => {
           const waits = t.deps.map((d) => this.task(d)).filter((d): d is TaskRow => !!d && !this.depOk(t, d));
-          const why = [t.held ? 'au backlog' : '', waits.length ? `attend ${waits.map((d) => d.code).join(', ')}` : ''].filter(Boolean).join(', ');
+          const why = [
+            t.held ? 'au backlog' : '',
+            waits.length ? `attend ${waits.map((d) => d.code).join(', ')}` : '',
+            t.status === 'en-revue' && t.merge_state ? MERGE_LABEL[t.merge_state] : '',
+            t.branch && t.commits ? `branche ${t.branch}, ${t.commits} commit${t.commits > 1 ? 's' : ''}` : '',
+          ]
+            .filter(Boolean)
+            .join(', ');
           return `  - ${l.code}/${t.code} ${t.title} (${t.assignee}) : ${STATUS_LABEL[t.status]}${why ? ` (${why})` : ''}`;
         });
       return [`- ${l.code} ${l.title} : ${done}/${ts.length} tâches terminées`, ...open].join('\n');
@@ -446,8 +467,10 @@ export class Work {
         ? 'Lancement des tâches : piloté. Aucune tâche ne part d’elle-même : c’est toi qui lances celles qui peuvent partir (dépendances terminées), une seule à la fois par persona ; les humains peuvent aussi en lancer.'
         : 'Lancement des tâches : automatique. Une tâche part dès que ses dépendances sont terminées et que sa persona est libre ; tu peux en remettre au backlog, en relancer une, ou en annuler.',
       'Pour déplacer des tâches dans le kanban, donne la liste `moves` : dans ta sortie structurée si ton outil t’en impose une, sinon dans un bloc ```json {"moves": [...]} à la fin de ta réponse. ' +
-        'Chaque déplacement : {"task": "L1/T3", "to": "en-cours" | "a-faire" | "annulee", "reason": "pourquoi"}. « en-cours » lance la tâche si ses dépendances sont terminées ; ' +
-        '« a-faire » la remet au backlog, en arrêtant son exécution si elle tourne ; « annulee » l’annule. Le serveur refuse ce qui n’est pas permis et te le dit dans le fil. Sans déplacement, `moves` vaut null.',
+        'Chaque déplacement : {"task": "L1/T3", "to": "en-cours" | "a-faire" | "annulee" | "fusionnee", "reason": "pourquoi"}. « en-cours » lance la tâche si ses dépendances sont terminées ; ' +
+        '« a-faire » la remet au backlog, en arrêtant son exécution si elle tourne ; « annulee » l’annule ; « fusionnee » fait fusionner dans la branche principale la branche d’une tâche en revue ' +
+        'que sa persona relectrice a approuvée : le cockpit la fusionne après la vérification du dépôt, tu ne pousses jamais toi-même. Le serveur refuse ce qui n’est pas permis et te le dit dans le fil. Sans déplacement, `moves` vaut null.',
+      'Dans ta copie du dépôt, git se lit (status, log, diff, show, branch -a) : les branches des tâches sont sur origin, par exemple `git log origin/main..origin/<branche>`.',
     ].join('\n');
   }
 
@@ -1165,7 +1188,9 @@ export class Work {
     const p = this.projects.writable(t.project_id, u);
     if (!this.projects.canManage(p, u)) throw new Problem(403, 'forbidden', 'Seuls le superviseur du projet ou un admin fusionnent.');
     if (!t.branch || !t.commits) throw new Problem(409, 'state', 'Cette tâche n’a pas de branche à fusionner.');
-    if (t.status !== 'en-revue' || !t.merge_state || ['a-fusionner', 'en-cours', 'fusionnee'].includes(t.merge_state)) {
+    // Une tâche close à la main sans fusion garde sa branche : elle se fusionne encore depuis sa fiche.
+    const closed = t.status === 'terminee' && !['a-fusionner', 'en-cours', 'fusionnee'].includes(t.merge_state ?? '');
+    if (!closed && (t.status !== 'en-revue' || !t.merge_state || ['a-fusionner', 'en-cours', 'fusionnee'].includes(t.merge_state))) {
       throw new Problem(409, 'state', 'Cette tâche n’attend pas de fusion.');
     }
     const after = this.setTask(t.id, { merge_state: 'a-fusionner', merge_note: null, merged_by: u.id, review_ok_by: t.review_ok_by ?? u.id });
@@ -1227,13 +1252,15 @@ export class Work {
     const p = this.projects.get(t.project_id);
     if (msg.status === 'merged') {
       const who = t.merged_by ? this.userPerson(t.merged_by)?.name : null;
+      const lead = !who && t.merged_by_persona ? (this.personas.get(t.merged_by_persona)?.name ?? t.merged_by_persona) : null;
+      const how = who ? ` par ${who}` : lead ? ` à la demande de ${lead} (cheffe de projet), après la revue approuvée` : ' d’office (pas de relecteur)';
       const after = this.setTask(t.id, { status: 'terminee', merge_state: 'fusionnee', merged_at: now(), merge_note: msg.head, ended_at: t.ended_at ?? now() });
-      this.note(after, `Branche ${t.branch} fusionnée dans ${p?.main_branch ?? 'la branche principale'}${who ? ` par ${who}` : ' d’office (pas de relecteur)'}.`);
+      this.note(after, `Branche ${t.branch} fusionnée dans ${p?.main_branch ?? 'la branche principale'}${how}.`);
       this.audit?.record({
         actor: t.merged_by ? { id: t.merged_by, name: who ?? t.merged_by } : null,
         action: 'tache.fusionnee',
         target: { kind: 'tache', id: t.id, label: `${t.code} · ${t.title}` },
-        note: `${t.branch} → ${p?.main_branch ?? 'branche principale'} (${String(msg.head ?? '').slice(0, 12)})${t.merged_by ? '' : ', d’office : pas de relecteur'} · projet ${t.project_id}`,
+        note: `${t.branch} → ${p?.main_branch ?? 'branche principale'} (${String(msg.head ?? '').slice(0, 12)})${who ? '' : lead ? `, demandée par ${lead} (cheffe de projet)` : ', d’office : pas de relecteur'} · projet ${t.project_id}`,
       });
       this.cleanWorktrees(after);
       if (p) void this.repos?.refresh(p).catch(() => undefined);
@@ -1461,17 +1488,38 @@ export class Work {
         lines.push(`- ${ref || '(sans référence)'} → ${label} : refusé, tâche introuvable dans les lots du projet.`);
         continue;
       }
-      if (!['en-cours', 'a-faire', 'annulee'].includes(to)) {
-        lines.push(`- ${ref} → ${label} : refusé, seuls « en-cours », « a-faire » et « annulee » sont permis.`);
+      if (!['en-cours', 'a-faire', 'annulee', 'fusionnee'].includes(to)) {
+        lines.push(`- ${ref} → ${label} : refusé, seuls « en-cours », « a-faire », « annulee » et « fusionnee » sont permis.`);
         continue;
       }
       try {
-        lines.push(`- ${ref} → ${label} : ${this.moveTask(t, p, to).note}`);
+        lines.push(`- ${ref} → ${label} : ${to === 'fusionnee' ? this.leadMerge(t, persona) : this.moveTask(t, p, to).note}`);
       } catch (e) {
         lines.push(`- ${ref} → ${label} : refusé, ${e instanceof Error ? e.message : String(e)}`);
       }
     }
     this.runs.addMessage({ thread_id: thread.id, from_kind: 'system', from_id: null, run_id: run.id, text: `Déplacements demandés par ${persona.name} :\n${lines.join('\n')}` });
+  }
+
+  /**
+   * La cheffe de projet fait fusionner la branche d'une tâche en revue que sa persona relectrice a approuvée (ou qu'un
+   * humain a validée) : même chemin que la fusion humaine, vérification du dépôt comprise ; elle ne pousse jamais elle-même.
+   */
+  private leadMerge(t: TaskRow, lead: Persona): string {
+    if (t.merge_state === 'fusionnee') return 'déjà fusionnée.';
+    if (!t.branch || !t.commits) throw new Problem(409, 'state', `${t.code} n’a pas de branche à fusionner.`);
+    if (t.status !== 'en-revue' || !['revue-approuvee', 'revue-validee'].includes(t.merge_state ?? '')) {
+      throw new Problem(
+        409,
+        'state',
+        t.status === 'en-revue' && t.merge_state ? `${t.code} : ${MERGE_LABEL[t.merge_state]}.` : `${t.code} n’est pas en revue : seule une branche relue et approuvée se fusionne.`,
+      );
+    }
+    // L'attente d'une décision humaine s'arrête : la cheffe de projet a tranché à sa place.
+    const after = this.setTask(t.id, { merge_state: 'a-fusionner', merge_note: null, merged_by_persona: lead.id, review_asked_at: null });
+    this.note(after, `Fusion de ${t.branch} demandée par ${lead.name}, après la revue approuvée.`);
+    this.requestMerge(after);
+    return `fusion de ${t.branch} demandée, après la vérification du dépôt.`;
   }
 
   /** « L1/T3 », ou « T3 » quand un seul lot ouvert du projet a cette tâche. */

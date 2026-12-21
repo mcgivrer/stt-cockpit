@@ -434,6 +434,13 @@ Les tâches se déplacent d'une colonne à l'autre, à la souris, et la cheffe d
 
 - **Vérification** : `server/test/kanban.test.ts` (4 tests : refus avec la raison, backlog, lancement piloté, persona occupée), `e2e/interface/kanban_glisser.py` (25 contrôles) · décisions [kanban piloté](lots-serveur.md#décisions-prises-pour-le-kanban-piloté)
 
+### Git de la cheffe de projet et fusions
+
+- **Git en lecture** pour la cheffe de projet et les relecteurs sous Claude Code : `status`, `log`, `diff`, `show`, branches.
+- **La cheffe de projet fait fusionner** une branche relue et approuvée, par le cockpit et après la vérification du dépôt. Sans approbation, c'est refusé avec la raison.
+- **Clore sans fusionner** est dit dans la confirmation. Les tâches terminées dont la branche attend portent le badge « non fusionnée » et se fusionnent depuis leur fiche.
+- **Vérification** : `server/test/cp-fusion.test.ts` (2 tests), test de l'adaptateur Claude, `e2e/interface/fusion_cp.py` (11 contrôles) · décisions [git et fusions](lots-serveur.md#décisions-prises-pour-le-git-de-la-cheffe-de-projet-et-les-fusions)
+
 ## Étapes restantes
 
 Toutes les étapes prévues sont faites : chaque écran du prototype travaille sur le serveur. Restent les points ouverts ci-dessous.

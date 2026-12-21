@@ -52,6 +52,24 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 - **Dépôts locaux** : `STT_ALLOW_FILE_REPOS=1` accepte `file:///…` pour les tests et le poste unique (serveur embarqué, lot D).
 - **Protocole v2** : un runner v1 est refusé avec la consigne de se mettre à jour.
 
+## Décisions prises pour le git de la cheffe de projet et les fusions
+
+- **Constat** :
+  - Claude Code en lecture seule tourne en mode `dontAsk`, qui refuse toute commande shell non pré-autorisée. Le banc de contrat du 18 décembre l'avait vu : « le modèle a tenté Bash et le mode dontAsk l'a refusé ». La cheffe de projet et les relecteurs ne pouvaient donc pas lancer git du tout. Leur copie du dépôt est un worktree dont le dépôt vit hors de leur dossier : les commandes git n'y sont pas tenues pour sûres d'office.
+  - « Clore à la main », donc aussi glisser une tâche vers « Terminé », passe la tâche Terminée sans fusionner sa branche, et la carte ne le montrait pas.
+- **Git en lecture** pour les personas en lecture seule sous Claude Code : `--allowedTools` avec `git status`, `log`, `diff`, `show`, `ls-files`, `blame`, `rev-parse`, `rev-list`, `merge-base`, `shortlog`, `branch -a`, `branch -r`, `branch --list`, `worktree list`.
+  - Aucune écriture : ni `commit`, ni `merge`, ni `push`, ni `checkout`. `log` et `diff` acceptent `--output`, qui écrirait un fichier dans la copie de lecture, sans toucher au dépôt.
+  - Codex en lecture seule lisait déjà git (bac à sable en lecture). Vibe en lecture seule n'a pas d'outil shell : pas de git.
+- **La cheffe de projet fait fusionner** (`moves`, `to: "fusionnee"`) la branche d'une tâche en revue que sa persona relectrice a approuvée, ou qu'un humain a validée.
+  - La fusion suit le même chemin qu'une fusion humaine : le runner, la vérification du dépôt, une tâche de résolution en cas de conflit. Elle ne pousse jamais elle-même.
+  - Avant l'approbation de la revue, c'est refusé avec la raison.
+  - Le fil, la notification et le journal d'audit disent « à la demande de Camille (cheffe de projet), après la revue approuvée » (colonne `merged_by_persona`, migration 20).
+  - Son contexte montre, pour chaque tâche en revue, où en est la fusion, et la branche avec ses commits.
+- **Clore sans fusionner** reste possible.
+  - La confirmation le dit (« Sa branche … ne sera pas fusionnée ») et le bouton devient « Clore sans fusionner ».
+  - Une tâche terminée dont la branche a des commits non fusionnés porte le badge « non fusionnée ». Sa fiche propose « Fusionner » au superviseur et aux admins (`POST /tasks/:id/merge`, désormais aussi pour une tâche terminée).
+- **À faire sur une machine qui a Claude Code** : repasser le banc (`stt-runner contract --provider claude`), puisque l'adaptateur change.
+
 ## Décisions prises pour le kanban piloté
 
 - **Numéro de tâche** : chaque carte affiche « lot/tâche » (`L1/T3`), et la fiche le met dans son titre. C'est aussi la référence qu'utilise la cheffe de projet. Dans le prototype hors serveur, les tâches d'un plan sont numérotées `P1/T1`, les autres par leur identifiant.

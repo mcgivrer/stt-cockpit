@@ -458,6 +458,10 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE projects ADD COLUMN launch_mode TEXT NOT NULL DEFAULT 'auto';
   ALTER TABLE tasks ADD COLUMN held INTEGER NOT NULL DEFAULT 0;
   `,
+  // 20 : fusion demandée par la cheffe de projet (sa persona), après la revue approuvée de la persona relectrice.
+  `
+  ALTER TABLE tasks ADD COLUMN merged_by_persona TEXT;
+  `,
 ];
 
 export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {

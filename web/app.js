@@ -4345,7 +4345,13 @@ app.component('tasks-view', {
         return;
       }
       if (a === 'cancel') dialog.value = { title: 'Annuler la tâche', text: `« ${t.titre} » passe en Annulée. Une exécution en cours est arrêtée proprement.`, ok: 'Annuler la tâche', danger: true, run: () => call('cancel', {}, 'Tâche annulée.') };
-      if (a === 'close') dialog.value = { title: 'Clore la tâche à la main', text: `« ${t.titre} » passe en Terminée sans nouvelle exécution, par exemple après une vérification hors du cockpit.`, ok: 'Clore la tâche', run: () => call('close', {}, 'Tâche close.') };
+      if (a === 'close') {
+        const s = w.srv, open = s.branch && s.commits && s.merge_state !== 'fusionnee';
+        dialog.value = { title: 'Clore la tâche à la main', danger: !!open,
+          text: `« ${t.titre} » passe en Terminée sans nouvelle exécution, par exemple après une vérification hors du cockpit.`
+            + (open ? ` Sa branche ${s.branch} (${s.commits} commit${s.commits > 1 ? 's' : ''}) ne sera pas fusionnée dans ${prOf(w)?.branch || 'la branche principale'} : tu pourras la fusionner plus tard depuis la fiche.` : ''),
+          ok: open ? 'Clore sans fusionner' : 'Clore la tâche', run: () => call('close', {}, open ? 'Tâche close, branche non fusionnée.' : 'Tâche close.') };
+      }
     }
     function exploreBranch(w) {
       const b = br(w); if (!b) return;
@@ -4371,6 +4377,8 @@ app.component('tasks-view', {
     const pilote = computed(() => store.projects.find(x => x.id === projId.value)?.launch === 'pilote');
     // Fiche : lancer une tâche du backlog, ou l'y remettre (mêmes gestes que le glisser-déposer).
     const canLaunch = w => !!w.srv && canAct(w) && w.srv.origin === 'plan' && w.srv.status === 'a-faire';
+    // Tâche close à la main sans fusion : sa branche attend encore (badge « non fusionnée », « Fusionner » dans la fiche).
+    const unmerged = w => !!w.srv && w.srv.status === 'terminee' && !!w.srv.branch && w.srv.commits > 0 && !['fusionnee', 'a-fusionner', 'en-cours'].includes(w.srv.merge_state);
     const canBacklog = w => !!w.srv && canAct(w) && w.srv.origin === 'plan' && (w.srv.status === 'prete' || w.srv.status === 'en-cours' || (w.srv.status === 'a-faire' && !w.srv.held && !pilote.value));
     /** Colonnes où la tâche peut être déposée, selon son statut et les droits du compte ; « En revue » n'en fait jamais partie. */
     function targets(w) {
@@ -4460,7 +4468,7 @@ app.component('tasks-view', {
     const running = w => (w.srv ? (w.srv.status === 'en-cours' && w.srv.started_at ? { start: w.srv.started_at } : null) : w.t.status === 'en-cours' && runs[w.t.persona]);
     const fmtDate = t => new Date(t).toLocaleString(LOCALE[me.value.prefs.lang] || 'fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     const toLead = () => { store.ui.thread[store.session] = threadKey(store.session, lead()?.id || 'camille'); };
-    return { SRV, SRV_MERGE, SRV_TASK, diff, rw, retryTo, loadDiff, threadKeyOf, canRetry, canClose, reviewable, depsOf, pilote, canLaunch, canBacklog, targets, drag, dragStart, dragOver, dragLeave, dragEnd, dropOn, colOf,
+    return { SRV, SRV_MERGE, SRV_TASK, diff, rw, retryTo, loadDiff, threadKeyOf, canRetry, canClose, reviewable, depsOf, pilote, canLaunch, canBacklog, unmerged, targets, drag, dragStart, dragOver, dragLeave, dragEnd, dropOn, colOf,
       canMerge: w => { const b = br(w), pr = store.projects.find(x => x.id === (b?.proj || projId.value)); return !!(pr && canManage(pr)); }, projId, projName, br, exploreBranch, WT_STATE, toLead, store, lotF, pF, mine, q, open, dialog, tasks, lots, list, col, lotStats, cur, canCancel, act, running, fmtDate, COLS, ST_LABEL, P, active, teamOf, fmtTok, fmtDur, clock, SVG };
   },
   template: `<div :class="{embedded}">
@@ -4496,7 +4504,7 @@ app.component('tasks-view', {
           <span v-if="running(w)" class="badge good live"><span class="dot"></span>{{ Math.max(0, Math.round((clock - running(w).start)/1000)) }} s</span>
           <span v-else-if="k==='bloque'" class="badge" :class="w.t.status==='echec' ? 'bad' : w.t.status==='bloquee' ? 'warn' : 'off'">{{ ST_LABEL[w.t.status] }}</span>
           <span v-else-if="w.t.wait" class="badge" :class="w.t.wait==='prête' ? 'info' : 'off'">{{ w.t.wait }}</span></span>
-        <span v-if="br(w)" class="tbr" :title="br(w).branch"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg><span class="mono ell">{{ br(w).branch.split('/').slice(2).join('/') || br(w).branch }}</span><span v-if="br(w).merged" class="badge off">fusionnée</span><span v-else-if="br(w).wt && br(w).wt.pr && br(w).wt.state==='revue'" class="badge warn">PR #{{ br(w).wt.pr }}</span><span v-else-if="br(w).ms" class="badge" :class="SRV_MERGE[br(w).ms][1]">{{ SRV_MERGE[br(w).ms][0] }}</span></span>
+        <span v-if="br(w)" class="tbr" :title="br(w).branch"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg><span class="mono ell">{{ br(w).branch.split('/').slice(2).join('/') || br(w).branch }}</span><span v-if="br(w).merged" class="badge off">fusionnée</span><span v-else-if="br(w).wt && br(w).wt.pr && br(w).wt.state==='revue'" class="badge warn">PR #{{ br(w).wt.pr }}</span><span v-else-if="unmerged(w)" class="badge warn">non fusionnée</span><span v-else-if="br(w).ms" class="badge" :class="SRV_MERGE[br(w).ms][1]">{{ SRV_MERGE[br(w).ms][0] }}</span></span>
         <span class="lot-tag">{{ w.lot }}</span>
       </button>
       <p v-if="!col(k).length" class="empty" style="padding:14px 6px">Aucune tâche.</p>
@@ -4518,7 +4526,7 @@ app.component('tasks-view', {
     <div v-if="cur.srv && br(cur)"><span class="label">Branche et worktree</span>
       <div class="mono ell">{{ br(cur).branch }}</div>
       <div class="help" style="margin:0">{{ br(cur).commits }} commit{{ br(cur).commits > 1 ? 's' : '' }} · {{ br(cur).files.length }} fichier{{ br(cur).files.length > 1 ? 's' : '' }}<template v-if="br(cur).wt.path"> · worktree {{ br(cur).wt.path }}</template><template v-if="br(cur).wt.machine"> sur {{ br(cur).wt.machine }}</template>
-        <template v-if="br(cur).ms"> · <span class="badge" :class="SRV_MERGE[br(cur).ms][1]">{{ SRV_MERGE[br(cur).ms][0] }}</span></template></div>
+        <template v-if="unmerged(cur)"> · <span class="badge warn">non fusionnée</span></template><template v-else-if="br(cur).ms"> · <span class="badge" :class="SRV_MERGE[br(cur).ms][1]">{{ SRV_MERGE[br(cur).ms][0] }}</span></template></div>
       <pre v-if="br(cur).note" class="srv-note">{{ br(cur).note }}</pre>
       <div class="row" style="gap:8px;margin-top:8px"><button v-if="br(cur).commits" class="btn sm" @click="loadDiff(cur)" :aria-expanded="!!(diff && diff.id===cur.id)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg>{{ diff && diff.id===cur.id ? 'Masquer les changements' : 'Voir les changements' }}</button>
         <button v-if="br(cur).commits" class="btn sm ghost" @click="exploreBranch(cur)">Explorer la branche</button></div>
@@ -4553,6 +4561,7 @@ app.component('tasks-view', {
       </template>
       <button v-else-if="cur.srv.status==='en-revue' && cur.srv.merge_state==='revue-validee' && canMerge(cur)" class="btn primary" @click="act(cur, 'merge')">Fusionner</button>
       <button v-else-if="cur.srv.status==='en-revue' && ['conflit','tests-ko','erreur'].includes(cur.srv.merge_state) && canMerge(cur)" class="btn primary" @click="act(cur, 'merge')">Relancer la fusion</button>
+      <button v-else-if="unmerged(cur) && canMerge(cur)" class="btn primary" @click="act(cur, 'merge')">Fusionner</button>
       <button v-if="canClose(cur)" class="btn" @click="act(cur, 'close')">Clore à la main</button>
       <button v-if="!['terminee','annulee'].includes(cur.srv.status) && canCancel(cur)" class="btn danger" @click="act(cur, 'cancel')">Annuler la tâche</button>
     </template>

@@ -9,6 +9,24 @@ use serde_json::json;
 
 pub struct Claude;
 
+/// Commandes git en lecture permises à une persona en lecture seule (règles de permission de Claude Code).
+pub const GIT_READ: [&str; 14] = [
+    "Bash(git status *)",
+    "Bash(git log *)",
+    "Bash(git diff *)",
+    "Bash(git show *)",
+    "Bash(git ls-files *)",
+    "Bash(git blame *)",
+    "Bash(git rev-parse *)",
+    "Bash(git rev-list *)",
+    "Bash(git merge-base *)",
+    "Bash(git shortlog *)",
+    "Bash(git branch -a *)",
+    "Bash(git branch -r *)",
+    "Bash(git branch --list *)",
+    "Bash(git worktree list *)",
+];
+
 impl Adapter for Claude {
     fn provider(&self) -> &'static str {
         "claude"
@@ -68,7 +86,14 @@ impl Adapter for Claude {
             inv.structured = true;
         }
         match req.access.as_str() {
-            "read-only" => a.extend(["--disallowedTools", "Edit,Write,NotebookEdit", "--permission-mode", "dontAsk"].map(String::from)),
+            "read-only" => {
+                // En `dontAsk`, toute commande shell non pré-autorisée est refusée : git en lecture l'est ici, pour que la
+                // persona voie l'état réel des branches et de la branche principale (sa copie est un worktree, dont le
+                // dépôt vit hors de son dossier : les commandes git n'y sont pas tenues pour sûres d'office).
+                a.push("--allowedTools".into());
+                a.extend(GIT_READ.iter().map(|r| r.to_string()));
+                a.extend(["--disallowedTools", "Edit,Write,NotebookEdit", "--permission-mode", "dontAsk"].map(String::from));
+            }
             _ => a.extend(["--permission-mode", "acceptEdits"].map(String::from)),
         }
         // Sans argument de prompt, `claude -p` lit le prompt sur l'entrée standard.
@@ -179,6 +204,20 @@ mod tests {
         assert!(inv.args.windows(2).any(|w| w == ["--resume", "abc"]));
         assert!(!inv.args.contains(&"--append-system-prompt-file".to_string()));
         assert!(inv.args.contains(&"--disallowedTools".to_string()));
+        // Git en lecture : chaque règle est un argument de --allowedTools, avant les autres options.
+        let i = inv.args.iter().position(|a| a == "--allowedTools").expect("--allowedTools");
+        assert_eq!(&inv.args[i + 1..i + 1 + GIT_READ.len()], &GIT_READ.map(String::from)[..]);
+        assert_eq!(inv.args[i + 1 + GIT_READ.len()], "--disallowedTools");
+        assert!(!inv.args.iter().any(|a| a.contains("git push") || a.contains("git commit") || a.contains("git merge ")));
+    }
+
+    #[test]
+    fn writing_personas_get_no_git_rules() {
+        let inv = Claude.build(&test_req("claude"), &test_ctx());
+        assert!(!inv.args.contains(&"--allowedTools".to_string()));
+        for f in inv.temp_files {
+            let _ = std::fs::remove_file(f);
+        }
     }
 
     #[test]
