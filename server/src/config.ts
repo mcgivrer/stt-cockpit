@@ -28,6 +28,10 @@ export interface Config {
   trustProxy: boolean;
   /** RG_29_08 : clé maîtresse du coffre des secrets (STT_MASTER_KEY) ; sinon `master.key` dans le dossier des données. */
   masterKey: string | null;
+  /** Adresse publique du cockpit (STT_PUBLIC_URL), pour l'adresse de retour du SSO ; sinon celle de la requête. */
+  publicUrl: string | null;
+  /** Adresses des fournisseurs SSO (STT_SSO_ENDPOINTS, JSON) : pour les tests, avec un fournisseur simulé. */
+  ssoEndpoints: Record<string, Record<string, unknown>>;
   runnerReleasesUrl: string;
 }
 
@@ -62,6 +66,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     runnerReleasesUrl: env.STT_RUNNER_RELEASES_URL ?? 'https://github.com/mcgivrer/stt-cockpit/releases/download',
     trustProxy: env.STT_TRUST_PROXY === '1',
     masterKey: env.STT_MASTER_KEY || null,
+    publicUrl: env.STT_PUBLIC_URL ? env.STT_PUBLIC_URL.replace(/\/+$/, '') : null,
+    ssoEndpoints: env.STT_SSO_ENDPOINTS ? (JSON.parse(env.STT_SSO_ENDPOINTS) as Record<string, Record<string, unknown>>) : {},
   };
   return { ...cfg, ...overrides };
 }
