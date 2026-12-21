@@ -413,6 +413,27 @@ Les comptes se connectent avec Google ou GitHub, sous le contrôle de l'admin.
 - **Spec HTML** : [Connexion](spec/ecrans/index.html#connexion) · [Utilisateurs et accès](spec/ecrans/index.html#acces)
 - **Vérification** : `server/test/sso.test.ts` (6 tests, fournisseurs Google et GitHub simulés), `e2e/interface/sso.py` (23 contrôles, fournisseur OpenID Connect simulé) · décisions [SSO](lots-serveur.md#décisions-prises-pour-le-sso)
 
+### Kanban piloté
+
+Les tâches se déplacent d'une colonne à l'autre, à la souris, et la cheffe de projet les fait avancer elle-même.
+
+**Scope :**
+- **Numéro** « lot/tâche » sur chaque carte et dans la fiche.
+- **Glisser-déposer** :
+  - « En cours » lance la tâche si ses dépendances sont terminées ;
+  - « À faire » la remet au backlog, en arrêtant proprement son exécution ;
+  - « Bloqué ou annulé » l'annule ;
+  - « Terminé » la clôt à la main ;
+  - « En revue » ne se dépose pas.
+- **Lancement des tâches** réglé par projet : automatique, ou piloté par la cheffe de projet et les humains.
+- **La cheffe de projet** lance, remet au backlog ou annule des tâches par sa réponse ; le bilan est écrit dans le fil.
+
+![Glisser une tâche : colonnes permises en pointillé, « En revue » estompée](avancement/kanban-glisser.webp)
+
+![Lancement piloté : la cheffe de projet a lancé L2/A, L2/B attend](avancement/kanban-pilote.webp)
+
+- **Vérification** : `server/test/kanban.test.ts` (4 tests : refus avec la raison, backlog, lancement piloté, persona occupée), `e2e/interface/kanban_glisser.py` (25 contrôles) · décisions [kanban piloté](lots-serveur.md#décisions-prises-pour-le-kanban-piloté)
+
 ## Étapes restantes
 
 Toutes les étapes prévues sont faites : chaque écran du prototype travaille sur le serveur. Restent les points ouverts ci-dessous.

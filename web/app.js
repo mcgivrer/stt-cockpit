@@ -467,7 +467,7 @@ function srvUser(x, i = 0) {
   });
 }
 function srvProject(x) {
-  return { id: x.id, name: x.name, desc: x.description || '', owner: x.supervisor_id, members: x.members || [], personas: x.personas || [], status: x.status, repo: x.repo_url, branch: x.main_branch, created: x.created_at };
+  return { id: x.id, name: x.name, desc: x.description || '', owner: x.supervisor_id, members: x.members || [], personas: x.personas || [], status: x.status, repo: x.repo_url, branch: x.main_branch, launch: x.launch_mode || 'auto', created: x.created_at };
 }
 /** Fiche du serveur (format du pack) à la forme du prototype ; `srv` garde la fiche telle quelle. `fresh` : sans l'objet déjà connu. */
 function srvPersona(x, fresh = false) {
@@ -1001,11 +1001,13 @@ function srvTaskView(x) {
   if (x.ended_at && x.status !== 'en-cours') hist.push({ at: x.ended_at, s: SRV_TASK[x.status] || x.status, by: who });
   if (x.merged_at) hist.push({ at: x.merged_at, s: 'fusionnée', by: x.merged_by ? uName(x.merged_by) : 'Cockpit' });
   const machine = x.run_machine || SRV.runs[x.run_id]?.machine_uuid || (x.status === 'en-cours' ? null : x.wt_machine);
+  const pilote = store.projects.find(p => p.id === x.project_id)?.launch === 'pilote';
   return { id: x.id, lot: SRV.lots[x.lot_id]?.title || 'Lot', uid: x.created_by, srv: x, t: {
-    id: x.id, code: x.code, titre: x.title, brief: x.brief, persona: x.assignee, status: SRV_TASK[x.status] || 'a-faire', effort: x.effort, project: x.project_id,
+    id: x.id, code: x.code, ref: (SRV.lots[x.lot_id]?.code ? SRV.lots[x.lot_id].code + '/' : '') + x.code, held: !!x.held, titre: x.title, brief: x.brief, persona: x.assignee, status: SRV_TASK[x.status] || 'a-faire', effort: x.effort, project: x.project_id,
     est: x.estimate_human_h ? Math.round(x.estimate_human_h * 60) : 0, tokens: x.usage?.tokens || 0, ms: x.usage?.machine_ms || 0, machine: machine ? srvMachineName(machine) : null,
     direct: x.origin === 'direct', history: hist.sort((a, b) => a.at - b.at),
-    wait: x.status === 'prete' ? 'prête' : x.status === 'a-faire' && waiting.length ? 'attend ' + waiting.map(d => d.code).join(', ') : '',
+    wait: x.status === 'prete' ? 'prête' : x.status !== 'a-faire' ? '' : waiting.length ? 'attend ' + waiting.map(d => d.code).join(', ')
+      : x.held ? 'au backlog' : pilote && x.origin === 'plan' ? 'à lancer' : '',
   } };
 }
 function srvBranch(x) {
@@ -3780,7 +3782,7 @@ app.component('project-form', {
   props: { pr: Object }, emits: ['close'],
   setup(props, { emit }) {
     const me = me_(), isNew = !props.pr;
-    const f = reactive(props.pr ? clone(props.pr) : { id: '', name: '', desc: '', repo: '', branch: 'main', owner: me.role === 'superviseur' ? me.id : (store.users.find(u => u.role === 'superviseur' && u.status === 'actif')?.id || me.id), members: [me.id], personas: active().map(p => p.id), status: 'actif' });
+    const f = reactive(props.pr ? clone(props.pr) : { id: '', name: '', desc: '', repo: '', branch: 'main', owner: me.role === 'superviseur' ? me.id : (store.users.find(u => u.role === 'superviseur' && u.status === 'actif')?.id || me.id), members: [me.id], personas: active().map(p => p.id), status: 'actif', launch: 'auto' });
     const err = reactive({}), idTouched = ref(!isNew), busy = ref(false);
     watch(() => f.name, n => { if (!idTouched.value) f.id = slug(n).slice(0, 40); });
     // Mode serveur : les comptes viennent de l'annuaire du serveur (actifs seulement).
@@ -3809,7 +3811,7 @@ app.component('project-form', {
     }
     /** Mode serveur : création ou modification par l'API ; une erreur du serveur va sous le champ qu'elle concerne. */
     async function srvSave(name) {
-      const body = { name, description: f.desc.trim(), repo_url: f.repo.trim(), main_branch: f.branch, members: f.members, personas: f.personas };
+      const body = { name, description: f.desc.trim(), repo_url: f.repo.trim(), main_branch: f.branch, members: f.members, personas: f.personas, launch_mode: f.launch === 'pilote' ? 'pilote' : 'auto' };
       if (me.role === 'admin') body.supervisor_id = f.owner;
       busy.value = true;
       try {
@@ -3844,6 +3846,11 @@ app.component('project-form', {
       <div class="span2"><label class="label" for="pf-desc">Description</label><input id="pf-desc" class="input" :class="{bad: err.desc}" v-model="f.desc" maxlength="200"><div v-if="err.desc" class="err">{{ err.desc }}</div></div>
       <div><label class="label" for="pf-repo">Dépôt git</label><input id="pf-repo" class="input mono" :class="{bad: err.repo}" v-model="f.repo" placeholder="https://git.exemple.fr/equipe/projet.git"><div v-if="err.repo" class="err">{{ err.repo }}</div><div v-else class="help">{{ SRV.on ? 'Tous les livrables y sont stockés. Le serveur du cockpit et les runners doivent pouvoir le cloner, et les runners y pousser.' : 'Tous les livrables y sont stockés : code, docs, maquettes.' }}</div></div>
       <div><label class="label" for="pf-br">Branche principale</label><input id="pf-br" class="input mono" :class="{bad: err.branch}" v-model="f.branch"><div v-if="err.branch" class="err">{{ err.branch }}</div></div>
+      <div v-if="SRV.on" class="span2"><span class="label" id="pf-launch-l">Lancement des tâches</span>
+        <div class="seg" role="radiogroup" aria-labelledby="pf-launch-l">
+          <button type="button" role="radio" :aria-checked="f.launch !== 'pilote'" :class="{on: f.launch !== 'pilote'}" @click="f.launch = 'auto'">Automatique</button>
+          <button type="button" role="radio" :aria-checked="f.launch === 'pilote'" :class="{on: f.launch === 'pilote'}" @click="f.launch = 'pilote'">Piloté</button></div>
+        <div class="help">{{ f.launch === 'pilote' ? 'Aucune tâche ne part d’elle-même : la cheffe de projet lance celles qui peuvent partir, et tu en lances en les glissant vers « En cours ».' : 'Une tâche part dès que ses dépendances sont terminées et que sa persona est libre ; glissée vers « À faire », elle reste au backlog.' }}</div></div>
       <div v-if="SRV.on" class="span2"><span class="label">Dossier du projet sur les machines</span>
         <project-dirs :dirs="dirs" :pid="f.id || '<identifiant>'"/>
         <div class="help">Chaque runner y garde un clone du dépôt et un worktree par tâche : c’est là que les agents travaillent.</div></div>
@@ -4247,9 +4254,9 @@ const colOf = st => (['echec', 'bloquee', 'annule', 'ignoree'].includes(st) ? 'b
 const ST_LABEL = { 'a-faire': 'à faire', 'en-cours': 'en cours', revue: 'en revue', fait: 'terminée', echec: 'échec', bloquee: 'bloquée', annule: 'annulée', ignoree: 'ignorée' };
 function allTasks(proj = curProjId()) {
   if (SRV.on) return Object.values(SRV.tasks).filter(t => t.project_id === proj).map(srvTaskView);
-  const own = store.tasks.filter(t => t.project === proj).map(t => ({ t, id: t.id, lot: t.lot, uid: t.uid }));
+  const own = store.tasks.filter(t => t.project === proj).map(t => ({ t, id: t.id, lot: t.lot, uid: t.uid, ref: t.id.toUpperCase() }));
   const fromPlans = Object.values(store.plans).filter(pl => pl.project === proj && !['propose', 'refuse'].includes(pl.status))
-    .flatMap(pl => pl.tasks.map((t, i) => ({ t, id: pl.id + ':' + i, lot: (pl.sujet ? 'Sujet · ' : 'Plan · ') + pl.objectif.slice(0, 48), uid: pl.uid, plan: pl })));
+    .flatMap((pl, n) => pl.tasks.map((t, i) => ({ t, id: pl.id + ':' + i, lot: (pl.sujet ? 'Sujet · ' : 'Plan · ') + pl.objectif.slice(0, 48), uid: pl.uid, plan: pl, ref: `P${n + 1}/T${i + 1}` })));
   return own.concat(fromPlans);
 }
 function taskBranch(proj, taskId) {
@@ -4323,6 +4330,14 @@ app.component('tasks-view', {
         return;
       }
       if (a === 'merge') return call('merge', {}, 'Fusion demandée : une machine du parc la fait et vérifie le dépôt.');
+      if (a === 'launch' || a === 'backlog') {
+        const go = () => srvTry(() => SRVX.api(`/tasks/${id}/move`, { body: { to: a === 'launch' ? 'en-cours' : 'a-faire' } })).then(r => {
+          if (!r) return; srvPutTask({ ...SRV.tasks[r.task.id], ...r.task }); toast(r.note, 'good');
+        });
+        if (a === 'backlog' && w.srv.status === 'en-cours') dialog.value = { title: 'Remettre au backlog', text: `L’exécution de « ${t.titre} » est arrêtée proprement ; son travail reste sur sa branche, et la tâche attend d’être relancée.`, ok: 'Arrêter et remettre au backlog', run: go };
+        else return go();
+        return;
+      }
       if (a === 'rework') {
         if (!rw.note.trim()) { toast('Dis ce qu’il faut corriger.', 'warn'); return; }
         const r = await call('review', { action: 'rework', note: rw.note }, `Tâche renvoyée à ${P(t.persona)?.prenom || 'son autrice'} avec tes corrections.`);
@@ -4353,6 +4368,71 @@ app.component('tasks-view', {
       onBeforeUnmount(() => humanFocus(null, 'taches'));
     }
     const canCancel = w => (w.srv ? canAct(w) : me.value.role === 'admin' || w.uid === store.session);
+    const pilote = computed(() => store.projects.find(x => x.id === projId.value)?.launch === 'pilote');
+    // Fiche : lancer une tâche du backlog, ou l'y remettre (mêmes gestes que le glisser-déposer).
+    const canLaunch = w => !!w.srv && canAct(w) && w.srv.origin === 'plan' && w.srv.status === 'a-faire';
+    const canBacklog = w => !!w.srv && canAct(w) && w.srv.origin === 'plan' && (w.srv.status === 'prete' || w.srv.status === 'en-cours' || (w.srv.status === 'a-faire' && !w.srv.held && !pilote.value));
+    /** Colonnes où la tâche peut être déposée, selon son statut et les droits du compte ; « En revue » n'en fait jamais partie. */
+    function targets(w) {
+      const out = new Set();
+      if (w.srv) {
+        const s = w.srv.status;
+        if (!canAct(w)) return out;
+        if (w.srv.origin === 'direct') { if (s === 'en-cours') out.add('bloque'); return out; }
+        if (s === 'a-faire' || s === 'prete') { out.add('en-cours'); out.add('bloque'); }
+        if (s === 'en-cours') { out.add('a-faire'); out.add('bloque'); }
+        if (s === 'en-revue') out.add('bloque');
+        if (['echec', 'bloquee', 'annulee'].includes(s)) { out.add('a-faire'); out.add('en-cours'); }
+        if (canClose(w)) out.add('fait');
+      } else {
+        const s = w.t.status, pr = store.projects.find(x => x.id === (w.t.project || w.plan?.project || projId.value));
+        if (!canCancel(w)) return out;
+        if (w.t.direct) { if (s === 'en-cours') out.add('bloque'); if (s === 'echec') out.add('en-cours'); return out; }
+        if (s === 'a-faire') { out.add('en-cours'); out.add('bloque'); }
+        if (s === 'en-cours') { out.add('a-faire'); out.add('bloque'); }
+        if (s === 'revue') out.add('bloque');
+        if (['echec', 'annule', 'ignoree', 'bloquee'].includes(s)) { out.add('a-faire'); out.add('en-cours'); }
+        if (s !== 'fait' && s !== 'en-cours' && pr && canManage(pr)) out.add('fait');
+      }
+      out.delete(colOf(w.srv ? SRV_TASK[w.srv.status] : w.t.status));
+      return out;
+    }
+    const drag = reactive({ w: null, over: '' });
+    function dragStart(e, w) {
+      drag.w = w; drag.over = '';
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', w.t.ref || w.ref || w.id);
+    }
+    function dragOver(e, k) {
+      if (!drag.w) return;
+      drag.over = k;
+      if (targets(drag.w).has(k)) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }
+    }
+    // Quitter une carte ou l'en-tête de la colonne n'est pas quitter la colonne.
+    function dragLeave(e, k) { if (drag.over === k && !e.currentTarget.contains(e.relatedTarget)) drag.over = ''; }
+    function dragEnd() { drag.w = null; drag.over = ''; }
+    const COL_TO = { 'en-cours': 'en-cours', 'a-faire': 'a-faire', bloque: 'annulee', fait: 'terminee' };
+    function dropOn(k) {
+      const w = drag.w; dragEnd();
+      if (!w || colOf(w.srv ? SRV_TASK[w.srv.status] : w.t.status) === k) return;
+      if (!targets(w).has(k)) {
+        toast(k === 'revue' ? 'Une tâche passe en revue à la fin de son exécution : elle ne s’y dépose pas.'
+          : !(w.srv ? canAct(w) : canCancel(w)) ? 'Seuls le superviseur du projet, un admin ou la personne qui a lancé la tâche la déplacent.'
+          : k === 'fait' ? 'Seuls le superviseur du projet ou un admin clôturent une tâche à la main, et jamais pendant son exécution.'
+          : 'Cette tâche ne peut pas aller dans cette colonne.', 'warn');
+        return;
+      }
+      const to = COL_TO[k];
+      if (w.srv) {
+        if (to === 'annulee') return act(w, 'cancel');
+        if (to === 'terminee') return act(w, 'close');
+        return act(w, to === 'en-cours' ? 'launch' : 'backlog');
+      }
+      if (to === 'annulee') return act(w, 'cancel');
+      if (to === 'terminee') return act(w, 'close');
+      if (to === 'en-cours') return act(w, ['echec', 'annule', 'ignoree', 'bloquee'].includes(w.t.status) ? 'retry' : 'start');
+      return act(w, 'backlog');
+    }
     function act(w, a) {
       if (w.srv) return srvAct(w, a);
       const t = w.t, by = me.value.first || me.value.name;
@@ -4366,6 +4446,13 @@ app.component('tasks-view', {
       }
       else if (a === 'rework') { t.status = 'a-faire'; logT(t, 'a-faire', by); toast('Tâche renvoyée en reprise.'); }
       else if (a === 'stop') { runs[t.persona]?.ctrl?.abort(); }
+      else if (a === 'backlog') {
+        if (t.status === 'en-cours') dialog.value = { title: 'Remettre au backlog', text: `L’exécution de « ${t.titre} » est arrêtée ; la tâche attend d’être relancée.`, ok: 'Arrêter et remettre au backlog',
+          run: () => { runs[t.persona]?.ctrl?.abort(); t.status = 'a-faire'; logT(t, 'a-faire', by + ' · backlog'); } };
+        else { t.status = 'a-faire'; logT(t, 'a-faire', by + ' · backlog'); toast('Tâche remise au backlog.'); }
+      }
+      else if (a === 'close') dialog.value = { title: 'Clore la tâche à la main', text: `« ${t.titre} » passe en Terminée sans nouvelle exécution, par exemple après une vérification hors du cockpit.`, ok: 'Clore la tâche',
+        run: () => { t.status = 'fait'; logT(t, 'fait', by + ' · close à la main'); toast('Tâche close.', 'good'); } };
       else if (a === 'cancel') dialog.value = { title: 'Annuler la tâche', text: `« ${t.titre} » passe en Annulée. Une exécution en cours est arrêtée proprement.`, ok: 'Annuler la tâche', danger: true,
         run: () => { if (t.status === 'en-cours') runs[t.persona]?.ctrl?.abort(); t.status = 'annule'; logT(t, 'annule', by); } };
       else if (a === 'thread') { store.ui.thread[store.session] = threadKey(w.uid || store.session, t.persona, t.project || w.plan?.project); location.hash = 'equipe'; }
@@ -4373,7 +4460,7 @@ app.component('tasks-view', {
     const running = w => (w.srv ? (w.srv.status === 'en-cours' && w.srv.started_at ? { start: w.srv.started_at } : null) : w.t.status === 'en-cours' && runs[w.t.persona]);
     const fmtDate = t => new Date(t).toLocaleString(LOCALE[me.value.prefs.lang] || 'fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     const toLead = () => { store.ui.thread[store.session] = threadKey(store.session, lead()?.id || 'camille'); };
-    return { SRV, SRV_MERGE, SRV_TASK, diff, rw, retryTo, loadDiff, threadKeyOf, canRetry, canClose, reviewable, depsOf,
+    return { SRV, SRV_MERGE, SRV_TASK, diff, rw, retryTo, loadDiff, threadKeyOf, canRetry, canClose, reviewable, depsOf, pilote, canLaunch, canBacklog, targets, drag, dragStart, dragOver, dragLeave, dragEnd, dropOn, colOf,
       canMerge: w => { const b = br(w), pr = store.projects.find(x => x.id === (b?.proj || projId.value)); return !!(pr && canManage(pr)); }, projId, projName, br, exploreBranch, WT_STATE, toLead, store, lotF, pF, mine, q, open, dialog, tasks, lots, list, col, lotStats, cur, canCancel, act, running, fmtDate, COLS, ST_LABEL, P, active, teamOf, fmtTok, fmtDur, clock, SVG };
   },
   template: `<div :class="{embedded}">
@@ -4396,13 +4483,17 @@ app.component('tasks-view', {
     <input class="input search" type="search" v-model="q" placeholder="Rechercher une tâche" aria-label="Rechercher une tâche">
   </div>
   <div class="board">
-    <section v-for="[k, label] in COLS" :key="k" class="col" :aria-label="label">
+    <section v-for="[k, label] in COLS" :key="k" class="col" :aria-label="label" :data-col="k"
+      :class="drag.w && colOf(drag.w.t.status) !== k ? (targets(drag.w).has(k) ? ['drop-ok', {over: drag.over===k}] : 'drop-no') : ''"
+      @dragover="dragOver($event, k)" @dragleave="dragLeave($event, k)" @drop.prevent="dropOn(k)">
       <header class="between nw"><b>{{ label }}</b><span class="badge">{{ col(k).length }}</span></header>
-      <button v-for="w in col(k)" :key="w.id" class="tcard" @click="open = w.id">
+      <button v-for="w in col(k)" :key="w.id" class="tcard" :class="{dragging: drag.w && drag.w.id===w.id}" @click="open = w.id"
+        :draggable="targets(w).size > 0" @dragstart="dragStart($event, w)" @dragend="dragEnd" :aria-label="(w.t.ref || w.ref) + ' · ' + w.t.titre">
+        <span class="row nw" style="gap:8px"><span class="tref mono">{{ w.t.ref || w.ref }}</span><span class="grow"></span><span v-if="w.t.held" class="badge off">backlog</span></span>
         <span class="tt">{{ w.t.titre }}</span>
         <span class="row nw" style="gap:8px"><p-icon v-if="P(w.t.persona)" :p="P(w.t.persona)" :size="24"/><span class="t2" style="font-size:13px">{{ P(w.t.persona)?.prenom || w.t.persona }}</span><span class="grow"></span><span class="badge">{{ w.t.effort }}</span></span>
         <span class="row nw muted" style="gap:10px;font-size:12px"><span v-if="w.t.est">≈ {{ w.t.est }} min</span><span v-if="w.t.tokens">{{ fmtTok(w.t.tokens) }} tokens</span><span class="grow"></span>
-          <span v-if="running(w)" class="badge good live"><span class="dot"></span>{{ Math.round((clock - running(w).start)/1000) }} s</span>
+          <span v-if="running(w)" class="badge good live"><span class="dot"></span>{{ Math.max(0, Math.round((clock - running(w).start)/1000)) }} s</span>
           <span v-else-if="k==='bloque'" class="badge" :class="w.t.status==='echec' ? 'bad' : w.t.status==='bloquee' ? 'warn' : 'off'">{{ ST_LABEL[w.t.status] }}</span>
           <span v-else-if="w.t.wait" class="badge" :class="w.t.wait==='prête' ? 'info' : 'off'">{{ w.t.wait }}</span></span>
         <span v-if="br(w)" class="tbr" :title="br(w).branch"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg><span class="mono ell">{{ br(w).branch.split('/').slice(2).join('/') || br(w).branch }}</span><span v-if="br(w).merged" class="badge off">fusionnée</span><span v-else-if="br(w).wt && br(w).wt.pr && br(w).wt.state==='revue'" class="badge warn">PR #{{ br(w).wt.pr }}</span><span v-else-if="br(w).ms" class="badge" :class="SRV_MERGE[br(w).ms][1]">{{ SRV_MERGE[br(w).ms][0] }}</span></span>
@@ -4411,8 +4502,8 @@ app.component('tasks-view', {
       <p v-if="!col(k).length" class="empty" style="padding:14px 6px">Aucune tâche.</p>
     </section>
   </div>
-  <modal-box v-if="cur" :title="cur.t.titre" wide @close="open=null">
-    <div class="row" style="gap:8px"><span class="badge" :class="{good: cur.t.status==='fait', warn: cur.t.status==='revue' || cur.t.status==='en-cours', bad: cur.t.status==='echec'}"><span class="dot"></span>{{ ST_LABEL[cur.t.status] }}</span><span class="badge">{{ cur.lot }}</span><span class="badge">effort {{ cur.t.effort }}</span><span class="badge" v-if="cur.t.est">≈ {{ cur.t.est }} min</span><span class="badge" v-if="cur.t.direct">demande directe, hors plan</span></div>
+  <modal-box v-if="cur" :title="(cur.t.ref || cur.ref) + ' · ' + cur.t.titre" wide @close="open=null">
+    <div class="row" style="gap:8px"><span class="badge" :class="{good: cur.t.status==='fait', warn: cur.t.status==='revue' || cur.t.status==='en-cours', bad: cur.t.status==='echec'}"><span class="dot"></span>{{ ST_LABEL[cur.t.status] }}</span><span class="badge">{{ cur.lot }}</span><span class="badge">effort {{ cur.t.effort }}</span><span class="badge" v-if="cur.t.est">≈ {{ cur.t.est }} min</span><span class="badge" v-if="cur.t.direct">demande directe, hors plan</span><span class="badge info" v-if="cur.t.wait">{{ cur.t.wait }}</span></div>
     <div class="row nw" style="gap:10px"><p-icon v-if="P(cur.t.persona)" :p="P(cur.t.persona)" :size="40"/><div><b>{{ P(cur.t.persona)?.prenom }}</b> <span class="muted">· {{ P(cur.t.persona)?.role }}</span><div class="help" style="margin:0" v-if="P(cur.t.persona)?.reviewer">Relecture par {{ P(P(cur.t.persona).reviewer)?.prenom }}</div></div></div>
     <div><span class="label">Brief</span><p class="t2" style="margin:0;white-space:pre-wrap">{{ cur.t.brief || '—' }}</p></div>
     <template v-if="cur.srv">
@@ -4452,6 +4543,8 @@ app.component('tasks-view', {
       <div class="hist"><div v-for="(h,i) in cur.t.history" :key="i" class="row nw" style="gap:10px"><span class="mono muted nowrap">{{ fmtDate(h.at) }}</span><span class="badge">{{ ST_LABEL[h.s] || h.s }}</span><span class="t2">{{ h.by }}</span></div></div></div>
     <template #foot v-if="cur.srv">
       <button v-if="threadKeyOf(cur)" class="btn ghost" @click="act(cur, 'thread'); open=null"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" v-html="SVG.thread"></svg>Ouvrir le fil</button>
+      <button v-if="canBacklog(cur)" class="btn" @click="act(cur, 'backlog')">Remettre au backlog</button>
+      <button v-if="canLaunch(cur)" class="btn primary" @click="act(cur, 'launch')"><svg viewBox="0 0 24 24" fill="currentColor" v-html="SVG.play"></svg>Lancer</button>
       <button v-if="canRetry(cur)" class="btn primary" @click="act(cur, 'retry')">Relancer</button>
       <template v-if="reviewable(cur)">
         <button v-if="rw.id!==cur.id" class="btn" @click="rw.id = cur.id">Demander une reprise</button>
@@ -5029,7 +5122,7 @@ const AUDIT_ACTIONS = {
 };
 const AUDIT_FAMILIES = [['', 'Toutes les actions'], ['compte.', 'Comptes'], ['invitation.', 'Invitations'], ['profil.', 'Profils'], ['persona.', 'Personas'], ['personas.', 'Personas : import, export'],
   ['projet.', 'Projets'], ['tache.', 'Fusions'], ['machine.', 'Machines'], ['release.', 'Releases'], ['reglages.', 'Réglages'], ['fil.', 'Fils privés lus'], ['consommation.', 'Consommation']];
-const AUDIT_FIELDS = { name: 'nom', role: 'rôle', status: 'état', email: 'e-mail', members: 'membres', supervisor: 'superviseur', repo_url: 'dépôt', main_branch: 'branche principale',
+const AUDIT_FIELDS = { name: 'nom', role: 'rôle', status: 'état', email: 'e-mail', members: 'membres', supervisor: 'superviseur', repo_url: 'dépôt', main_branch: 'branche principale', launch_mode: 'lancement des tâches',
   slots: 'emplacements', reserved: 'réservée', labels: 'étiquettes', channel: 'canal', pinned_version: 'version épinglée', owner: 'compte', user_enroll: 'enrôlement par les utilisateurs',
   window: 'fenêtre', auto: 'automatique', probation_min: 'probation (min)', effort_bounds: 'bornes d’effort', access: 'accès', placement: 'placement', review_by: 'relue par',
   require_2fa_admins: 'second facteur exigé des admins', password_users: 'mot de passe des utilisateurs', auto_create: 'création automatique', default_role: 'rôle par défaut',

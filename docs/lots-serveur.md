@@ -52,6 +52,30 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 - **Dépôts locaux** : `STT_ALLOW_FILE_REPOS=1` accepte `file:///…` pour les tests et le poste unique (serveur embarqué, lot D).
 - **Protocole v2** : un runner v1 est refusé avec la consigne de se mettre à jour.
 
+## Décisions prises pour le kanban piloté
+
+- **Numéro de tâche** : chaque carte affiche « lot/tâche » (`L1/T3`), et la fiche le met dans son titre. C'est aussi la référence qu'utilise la cheffe de projet. Dans le prototype hors serveur, les tâches d'un plan sont numérotées `P1/T1`, les autres par leur identifiant.
+- **Lancement des tâches, réglé par projet** (Gérer le projet) :
+  - **automatique**, par défaut, comme avant : une tâche part dès que ses dépendances sont terminées et que sa persona est libre ;
+  - **piloté** : aucune tâche ne part d'elle-même. La cheffe de projet est sollicitée à la validation du plan et à chaque fin de tâche ; les humains lancent en glissant.
+- **Glisser-déposer** :
+  - vers « En cours » : lance la tâche si ses dépendances sont terminées et sa persona dans l'équipe. Elle part tout de suite, ou après la tâche en cours de sa persona (une seule à la fois), et la note le dit. Une tâche en échec, bloquée ou annulée repart : c'est une relance (RG_26_11) ;
+  - vers « À faire » : backlog. Une tâche en cours s'arrête proprement, après confirmation : son travail reste sur sa branche, et elle repartira dans le même fil. Au backlog, une tâche ne part plus d'elle-même, même en automatique ;
+  - vers « Bloqué ou annulé » : annulation, après confirmation ;
+  - vers « Terminé » : clôture à la main, après confirmation, réservée au superviseur et aux admins ;
+  - vers « En revue » : jamais, la revue suit une exécution. Une tâche en revue ne revient pas au backlog : elle se renvoie avec les corrections (« Demander une reprise »).
+- **Qui déplace** : comme pour annuler, le superviseur, un admin, ou la personne qui a validé le plan. Les colonnes permises sont en pointillé pendant le glisser, les autres estompées. La fiche a les mêmes gestes (« Lancer », « Remettre au backlog ») pour le clavier et le tactile.
+- **La cheffe de projet** déplace des tâches par sa réponse : `moves`, dans sa sortie structurée ou dans un bloc JSON, avec `{task: "L1/T3", to: en-cours | a-faire | annulee, reason}`. Elle ne clôt pas une tâche. Le serveur applique ce qui est permis, refuse le reste avec la raison, et écrit le bilan dans le fil (« Déplacements demandés par Camille »). Le compte rendu de fin de tâche lui donne désormais le kanban du projet et la consigne des déplacements, dans les deux modes.
+- **Nouvelles règles**, numérotées à la suite (à porter dans la spec) :
+  - `RG_10_25` : numéro de la tâche sur sa carte et dans sa fiche ;
+  - `RG_10_26` : glisser-déposer entre colonnes, permis selon le statut et le compte ;
+  - `RG_10_27` : « À faire » est le backlog ;
+  - `RG_10_28` : « En revue » ne se dépose pas, « Terminé » vaut clôture à la main ;
+  - `RG_10_29` : les mêmes gestes dans la fiche ;
+  - `RG_25_13` : lancement automatique ou piloté, par projet ;
+  - `RG_25_14` : déplacements de la cheffe de projet, appliqués et rapportés dans le fil ;
+  - `RG_25_15` : en piloté, la cheffe de projet est sollicitée à la validation du plan et à chaque fin de tâche.
+
 ## Écarts entre la spec et le code
 
 Relevés à la régénération de la spec du 2026-12-21, laissés tels quels dans la spec : ils demandent une décision.

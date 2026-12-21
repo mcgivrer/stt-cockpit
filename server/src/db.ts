@@ -452,6 +452,12 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX user_identities_user ON user_identities(user_id);
   `,
+  // 19 : kanban piloté. Lancement des tâches par projet : automatique (dès que les dépendances sont terminées) ou piloté
+  // (par la cheffe de projet et les humains). Une tâche au backlog (held) ne part pas d'elle-même, même en automatique.
+  `
+  ALTER TABLE projects ADD COLUMN launch_mode TEXT NOT NULL DEFAULT 'auto';
+  ALTER TABLE tasks ADD COLUMN held INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {

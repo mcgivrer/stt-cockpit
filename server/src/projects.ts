@@ -30,11 +30,16 @@ export interface Project {
   main_branch: string;
   supervisor_id: string;
   status: 'actif' | 'archive';
+  /** Lancement des tâches : automatique dès que leurs dépendances sont terminées, ou piloté par la cheffe de projet et les humains. */
+  launch_mode: LaunchMode;
   members: string[];
   personas: string[];
   created_at: number;
   updated_at: number;
 }
+
+export type LaunchMode = 'auto' | 'pilote';
+const LAUNCH_MODES: LaunchMode[] = ['auto', 'pilote'];
 
 const PROJECT_ID = /^[a-z0-9][a-z0-9-]{1,47}$/; // RG_33_01 : minuscules, chiffres, tirets
 const REPO = /^(https:\/\/[^\s]+|ssh:\/\/[^\s]+|[\w.-]+@[\w.-]+:[^\s]+)$/; // https ou ssh (ssh:// ou git@hôte:chemin)
@@ -119,6 +124,7 @@ export class Projects {
       throw new Problem(400, 'invalid', 'Dépôt invalide : adresse https ou ssh attendue.');
     }
     if (body.main_branch !== undefined && !BRANCH.test(String(body.main_branch))) throw new Problem(400, 'invalid', 'Branche principale invalide.');
+    if (body.launch_mode !== undefined && !LAUNCH_MODES.includes(body.launch_mode)) throw new Problem(400, 'invalid', 'Lancement des tâches : « auto » ou « pilote ».');
     for (const m of body.members ?? []) if (!this.userRole(m)) throw new Problem(400, 'invalid', `Compte inconnu ou inactif : ${m}.`);
     for (const pid of body.personas ?? []) if (!this.personas.get(pid)) throw new Problem(400, 'invalid', `Persona inconnue : ${pid}.`);
     if (body.supervisor_id !== undefined) {
@@ -151,8 +157,8 @@ export class Projects {
     if (this.get(data.id!)) throw new Problem(409, 'exists', 'Un projet porte déjà cet identifiant.');
     const t = now();
     this.db
-      .prepare('INSERT INTO projects (id, name, description, repo_url, main_branch, supervisor_id, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
-      .run(data.id!, String(data.name).trim(), String(data.description ?? '').trim(), data.repo_url!, data.main_branch, supervisor, 'actif', t, t);
+      .prepare('INSERT INTO projects (id, name, description, repo_url, main_branch, supervisor_id, status, launch_mode, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+      .run(data.id!, String(data.name).trim(), String(data.description ?? '').trim(), data.repo_url!, data.main_branch, supervisor, 'actif', data.launch_mode ?? 'auto', t, t);
     this.writeLinks(data.id!, data.members ?? [], data.personas ?? []);
     return this.announce(this.get(data.id!)!);
   }
@@ -171,8 +177,8 @@ export class Projects {
     this.check(patch, false);
     const next = { ...p, ...patch };
     this.db
-      .prepare('UPDATE projects SET name = ?, description = ?, repo_url = ?, main_branch = ?, supervisor_id = ?, status = ?, updated_at = ? WHERE id = ?')
-      .run(String(next.name).trim(), String(next.description ?? '').trim(), next.repo_url, next.main_branch, next.supervisor_id, next.status, now(), id);
+      .prepare('UPDATE projects SET name = ?, description = ?, repo_url = ?, main_branch = ?, supervisor_id = ?, status = ?, launch_mode = ?, updated_at = ? WHERE id = ?')
+      .run(String(next.name).trim(), String(next.description ?? '').trim(), next.repo_url, next.main_branch, next.supervisor_id, next.status, next.launch_mode, now(), id);
     this.writeLinks(id, patch.members, patch.personas);
     const after = this.get(id)!;
     // Un membre retiré ne doit plus recevoir les événements : il est prévenu une dernière fois.

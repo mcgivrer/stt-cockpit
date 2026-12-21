@@ -96,7 +96,7 @@ Admins seulement. Mode d'emploi : [runner-releases.md](runner-releases.md).
 | GET | `/projects` | connecté | projets visibles (RG_33_02) |
 | POST | `/projects` | superviseur, admin | `{id, name, description?, repo_url, main_branch?, members?, personas?, supervisor_id? (admin)}` ; `description` : 200 caractères au plus |
 | GET | `/projects/:id` | qui voit le projet | projet, `people` (noms des membres), `team` (fiches), `lead` |
-| PATCH | `/projects/:id` | superviseur du projet, admin | champs, `members`, `personas`, `status: archive \| actif` ; `supervisor_id` : admin |
+| PATCH | `/projects/:id` | superviseur du projet, admin | champs, `members`, `personas`, `status: archive \| actif`, `launch_mode: auto \| pilote` (lancement des tâches) ; `supervisor_id` : admin |
 | DELETE | `/projects/:id` | admin, projet archivé | retire le projet du cockpit, sans toucher au dépôt |
 | GET | `/projects/:id/threads` | qui voit le projet | ses fils privés et cadrages, le fil de réunion ; pour chacun `messages` (nombre), `last_at` et `active_runs` (exécutions en file ou en cours : `id`, `persona_id`, `user_id`, `status`, `effort`, `task_id`, `created_at`, `started_at`) |
 | POST | `/projects/:id/threads` | membre, projet actif | `{persona_id}` : fil privé (retrouvé s'il existe) ; `{kind: "reunion"}` : fil commun |
@@ -123,6 +123,7 @@ Admins seulement. Mode d'emploi : [runner-releases.md](runner-releases.md).
 | POST | `/tasks/:id/retry` | superviseur, admin, personne qui a validé le plan (ou fait la demande directe) | tâche de plan en échec, bloquée ou annulée ; `{assignee?}` : autre persona de l'équipe |
 | POST | `/tasks/:id/cancel` | idem | annule la tâche et son exécution en cours |
 | POST | `/tasks/:id/close` | superviseur, admin | clôture à la main une tâche qui n'est pas en cours |
+| POST | `/tasks/:id/move` | comme `cancel` ; `terminee` : comme `close` | glisser-déposer du kanban, `{to}` : `en-cours` lance une tâche de plan dont les dépendances sont terminées (elle part tout de suite, ou après la tâche en cours de sa persona) ; `a-faire` la remet au backlog, en arrêtant proprement son exécution ; `annulee` l'annule ; `terminee` la clôt à la main. Réponse `{task, note}`, la note dit ce qui s'est passé. 409 avec la raison : dépendance pas terminée (`T2 attend T1 (en cours).`), tâche en revue, terminée, persona hors de l'équipe, demande directe ; `en-revue` ne se dépose pas |
 | POST | `/tasks/:id/review` | membre, superviseur, admin | `{action: "validate"}` (RG_33_12) : valide la revue ; venant du superviseur ou d'un admin, la branche part en fusion, sinon elle attend le superviseur. `{action: "rework", note}` (RG_25_08) : renvoie une tâche de plan en revue, pas encore partie en fusion, à son autrice avec les corrections ; elle repart sur sa branche et dans son fil, et sa tâche de revue repassera |
 | POST | `/tasks/:id/merge` | superviseur, admin | fusionne une branche en revue, ou relance une fusion refusée (conflit, vérification, erreur) |
 | GET | `/tasks/:id/diff` | qui voit le projet | diff de la branche depuis son point de départ : `files` (`status`, `path`), `patch` (200 Ko au plus), `truncated` |

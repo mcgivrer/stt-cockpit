@@ -33,6 +33,19 @@ const Ajv2020 = ((AjvModule as unknown as { default?: unknown }).default ?? AjvM
 
 export type TaskStatus = 'a-faire' | 'prete' | 'en-cours' | 'en-revue' | 'terminee' | 'bloquee' | 'echec' | 'annulee';
 const OPEN: TaskStatus[] = ['a-faire', 'prete', 'en-cours', 'en-revue', 'bloquee', 'echec'];
+const STATUS_LABEL: Record<TaskStatus, string> = {
+  'a-faire': 'à faire',
+  prete: 'prête',
+  'en-cours': 'en cours',
+  'en-revue': 'en revue',
+  terminee: 'terminée',
+  bloquee: 'bloquée',
+  echec: 'en échec',
+  annulee: 'annulée',
+};
+const MOVE_LABEL: Record<string, string> = { 'en-cours': 'En cours', 'a-faire': 'À faire', annulee: 'Annulée', terminee: 'Terminée', 'en-revue': 'En revue' };
+/** Déplacements au plus par réponse de la cheffe de projet. */
+const MAX_MOVES = 20;
 
 interface PlanTask {
   id: string;
@@ -134,6 +147,8 @@ export interface TaskRow {
   retries: number;
   /** Depuis quand la revue attend un humain (RG_26_05, decision_wait). */
   review_asked_at: number | null;
+  /** Remise au backlog : la tâche ne part pas d'elle-même, même quand le lancement du projet est automatique. */
+  held: boolean;
 }
 
 export type TaskView = TaskRow & { usage: { runs: number; tokens: number; machine_ms: number; cost_usd: number }; run_machine: string | null };
@@ -234,17 +249,40 @@ export class Work {
     this.reportSchema = JSON.stringify(report);
     this.reportOutput = cliSchema(report);
     // Toutes les réponses de la cheffe de projet n'ont pas de plan : `plan` vaut null quand elle répond ou pose des questions.
+    // Les déplacements de tâches dans le kanban valent null quand elle n'en demande pas.
+    const moves = {
+      description: 'Les tâches à déplacer dans le kanban, sinon null.',
+      anyOf: [
+        { type: 'null' },
+        {
+          type: 'array',
+          maxItems: MAX_MOVES,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['task', 'to', 'reason'],
+            properties: {
+              task: { type: 'string', description: 'Lot et tâche, par exemple « L1/T3 ».' },
+              to: { type: 'string', enum: ['en-cours', 'a-faire', 'annulee'] },
+              reason: { type: 'string' },
+            },
+          },
+        },
+      ],
+    };
     this.leadOutput = {
       title: 'Réponse de la cheffe de projet',
       type: 'object',
       additionalProperties: false,
-      required: ['reply', 'plan'],
+      required: ['reply', 'plan', 'moves'],
       properties: {
         reply: { type: 'string', description: 'Ta réponse au DP, telle qu’il la lira dans le fil.' },
         plan: { description: 'Le plan quand tu en proposes un, sinon null.', anyOf: [{ type: 'null' }, cliSchema(plan)] },
+        moves,
       },
     };
-    this.validateLead = ajv.compile(this.leadOutput);
+    // Une réponse sans `moves` (outil plus ancien, ou réponse en texte) reste lisible.
+    this.validateLead = ajv.compile({ ...this.leadOutput, required: ['reply', 'plan'] });
   }
 
   /** Branche les points d'accroche dans les exécutions et les sujets. */
@@ -285,6 +323,7 @@ export class Work {
       deps: parse<string[]>(r.deps as string, []),
       report: parse<Report | null>(r.report as string | null, null),
       needs_review: !!r.needs_review,
+      held: !!r.held,
       files: parse<string[]>(r.files as string | null, []),
       commits: (r.commits as number) ?? 0,
     };
@@ -356,33 +395,60 @@ export class Work {
 
   private promptFor(thread: ThreadRow, persona: Persona, prompt: string): { prompt: string; output: RunOutput } {
     const plain = { prompt, output: null };
-    if (this.internal || !thread.project_id || !isLead(persona) || thread.kind === 'tache') return plain;
+    if (!thread.project_id || !isLead(persona) || thread.kind === 'tache') return plain;
     const p = this.projects.get(thread.project_id);
     if (!p) return plain;
+    // Demande du serveur (compte rendu, plan validé) : le kanban et les déplacements seulement, sans l'équipe ni le schéma du plan.
+    if (this.internal) return { prompt: [`## Kanban du projet ${p.name}`, this.kanbanBrief(p), '', this.movesHelp(p), '', '---', '', prompt].join('\n'), output: 'lead' };
     const team = this.projects
       .team(p)
       .filter((x) => x.id !== persona.id)
       .map((x) => `- ${x.id} (${x.name}) : ${x.role}, effort ${x.effort_bounds[0]} à ${x.effort_bounds[1]}${x.review_by ? `, relu par ${x.review_by}` : ''}`);
-    const lots = (this.db.prepare("SELECT * FROM lots WHERE project_id = ? AND kind = 'plan' ORDER BY created_at").all(p.id) as unknown as LotRow[]).map((l) => {
-      const ts = (this.db.prepare('SELECT code, title, assignee, status FROM tasks WHERE lot_id = ? ORDER BY created_at, rowid').all(l.id) as Array<Record<string, string>>);
-      const done = ts.filter((t) => t.status === 'terminee').length;
-      const open = ts.filter((t) => t.status !== 'terminee' && t.status !== 'annulee').map((t) => `  - ${t.code} ${t.title} (${t.assignee}) : ${t.status}`);
-      return [`- ${l.code} ${l.title} : ${done}/${ts.length} tâches terminées`, ...open].join('\n');
-    });
     const text = [
       `## État du projet ${p.name}`,
       `Équipe disponible :\n${team.join('\n') || '- (aucune autre persona)'}`,
-      `Lots ouverts :\n${lots.join('\n') || '- (aucun)'}`,
+      `Lots ouverts :\n${this.kanbanBrief(p)}`,
       '',
       'Quand tu proposes un plan, donne l’objet du plan conforme à ce schéma : dans le champ `plan` de ta sortie structurée ' +
         'si ton outil t’en impose une, sinon dans un bloc ```json à la fin de ta réponse. Les tâches ne vont qu’aux personas de l’équipe ci-dessus :',
       this.planSchema,
+      '',
+      this.movesHelp(p),
       '',
       '---',
       '',
       prompt,
     ].join('\n');
     return { prompt: text, output: 'lead' };
+  }
+
+  /** Lots ouverts du projet et leurs tâches, chacune avec sa référence (« L1/T3 »), son statut et ce qu'elle attend. */
+  private kanbanBrief(p: Project): string {
+    const lots = (this.db.prepare("SELECT * FROM lots WHERE project_id = ? AND kind = 'plan' ORDER BY created_at").all(p.id) as unknown as LotRow[]).map((l) => {
+      const ts = (this.db.prepare('SELECT * FROM tasks WHERE lot_id = ? ORDER BY created_at, rowid').all(l.id) as Array<Record<string, unknown>>).map((r) => this.taskOf(r));
+      const done = ts.filter((t) => t.status === 'terminee').length;
+      const open = ts
+        .filter((t) => t.status !== 'terminee' && t.status !== 'annulee')
+        .map((t) => {
+          const waits = t.deps.map((d) => this.task(d)).filter((d): d is TaskRow => !!d && !this.depOk(t, d));
+          const why = [t.held ? 'au backlog' : '', waits.length ? `attend ${waits.map((d) => d.code).join(', ')}` : ''].filter(Boolean).join(', ');
+          return `  - ${l.code}/${t.code} ${t.title} (${t.assignee}) : ${STATUS_LABEL[t.status]}${why ? ` (${why})` : ''}`;
+        });
+      return [`- ${l.code} ${l.title} : ${done}/${ts.length} tâches terminées`, ...open].join('\n');
+    });
+    return lots.join('\n') || '- (aucun)';
+  }
+
+  /** Consigne des déplacements de tâches, selon le mode de lancement du projet. */
+  private movesHelp(p: Project): string {
+    return [
+      p.launch_mode === 'pilote'
+        ? 'Lancement des tâches : piloté. Aucune tâche ne part d’elle-même : c’est toi qui lances celles qui peuvent partir (dépendances terminées), une seule à la fois par persona ; les humains peuvent aussi en lancer.'
+        : 'Lancement des tâches : automatique. Une tâche part dès que ses dépendances sont terminées et que sa persona est libre ; tu peux en remettre au backlog, en relancer une, ou en annuler.',
+      'Pour déplacer des tâches dans le kanban, donne la liste `moves` : dans ta sortie structurée si ton outil t’en impose une, sinon dans un bloc ```json {"moves": [...]} à la fin de ta réponse. ' +
+        'Chaque déplacement : {"task": "L1/T3", "to": "en-cours" | "a-faire" | "annulee", "reason": "pourquoi"}. « en-cours » lance la tâche si ses dépendances sont terminées ; ' +
+        '« a-faire » la remet au backlog, en arrêtant son exécution si elle tourne ; « annulee » l’annule. Le serveur refuse ce qui n’est pas permis et te le dit dans le fil. Sans déplacement, `moves` vaut null.',
+    ].join('\n');
   }
 
   // ---- schéma de sortie et worktree d'une exécution (S2b, RG_33_05) -------------------------------------------------------
@@ -598,7 +664,7 @@ export class Work {
             x.assignee,
             clampTo(persona, x.effort),
             json(x.depends_on.map((d) => ids.get(d)!)),
-            x.depends_on.length ? 'a-faire' : 'prete',
+            x.depends_on.length || p.launch_mode === 'pilote' ? 'a-faire' : 'prete',
             x.estimate_human_h,
             x.needs_review ? 1 : 0,
             'plan',
@@ -642,6 +708,7 @@ export class Work {
         });
       }
     }
+    if (p.launch_mode === 'pilote') this.askLeadToLaunch(p, lot, thread.id);
     this.dispatch();
     return after;
   }
@@ -845,7 +912,9 @@ export class Work {
    * séquentielle) ; les créneaux des machines sont gérés par la file des exécutions.
    */
   dispatch(): void {
-    for (const r of this.db.prepare("SELECT * FROM tasks WHERE origin = 'plan' AND status = 'a-faire' ORDER BY created_at, rowid").all() as Array<Record<string, unknown>>) {
+    // Lancement piloté, ou tâche remise au backlog : rien ne part sans un geste (humain ou cheffe de projet).
+    const auto = "SELECT t.* FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.origin = 'plan' AND t.status = 'a-faire' AND t.held = 0 AND p.launch_mode = 'auto' ORDER BY t.created_at, t.rowid";
+    for (const r of this.db.prepare(auto).all() as Array<Record<string, unknown>>) {
       const t = this.taskOf(r);
       if (this.depsSatisfied(t)) this.setTask(t.id, { status: 'prete' });
     }
@@ -928,7 +997,10 @@ export class Work {
     }
     const thread = this.runs.threadOf(run.thread_id);
     const persona = this.personas.get(run.persona_id);
-    if (run.status === 'done' && thread?.project_id && persona && isLead(persona) && thread.kind !== 'tache') this.proposeFrom(run, thread);
+    if (run.status === 'done' && thread?.project_id && persona && isLead(persona) && thread.kind !== 'tache') {
+      this.proposeFrom(run, thread);
+      this.leadMoves(run, thread, persona);
+    }
   }
 
   private taskRunFinished(run: RunRow): void {
@@ -950,6 +1022,12 @@ export class Work {
       if (g.rejected.length) {
         this.runs.addMessage({ thread_id: run.thread_id, from_kind: 'system', from_id: null, run_id: run.id, text: `Modifications hors du périmètre de ${t.assignee}, annulées : ${g.rejected.join(', ')}.` });
       }
+    }
+    if (run.status === 'cancelled' && t.held) {
+      // Arrêtée pour revenir au backlog : elle repartira sur sa branche, dans le même fil.
+      this.setTask(t.id, { status: 'a-faire', ended_at: null });
+      this.dispatch();
+      return;
     }
     if (run.status !== 'done') {
       this.setTask(t.id, { status: run.status === 'cancelled' ? 'annulee' : 'echec', ended_at: ended, feedback: run.error ?? t.feedback });
@@ -1270,14 +1348,20 @@ export class Work {
     if (!this.projects.team(p).some((x) => x.id === assignee)) throw new Problem(400, 'invalid', 'La persona doit faire partie de l’équipe active du projet.');
     // Nouvelle persona : nouveau fil, donc nouvelle session.
     // RG_26_11 : relancée après un échec, un blocage ou une annulation.
-    const after = this.setTask(t.id, { assignee, status: 'a-faire', thread_id: assignee === t.assignee ? t.thread_id : null, retries: t.retries + 1 });
+    let after = this.setTask(t.id, { assignee, status: 'a-faire', held: 0, thread_id: assignee === t.assignee ? t.thread_id : null, retries: t.retries + 1 });
+    // En lancement piloté, relancer est un geste explicite : la tâche part si ses dépendances sont terminées.
+    if (p.launch_mode === 'pilote' && this.depsSatisfied(after)) after = this.setTask(t.id, { status: 'prete' });
     this.dispatch();
     return this.task(after.id)!;
   }
 
   cancel(u: User, id: string): TaskRow {
-    const { t } = this.manageable(u, id);
+    return this.cancelTask(this.manageable(u, id).t);
+  }
+
+  private cancelTask(t: TaskRow): TaskRow {
     if (t.status === 'terminee' || t.status === 'annulee') throw new Problem(409, 'state', 'La tâche est déjà close.');
+    if (t.held) t = this.setTask(t.id, { held: 0 });
     if (t.status === 'en-cours' && t.run_id) {
       const r = this.runs.cancel(t.run_id);
       // En file : l'annulation est immédiate ; en cours : la tâche passe « annulée » à la fin de l'exécution.
@@ -1287,6 +1371,133 @@ export class Work {
     const after = this.setTask(t.id, { status: 'annulee', ended_at: now() });
     this.dispatch();
     return after;
+  }
+
+  // ---- kanban : glisser-déposer et déplacements de la cheffe de projet -------------------------------------------------------
+
+  /**
+   * Déplace une tâche vers une colonne du kanban : « en-cours » la lance (dépendances terminées, persona de l'équipe),
+   * « a-faire » la remet au backlog, « annulee » l'annule, « terminee » la clôt à la main. « en-revue » ne se dépose pas.
+   */
+  move(u: User, id: string, to: string): { task: TaskRow; note: string } {
+    if (to === 'terminee') return { task: this.close(u, id), note: 'Tâche close à la main.' };
+    const { t, p } = this.manageable(u, id);
+    return this.moveTask(t, p, to);
+  }
+
+  private moveTask(t: TaskRow, p: Project, to: string): { task: TaskRow; note: string } {
+    if (to === 'en-cours') return this.launch(t, p);
+    if (to === 'a-faire') return this.toBacklog(t);
+    if (to === 'annulee') {
+      const task = this.cancelTask(t);
+      return { task, note: task.status === 'annulee' ? 'Tâche annulée.' : 'Annulation demandée : l’exécution s’arrête proprement.' };
+    }
+    if (to === 'en-revue') throw new Problem(409, 'state', 'Une tâche passe en revue à la fin de son exécution : elle ne s’y dépose pas.');
+    throw new Problem(400, 'invalid', 'Colonne inconnue : en-cours, a-faire, annulee ou terminee.');
+  }
+
+  private depOk(t: TaskRow, dep: TaskRow): boolean {
+    return dep.status === 'terminee' || (dep.status === 'en-revue' && this.isReviewOf(t, dep));
+  }
+
+  /** Lancement explicite : la tâche passe « prête » et part tout de suite si sa persona est libre, sinon après sa tâche en cours. */
+  private launch(t: TaskRow, p: Project): { task: TaskRow; note: string } {
+    if (t.origin !== 'plan') throw new Problem(409, 'direct', 'Une demande directe se relance en écrivant à nouveau dans son fil.');
+    if (p.status === 'archive') throw new Problem(409, 'archived', 'Projet archivé : restaure-le avant de lancer ses tâches.');
+    if (t.status === 'en-cours') return { task: t, note: 'La tâche est déjà en cours.' };
+    if (t.status === 'en-revue') throw new Problem(409, 'state', 'La tâche est en revue : valide-la, ou demande une reprise depuis sa fiche.');
+    if (t.status === 'terminee') throw new Problem(409, 'state', 'La tâche est terminée.');
+    const persona = this.personas.get(t.assignee);
+    if (!persona || persona.status !== 'active' || !this.projects.team(p).some((x) => x.id === t.assignee)) {
+      throw new Problem(409, 'persona', `${persona?.name ?? t.assignee} n’est plus dans l’équipe active du projet : relance la tâche depuis sa fiche pour la réassigner.`);
+    }
+    const waits = t.deps.map((d) => this.task(d)).filter((d): d is TaskRow => !!d && !this.depOk(t, d));
+    if (waits.length) throw new Problem(409, 'deps', `${t.code} attend ${waits.map((d) => `${d.code} (${STATUS_LABEL[d.status]})`).join(', ')}.`);
+    // RG_26_11 : repartir après un échec, un blocage ou une annulation est une relance.
+    const again = ['echec', 'bloquee', 'annulee'].includes(t.status);
+    this.setTask(t.id, { status: 'prete', held: 0, ended_at: null, ...(again ? { retries: t.retries + 1 } : {}) });
+    this.dispatch();
+    const after = this.task(t.id)!;
+    if (after.status === 'en-cours') return { task: after, note: `${persona.name} prend ${t.code}.` };
+    const busy = this.db.prepare("SELECT code FROM tasks WHERE origin = 'plan' AND status = 'en-cours' AND assignee = ? ORDER BY started_at LIMIT 1").get(t.assignee) as { code: string } | undefined;
+    return { task: after, note: busy ? `${persona.name} termine ${busy.code} d’abord : ${t.code} part ensuite.` : `${t.code} part dès que ${persona.name} est libre.` };
+  }
+
+  /** Remise au backlog : la tâche ne part plus d'elle-même ; une exécution en cours est arrêtée proprement. */
+  private toBacklog(t: TaskRow): { task: TaskRow; note: string } {
+    if (t.origin !== 'plan') throw new Problem(409, 'direct', 'Une demande directe ne va pas au backlog : arrête-la ou annule-la.');
+    if (t.status === 'en-revue') throw new Problem(409, 'state', 'Une tâche en revue se renvoie depuis sa fiche, avec les corrections : « Demander une reprise ».');
+    if (t.status === 'terminee') throw new Problem(409, 'state', 'La tâche est terminée.');
+    if (t.status === 'a-faire' && t.held) return { task: t, note: 'La tâche est déjà au backlog.' };
+    if (t.status === 'en-cours') {
+      this.setTask(t.id, { held: 1 });
+      if (t.run_id) this.runs.cancel(t.run_id);
+      const after = this.task(t.id)!;
+      return { task: after, note: after.status === 'a-faire' ? 'Tâche remise au backlog.' : 'Exécution arrêtée proprement : la tâche revient au backlog.' };
+    }
+    const again = ['echec', 'bloquee', 'annulee'].includes(t.status);
+    const after = this.setTask(t.id, { status: 'a-faire', held: 1, ended_at: null, ...(again ? { retries: t.retries + 1 } : {}) });
+    this.dispatch();
+    return { task: after, note: 'Tâche remise au backlog : elle ne part plus d’elle-même.' };
+  }
+
+  /** La cheffe de projet déplace des tâches par sa réponse (`moves`) : le serveur applique ce qui est permis et le dit dans le fil. */
+  private leadMoves(run: RunRow, thread: ThreadRow, persona: Persona): void {
+    const p = this.projects.get(thread.project_id!);
+    if (!p || p.status === 'archive') return;
+    let moves: unknown = null;
+    // Chaque déplacement est vérifié ici : une sortie structurée imparfaite n'empêche pas les autres.
+    const structured = run.structured as { moves?: unknown } | null;
+    if (structured && Array.isArray(structured.moves)) moves = structured.moves;
+    else moves = (extractJson(run.text ?? '').filter((b) => typeof b === 'object' && b !== null && 'moves' in (b as object)).pop() as { moves?: unknown } | undefined)?.moves ?? null;
+    if (!Array.isArray(moves) || !moves.length) return;
+    const lines: string[] = [];
+    for (const m of moves.slice(0, MAX_MOVES) as Array<Record<string, unknown>>) {
+      const ref = String(m?.task ?? '').trim();
+      const to = String(m?.to ?? '');
+      const t = this.byRef(p, ref);
+      const label = MOVE_LABEL[to] ?? to;
+      if (!t) {
+        lines.push(`- ${ref || '(sans référence)'} → ${label} : refusé, tâche introuvable dans les lots du projet.`);
+        continue;
+      }
+      if (!['en-cours', 'a-faire', 'annulee'].includes(to)) {
+        lines.push(`- ${ref} → ${label} : refusé, seuls « en-cours », « a-faire » et « annulee » sont permis.`);
+        continue;
+      }
+      try {
+        lines.push(`- ${ref} → ${label} : ${this.moveTask(t, p, to).note}`);
+      } catch (e) {
+        lines.push(`- ${ref} → ${label} : refusé, ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    this.runs.addMessage({ thread_id: thread.id, from_kind: 'system', from_id: null, run_id: run.id, text: `Déplacements demandés par ${persona.name} :\n${lines.join('\n')}` });
+  }
+
+  /** « L1/T3 », ou « T3 » quand un seul lot ouvert du projet a cette tâche. */
+  private byRef(p: Project, ref: string): TaskRow | null {
+    const [lot, code] = ref.includes('/') ? ref.split('/', 2) : [null, ref];
+    const rows = (
+      lot
+        ? this.db.prepare("SELECT t.* FROM tasks t JOIN lots l ON l.id = t.lot_id WHERE t.project_id = ? AND t.origin = 'plan' AND l.code = ? AND t.code = ?").all(p.id, lot, code)
+        : this.db.prepare("SELECT * FROM tasks WHERE project_id = ? AND origin = 'plan' AND code = ? AND status NOT IN ('terminee','annulee')").all(p.id, code)
+    ) as Array<Record<string, unknown>>;
+    return rows.length === 1 ? this.taskOf(rows[0]) : null;
+  }
+
+  /** Lancement piloté : à la validation d'un plan, la cheffe de projet lance les tâches qui peuvent partir. */
+  private askLeadToLaunch(p: Project, lot: LotRow, threadId: string): void {
+    const lead = this.projects.lead(p);
+    const thread = this.runs.threadOf(threadId);
+    if (!lead || !thread || p.status === 'archive') return;
+    const prompt = `Le plan est validé : lot ${lot.code} « ${lot.title} ». Le lancement des tâches de ce projet est piloté : rien ne part sans toi. Lance les tâches qui peuvent partir maintenant, et dis en une phrase lesquelles et pourquoi.`;
+    this.internal = true;
+    try {
+      const r = this.runs.createRun(thread.user_id, thread.id, lead, clampTo(lead, 'low'), prompt);
+      this.runs.dispatch(r.id);
+    } finally {
+      this.internal = false;
+    }
   }
 
   /** Le superviseur ou un admin clôt une tâche à la main (rapport vérifié hors du cockpit, par exemple). */
