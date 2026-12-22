@@ -64,7 +64,11 @@ a { color: var(--accent); }
 .side-fold { flex: none; margin-left: auto; color: var(--muted); }
 .side-fold:hover { color: var(--text); }
 .side-fold svg { width: 18px; height: 18px; }
-.srv-live.rail-live { display: none; }
+/* Point d'état du serveur dans le rail : distinct de .srv-live, qui reste unique dans la page. */
+.rail-live { display: none; }
+.rail-live .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.rail-live.live-en-ligne .dot { background: var(--good); }
+.rail-live.live-reconnexion .dot, .rail-live.live-connexion .dot { background: var(--warn); }
 .app { transition: grid-template-columns .18s ease; }
 @media (prefers-reduced-motion: reduce) { .app { transition: none; } }
 @media (min-width: 901px) {
@@ -78,8 +82,7 @@ a { color: var(--accent); }
   .side-min .nav a .nl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .side-min .nav a .count { position: absolute; top: 2px; right: 4px; min-width: 16px; height: 16px; padding: 0 4px; margin: 0; border-radius: 8px; background: var(--surface-3); color: var(--text-2); font-size: 10px; line-height: 16px; text-align: center; }
   .side-min .nav a .count.wide { display: none; }
-  .side-min .srv-live.rail-live { display: flex; justify-content: center; margin-top: auto; padding: 10px 0 4px; }
-  .side-min .rail-live .dot { margin: 0; }
+  .side-min .rail-live { display: flex; justify-content: center; margin-top: auto; padding: 10px 0 4px; }
 }
 @media (max-width: 900px) { .side .brand .side-fold { display: none; } }
 .main { display: flex; flex-direction: column; height: 100dvh; }

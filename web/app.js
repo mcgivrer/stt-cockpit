@@ -1722,7 +1722,7 @@ const app = createApp({
       <a href="#compte" :class="{on: view0==='compte'}" :title="navTip('Mon compte')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.personas"></svg><span class="nl">Mon compte</span></a>
     </nav>
     <a class="lotbox" href="#taches" v-if="lot"><b>Lot {{ lot.name }}</b><span>{{ lot.done }} tâche{{ lot.done>1?'s':'' }} sur {{ lot.total }} terminée{{ lot.done>1?'s':'' }}</span><span class="bar"><i :style="{width: (lot.done/lot.total*100) + '%'}"></i></span></a>
-    <span v-if="SRV.on" class="srv-live rail-live" :class="SRV.live" :title="'Serveur ' + (SRV.live==='en-ligne' ? 'en direct' : SRV.live==='reconnexion' ? 'en reconnexion' : SRV.live==='connexion' ? 'en connexion' : 'hors connexion')"><span class="dot"></span></span>
+    <span v-if="SRV.on" class="rail-live" :class="'live-' + SRV.live" role="img" :aria-label="'Serveur ' + (SRV.live==='en-ligne' ? 'en direct' : SRV.live==='reconnexion' ? 'en reconnexion' : SRV.live==='connexion' ? 'en connexion' : 'hors connexion')" :title="'Serveur ' + (SRV.live==='en-ligne' ? 'en direct' : SRV.live==='reconnexion' ? 'en reconnexion' : SRV.live==='connexion' ? 'en connexion' : 'hors connexion')"><span class="dot"></span></span>
     <div v-if="SRV.on" class="foot">
       <b>Serveur</b>
       <span class="mono">{{ SRV.info.name }} {{ SRV.info.version }}</span>
