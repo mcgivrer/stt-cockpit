@@ -129,7 +129,9 @@ const SVG = {
   archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   release: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
   audit: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2.8h6V4M9 10h6M9 14h6M9 18h3"/>',
-  play: '<path d="M7 5l12 7-12 7z"/>', thread: '<path d="M4 5h16v11H9l-5 4z"/>', shield: '<path d="M12 3l8 3v6c0 4.5-3.4 7.8-8 9-4.6-1.2-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>', logout: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
+  play: '<path d="M7 5l12 7-12 7z"/>',
+  sideClose: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M16 10l-2 2 2 2"/>', sideOpen: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M14 10l2 2-2 2"/>',
+  paneClose: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M8 10l2 2-2 2"/>', paneOpen: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M10 10l-2 2 2 2"/>', thread: '<path d="M4 5h16v11H9l-5 4z"/>', shield: '<path d="M12 3l8 3v6c0 4.5-3.4 7.8-8 9-4.6-1.2-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>', logout: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
 };
 const LOGO = `<svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4cc9f0"/><stop offset="1" stop-color="#7c6cff"/></linearGradient></defs><circle cx="16" cy="16" r="6.5" fill="url(#lg)"/><ellipse cx="16" cy="16" rx="14" ry="5.5" fill="none" stroke="url(#lg)" stroke-width="1.6" transform="rotate(-24 16 16)"/><circle cx="28.2" cy="10.6" r="1.8" fill="#e7ecff"/></svg>`;
 
@@ -1470,6 +1472,11 @@ const app = createApp({
     addEventListener('hashchange', () => { if (srvTakeLink()) return; route.value = location.hash.slice(1) || 'accueil'; drawer.value = false; });
     const go = r => { if (location.hash.slice(1) !== r) location.hash = r; else route.value = r; };
     const drawer = ref(false), userMenu = ref(false), dialog = ref(null);
+    // Menu de gauche replié en rail d'icônes (sur grand écran), gardé dans ce navigateur ; sur petit écran, c'est un tiroir.
+    const sideMin = computed(() => !!store.ui.sideMin);
+    const narrow = () => matchMedia('(max-width: 900px)').matches;
+    function toggleSide() { store.ui.sideMin = !store.ui.sideMin; }
+    const navTip = label => (sideMin.value ? label : null);
     const me = computed(() => store.users.find(u => u.id === store.session));
     const isAdmin = computed(() => me.value?.role === 'admin');
     const ADMIN = ['personas', 'persona', 'machines', 'acces', 'releases', 'audit'];
@@ -1574,7 +1581,9 @@ const app = createApp({
       for (const p of projs.value.filter(x => x.id !== curProj.value)) add('Projet courant', 'proj-' + p.id, `Passer au projet ${p.name}`, 'folder', () => setProject(p.id), { kw: 'changer basculer ' + p.id });
       // Affichage
       for (const m of UI_MODES) add('Affichage', 'theme-' + m.id, `Thème ${m.label.toLowerCase()}`, m.icon, () => { u.prefs.theme = m.id; }, { kw: { clair: 'light jour', sombre: 'dark nuit', systeme: 'auto appareil os' }[m.id], on: uiMode.value.id === m.id });
-      add('Affichage', 'menu', 'Afficher ou masquer le menu', 'menu', () => { drawer.value = !drawer.value; }, { kw: 'navigation latéral' });
+      add('Affichage', 'menu', 'Replier ou déplier le menu', 'menu', () => { if (narrow()) drawer.value = !drawer.value; else toggleSide(); }, { kw: 'navigation latéral afficher masquer rail icônes' });
+      const vw = store.ui.viewer?.[u.id];
+      if (vw) add('Affichage', 'visionneuse', vw.min ? 'Déplier la visionneuse' : 'Replier la visionneuse', 'file', () => { vw.full = false; vw.min = !vw.min; go('equipe'); }, { kw: 'document panneau aperçu masquer afficher' });
       // Notifications
       add('Notifications', 'notifs', 'Ouvrir les notifications', 'bell', () => { notifOpen.value = true; }, { hint: unreadN.value ? `${unreadN.value} non lue${unreadN.value > 1 ? 's' : ''}` : '', kw: 'cloche alertes' });
       if (unreadN.value) add('Notifications', 'notifs-lues', 'Tout marquer comme lu', 'check', readAll, { kw: 'notifications' });
@@ -1686,32 +1695,34 @@ const app = createApp({
       if (v === 'compte') return rg(screenUi.compteSec);
       return SCREEN_RG[v] ? rg(SCREEN_RG[v]) : '';
     });
-    return { palette, paletteKey, paletteGroups, shown, openPalette, closePalette, runCmd, paletteKeyDown, UI_MODES, modeOpen, uiMode, modeTitle, toggleModes, setUiMode, modeKey, uiTheme, pwa, installApp, applyUpdate, installHelp, aboutOpen, runnerCard, screenCode, mySujets, notifOpen, nTab, unreadN, shownNotifs, readAll, openNotif, projLabel, relTime, projs, curProj, projName, needsProj, setProject, openTasks, lot, lateMachines, store, route, go, drawer, userMenu, dialog, me, isAdmin, view, view0, crumbs, meter, logout, switchTo, resetDemo, toasts, ai, SVG, LOGO, fmtTok, fmtDur, active, SRV };
+    return { sideMin, toggleSide, navTip, palette, paletteKey, paletteGroups, shown, openPalette, closePalette, runCmd, paletteKeyDown, UI_MODES, modeOpen, uiMode, modeTitle, toggleModes, setUiMode, modeKey, uiTheme, pwa, installApp, applyUpdate, installHelp, aboutOpen, runnerCard, screenCode, mySujets, notifOpen, nTab, unreadN, shownNotifs, readAll, openNotif, projLabel, relTime, projs, curProj, projName, needsProj, setProject, openTasks, lot, lateMachines, store, route, go, drawer, userMenu, dialog, me, isAdmin, view, view0, crumbs, meter, logout, switchTo, resetDemo, toasts, ai, SVG, LOGO, fmtTok, fmtDur, active, SRV };
   },
   template: `
 <login-screen v-if="!me || (SRV.on && SRV.link)"/>
-<div v-else class="app">
+<div v-else class="app" :class="{'side-min': sideMin}">
   <aside class="side" :class="{open: drawer}" aria-label="Navigation">
-    <div class="brand"><span v-html="LOGO"></span><div><b>STT Cockpit</b><small>Projet STT</small></div></div>
+    <div class="brand"><span v-html="LOGO"></span><div class="brand-t"><b>STT Cockpit</b><small>Projet STT</small></div>
+      <button class="btn icon sm ghost side-fold" @click="toggleSide" :aria-expanded="String(!sideMin)" :aria-label="sideMin ? 'Déplier le menu' : 'Replier le menu'" :title="sideMin ? 'Déplier le menu' : 'Replier le menu'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" v-html="sideMin ? SVG.sideOpen : SVG.sideClose"></svg></button></div>
     <nav class="nav">
       <div class="nav-title">Pilotage</div>
-      <a href="#accueil" :class="{on: view0==='accueil'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.home"></svg>Accueil<span class="count" v-if="mySujets">{{ mySujets }}</span></a>
-      <a href="#projets" :class="{on: view0==='projets' || view0==='projet'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.folder"></svg>Projets<span class="count">{{ projs.length }}</span></a>
-      <a href="#equipe" :class="{on: view0==='equipe'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.team"></svg>Équipe</a>
-      <a href="#taches" :class="{on: view0==='taches'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.tasks"></svg>Tâches<span class="count">{{ openTasks }}</span></a>
-      <a href="#consommation" :class="{on: view0==='consommation'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.usage"></svg>Consommation</a>
-      <a v-if="isAdmin" href="#machines" :class="{on: view0==='machines'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.machines"></svg>Machines<span class="count" :title="SRV.on ? 'En ligne / enrôlées' : null">{{ SRV.on ? SRV.machines.filter(m => m.online).length + ' / ' + SRV.machines.length : store.machines.length }}</span></a>
+      <a href="#accueil" :class="{on: view0==='accueil'}" :title="navTip('Accueil')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.home"></svg><span class="nl">Accueil</span><span class="count" v-if="mySujets">{{ mySujets }}</span></a>
+      <a href="#projets" :class="{on: view0==='projets' || view0==='projet'}" :title="navTip('Projets')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.folder"></svg><span class="nl">Projets</span><span class="count">{{ projs.length }}</span></a>
+      <a href="#equipe" :class="{on: view0==='equipe'}" :title="navTip('Équipe')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.team"></svg><span class="nl">Équipe</span></a>
+      <a href="#taches" :class="{on: view0==='taches'}" :title="navTip('Tâches')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.tasks"></svg><span class="nl">Tâches</span><span class="count">{{ openTasks }}</span></a>
+      <a href="#consommation" :class="{on: view0==='consommation'}" :title="navTip('Consommation')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.usage"></svg><span class="nl">Consommation</span></a>
+      <a v-if="isAdmin" href="#machines" :class="{on: view0==='machines'}" :title="navTip('Machines')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.machines"></svg><span class="nl">Machines</span><span class="count wide" :title="SRV.on ? 'En ligne / enrôlées' : null">{{ SRV.on ? SRV.machines.filter(m => m.online).length + ' / ' + SRV.machines.length : store.machines.length }}</span></a>
       <template v-if="isAdmin">
         <div class="nav-title">Configuration</div>
-        <a href="#personas" :class="{on: view0==='personas' || view0==='persona'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.personas"></svg>Personas<span class="count">{{ active().length }}</span></a>
-        <a href="#releases" :class="{on: view0==='releases'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.release"></svg>Releases des runners<span class="count" v-if="lateMachines" style="color:var(--warn)">{{ lateMachines }}</span></a>
-        <a href="#acces" :class="{on: view0==='acces'}" style="order:0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.lock"></svg>Utilisateurs et accès<span class="count" v-if="store.users.some(u=>u.status==='demande')" style="color:var(--warn)">{{ store.users.filter(u=>u.status==='demande').length }}</span></a>
-        <a v-if="SRV.on" href="#audit" :class="{on: view0==='audit'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.audit"></svg>Journal d’audit</a>
+        <a href="#personas" :class="{on: view0==='personas' || view0==='persona'}" :title="navTip('Personas')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.personas"></svg><span class="nl">Personas</span><span class="count">{{ active().length }}</span></a>
+        <a href="#releases" :class="{on: view0==='releases'}" :title="navTip('Releases des runners')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.release"></svg><span class="nl">Releases des runners</span><span class="count" v-if="lateMachines" style="color:var(--warn)">{{ lateMachines }}</span></a>
+        <a href="#acces" :class="{on: view0==='acces'}" style="order:0" :title="navTip('Utilisateurs et accès')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.lock"></svg><span class="nl">Utilisateurs et accès</span><span class="count" v-if="store.users.some(u=>u.status==='demande')" style="color:var(--warn)">{{ store.users.filter(u=>u.status==='demande').length }}</span></a>
+        <a v-if="SRV.on" href="#audit" :class="{on: view0==='audit'}" :title="navTip('Journal d’audit')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.audit"></svg><span class="nl">Journal d’audit</span></a>
       </template>
       <div class="nav-title">Compte</div>
-      <a href="#compte" :class="{on: view0==='compte'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.personas"></svg>Mon compte</a>
+      <a href="#compte" :class="{on: view0==='compte'}" :title="navTip('Mon compte')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.personas"></svg><span class="nl">Mon compte</span></a>
     </nav>
     <a class="lotbox" href="#taches" v-if="lot"><b>Lot {{ lot.name }}</b><span>{{ lot.done }} tâche{{ lot.done>1?'s':'' }} sur {{ lot.total }} terminée{{ lot.done>1?'s':'' }}</span><span class="bar"><i :style="{width: (lot.done/lot.total*100) + '%'}"></i></span></a>
+    <span v-if="SRV.on" class="srv-live rail-live" :class="SRV.live" :title="'Serveur ' + (SRV.live==='en-ligne' ? 'en direct' : SRV.live==='reconnexion' ? 'en reconnexion' : SRV.live==='connexion' ? 'en connexion' : 'hors connexion')"><span class="dot"></span></span>
     <div v-if="SRV.on" class="foot">
       <b>Serveur</b>
       <span class="mono">{{ SRV.info.name }} {{ SRV.info.version }}</span>
@@ -2174,16 +2185,53 @@ app.component('doc-viewer', {
         for (const d of ds) { const k = d.branch + ':' + d.path; if (!seen.has(k)) { seen.add(k); out.push(d); } } }
       return out; });
     const base = p => p.split('/').pop();
+    // Onglets : tous les documents du fil, plus ce qui est affiché s'il n'en fait pas partie (un message, un document
+    // ouvert d'ailleurs). Deux fichiers du même nom se distinguent par leur dossier, ou par leur branche.
+    const keyOf = d => d.branch + ':' + d.path;
+    const tabs = computed(() => {
+      const x = v.value; if (!x) return [];
+      const out = docs.value.map(d => ({ key: keyOf(d), d, label: base(d.path), title: d.branch + ' · ' + d.path }));
+      if (x.src === 'doc' && !out.some(t => t.key === keyOf(x))) out.unshift({ key: keyOf(x), d: { proj: x.proj, branch: x.branch, path: x.path }, label: base(x.path), title: x.branch + ' · ' + x.path });
+      if (x.src === 'msg') out.unshift({ key: 'msg', label: 'Message de ' + (who.value ? who.value.prenom : 'la persona'), title: 'Message du fil' });
+      const n = {}; for (const t of out) n[t.label] = (n[t.label] || 0) + 1;
+      for (const t of out) if (t.d && n[t.label] > 1) {
+        const dir = t.d.path.split('/').slice(-2, -1)[0];
+        t.hint = out.some(o => o !== t && o.d && o.label === t.label && o.d.path.split('/').slice(-2, -1)[0] === dir) ? t.d.branch.split('/').pop() : dir || '/';
+      }
+      return out;
+    });
+    const activeKey = computed(() => (v.value?.src === 'msg' ? 'msg' : v.value ? keyOf(v.value) : ''));
+    const activeIdx = computed(() => Math.max(0, tabs.value.findIndex(t => t.key === activeKey.value)));
     function pick(d) { openViewer({ src: 'doc', proj: d.proj, branch: d.branch, path: d.path, full: v.value?.full }); }
+    function pickTab(t) { if (t.d && t.key !== activeKey.value) pick(t.d); }
+    // Clavier des onglets (motif ARIA) : flèches, Début et Fin déplacent le focus et affichent l'onglet.
+    function tabKey(e) {
+      const n = tabs.value.length, i = activeIdx.value;
+      const j = { ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
+      if (j === undefined) return;
+      e.preventDefault(); pickTab(tabs.value[j]);
+      nextTick(() => { const el = document.getElementById('dvt-' + j); el?.focus(); el?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+    }
+    watch(activeKey, () => nextTick(() => document.getElementById('dvt-' + activeIdx.value)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })));
+    // Repliée, la visionneuse laisse une bande à droite du fil ; ouvrir un autre document la déplie.
+    function fold() { v.value.full = false; v.value.min = true; }
+    function unfold() { v.value.min = false; }
     function copy() { navigator.clipboard?.writeText(String(content.value ?? '')).then(() => toast('Contenu copié.', 'good'), () => toast('Copie refusée par le navigateur.', 'bad')); }
     function explore() { store.ui.explore[v.value.proj] = { branch: v.value.branch, path: v.value.path }; setProject(v.value.proj); store.ui.projTab = 'explorer'; v.value.full = false; location.hash = 'projet'; }
     function close() { store.ui.viewer[store.session] = null; }
     function onKey(e) { if (e.key === 'Escape' && v.value?.full) v.value.full = false; }
     onMounted(() => addEventListener('keydown', onKey)); onBeforeUnmount(() => removeEventListener('keydown', onKey));
-    return { SRV, v, msg, content, kind, lines, st, who, docs, base, pick, copy, explore, close, SVG, timeStr: t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) };
+    return { SRV, v, msg, content, kind, lines, st, who, docs, base, pick, tabs, activeKey, activeIdx, pickTab, tabKey, fold, unfold, copy, explore, close, SVG, timeStr: t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) };
   },
-  template: `<section class="card dviewer" :class="{full: v.full}" aria-label="Visionneuse">
+  template: `<section v-if="v.min" class="card dviewer min" aria-label="Visionneuse repliée">
+  <button class="btn icon sm ghost dv-fold" @click="unfold" aria-expanded="false" aria-label="Déplier la visionneuse" title="Déplier la visionneuse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" v-html="SVG.paneOpen"></svg></button>
+  <button class="dv-strip" @click="unfold" :title="'Déplier la visionneuse : ' + (tabs[activeIdx]?.title || '')" tabindex="-1" aria-hidden="true">
+    <p-icon v-if="who" :p="who" :size="24"/><span class="vt mono">{{ tabs[activeIdx]?.label }}</span><span v-if="tabs.length > 1" class="badge">{{ tabs.length }}</span>
+  </button>
+</section>
+<section v-else class="card dviewer" :class="{full: v.full}" aria-label="Visionneuse">
   <div class="dv-h">
+    <button class="btn icon sm ghost dv-fold" @click="fold" aria-expanded="true" aria-label="Replier la visionneuse" title="Replier la visionneuse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" v-html="SVG.paneClose"></svg></button>
     <p-icon v-if="who" :p="who" :size="30"/>
     <div class="dv-t">
       <b class="mono ell" :title="v.src==='doc' ? v.path : ''">{{ v.src==='doc' ? v.path : 'Message de ' + (who ? who.prenom : 'la persona') }}</b>
@@ -2198,8 +2246,12 @@ app.component('doc-viewer', {
       <button class="btn icon sm ghost" @click="close" title="Fermer la visionneuse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" v-html="SVG.x"></svg><span class="sr">Fermer</span></button>
     </div>
   </div>
-  <div class="dv-docs" v-if="docs.length > 1" aria-label="Documents du fil"><button v-for="d in docs" :key="d.branch + d.path" class="chip" :class="{on: v.src==='doc' && d.path===v.path && d.branch===v.branch}" :title="d.branch + ' · ' + d.path" @click="pick(d)">{{ base(d.path) }}</button></div>
-  <div class="dv-body">
+  <div class="dv-tabs" role="tablist" aria-label="Documents du fil" @keydown="tabKey">
+    <button v-for="(t,i) in tabs" :key="t.key" :id="'dvt-' + i" role="tab" class="dv-tab" :class="{on: t.key===activeKey}" :aria-selected="String(t.key===activeKey)" :tabindex="t.key===activeKey ? 0 : -1" aria-controls="dv-panel" :title="t.title" @click="pickTab(t)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" v-html="t.d ? SVG.file : SVG.thread"></svg><span class="ell">{{ t.label }}</span><span v-if="t.hint" class="hint">{{ t.hint }}</span>
+    </button>
+  </div>
+  <div class="dv-body" id="dv-panel" role="tabpanel" :aria-labelledby="'dvt-' + activeIdx" tabindex="0">
     <div v-if="content === undefined" class="empty">Chargement du document…</div>
     <div v-else-if="content === null" class="empty">Ce document n’existe pas sur la branche {{ v.branch }}.<br>Il a peut-être été renommé ou supprimé.</div>
     <rich-view v-else-if="kind!=='code' && v.mode==='rendu'" :src="content" :kind="kind" mentions/>
@@ -2660,7 +2712,7 @@ app.component('team-view', {
     const timeStr = t => new Date(t).toLocaleTimeString(LOCALE[meUser.value?.prefs?.lang] || 'fr-FR', { hour: '2-digit', minute: '2-digit' });
     return { SRV, curT, openTaskCard, ST_LABEL, SRV_TASK, curS, curSInfo, SUJET_ST, tall, open_, CLAMP, viewer, mp, richMsg, hasBlocks, viewMsg, viewDoc, cardAct, proj, RK, isR, meUser, myVars, store, cur, curP, msgs, team, myThreads, unread, mine, pending, run, runFor, stateOf, open, stop, author, parts, msgBox, plan, validate, refuse, goPlan, P: P_, ENGINES, clock, fmtTok, fmtDur, timeStr, SVG };
   },
-  template: `<div class="team" :class="{viewing: !!viewer}">
+  template: `<div class="team" :class="{viewing: !!viewer, vmin: !!(viewer && viewer.min)}">
   <div class="card team-list" aria-label="Équipe">
     <div class="between lh" style="padding:4px 6px 10px"><b>Équipe</b><span class="muted" style="font-size:12px">{{ team.length }} actives</span></div>
     <button v-for="p in team" :key="p.id" class="pr" :class="{on: curP && curP.id===p.id}" @click="open(p)" :title="ENGINES[p.engine].label + ' · ' + p.model + ' · effort ' + p.effort">

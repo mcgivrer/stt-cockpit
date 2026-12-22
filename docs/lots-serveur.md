@@ -52,6 +52,32 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 - **Dépôts locaux** : `STT_ALLOW_FILE_REPOS=1` accepte `file:///…` pour les tests et le poste unique (serveur embarqué, lot D).
 - **Protocole v2** : un runner v1 est refusé avec la consigne de se mettre à jour.
 
+## Décisions prises pour la visionneuse et les panneaux repliables
+
+Demandé par le DP (2026-12-22), lot sans changement côté serveur.
+
+- **Onglets de la visionneuse** (choix du DP : tous les documents du fil, sans fermeture) :
+  - les boutons de nom de fichier deviennent de vrais onglets, comme dans un éditeur : l'onglet actif se fond dans le document, avec un liseré de la couleur d'accent ;
+  - motif ARIA des onglets : `tablist`, `tab` avec `aria-selected`, `tabpanel` relié à l'onglet actif, un seul onglet dans l'ordre de tabulation ;
+  - au clavier, les flèches, Début et Fin changent d'onglet, et le focus suit ;
+  - la barre d'onglets est toujours là, même avec un seul document. Un message ouvert dans la visionneuse, ou un document ouvert d'ailleurs, y a aussi son onglet ;
+  - deux fichiers du même nom se distinguent par leur dossier, ou par leur branche s'ils ont aussi le même dossier.
+- **Visionneuse repliable** : un bouton à gauche de son en-tête la replie.
+  - Repliée, elle laisse à droite du fil une bande de 48 px : le bouton pour la déplier, la persona, le nom du document affiché à la verticale et le nombre d'onglets. Toute la bande la déplie.
+  - Le fil s'élargit. Entre 901 et 1 440 px, la liste de l'équipe revient.
+  - Ouvrir un autre document la déplie. Le plein écran se quitte en la repliant.
+  - Sur téléphone, où elle occupe tout l'écran, elle se replie en pastille flottante au-dessus du composer.
+- **Menu de gauche repliable** (choix du DP : rail d'icônes) : un bouton dans son en-tête, à droite du logo.
+  - Replié, le menu devient un rail de 64 px : les icônes seules, une infobulle sur chacune, et les compteurs en pastille, sauf celui des machines (« en ligne / enrôlées »). Les libellés restent lus par les lecteurs d'écran.
+  - L'encart du lot et le pied du menu disparaissent ; en mode serveur, un point montre l'état de la connexion.
+  - Sur téléphone, le menu reste un tiroir, sans ce bouton.
+- **État gardé dans le navigateur**, comme les autres préférences d'affichage : le menu replié l'est encore au rechargement. La visionneuse repliée l'est pour son utilisateur, et le reste jusqu'au prochain document ouvert.
+- **Commandes** (Ctrl K) : « Replier ou déplier le menu » (le tiroir sur téléphone), et « Replier la visionneuse » ou « Déplier la visionneuse » quand une visionneuse est ouverte.
+- **Nouvelles règles**, numérotées à la suite (à porter dans la spec) :
+  - `RG_08_22` : les documents du fil en onglets, au clavier ;
+  - `RG_08_23` : visionneuse repliée en bande, en pastille sur téléphone ;
+  - `RG_19_26` : menu de gauche replié en rail d'icônes, gardé dans le navigateur.
+
 ## Décisions prises pour le kanban piloté
 
 - **Numéro de tâche** : chaque carte affiche « lot/tâche » (`L1/T3`), et la fiche le met dans son titre. C'est aussi la référence qu'utilise la cheffe de projet. Dans le prototype hors serveur, les tâches d'un plan sont numérotées `P1/T1`, les autres par leur identifiant.

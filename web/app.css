@@ -59,6 +59,29 @@ a { color: var(--accent); }
 .nav svg { width: 17px; height: 17px; flex: none; }
 .foot { margin-top: auto; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 12px; color: var(--muted); display: grid; gap: 8px; }
 .foot b { color: var(--text-2); }
+/* Menu de gauche : bouton de repli dans son en-tête ; replié, il devient un rail d'icônes (grand écran seulement). */
+.brand-t { flex: 1; min-width: 0; }
+.side-fold { flex: none; margin-left: auto; color: var(--muted); }
+.side-fold:hover { color: var(--text); }
+.side-fold svg { width: 18px; height: 18px; }
+.srv-live.rail-live { display: none; }
+.app { transition: grid-template-columns .18s ease; }
+@media (prefers-reduced-motion: reduce) { .app { transition: none; } }
+@media (min-width: 901px) {
+  .app.side-min { grid-template-columns: 64px minmax(0, 1fr); }
+  .side-min .side { padding: 14px 8px; overflow-x: hidden; }
+  .side-min .brand { flex-direction: column; gap: 8px; padding: 2px 0 10px; }
+  .side-min .brand-t, .side-min .lotbox, .side-min .foot { display: none; }
+  .side-min .side-fold { margin: 0; }
+  .side-min .nav-title { font-size: 0; height: 1px; padding: 0; margin: 10px 10px; background: var(--border); }
+  .side-min .nav a { position: relative; justify-content: center; padding: 9px 0; }
+  .side-min .nav a .nl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .side-min .nav a .count { position: absolute; top: 2px; right: 4px; min-width: 16px; height: 16px; padding: 0 4px; margin: 0; border-radius: 8px; background: var(--surface-3); color: var(--text-2); font-size: 10px; line-height: 16px; text-align: center; }
+  .side-min .nav a .count.wide { display: none; }
+  .side-min .srv-live.rail-live { display: flex; justify-content: center; margin-top: auto; padding: 10px 0 4px; }
+  .side-min .rail-live .dot { margin: 0; }
+}
+@media (max-width: 900px) { .side .brand .side-fold { display: none; } }
 .main { display: flex; flex-direction: column; height: 100dvh; }
 .top { height: 58px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 22px; border-bottom: 1px solid var(--border); background: var(--top-bg); }
 .crumb { color: var(--muted); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -526,17 +549,44 @@ i.hl { width: 12px; height: 12px; border-radius: 3px; display: inline-block; bac
 .dv-t .meta { font-size: 12px; color: var(--muted); }
 .dv-acts { display: flex; align-items: center; gap: 4px; flex: none; }
 .seg.sm button { min-height: 30px; padding: 0 10px; font-size: 12.5px; }
-.dv-docs { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px; border-bottom: 1px solid var(--border); }
-.dv-docs .chip { flex: none; min-height: 28px; font-size: 12px; }
+/* Onglets de la visionneuse : l'onglet actif se fond dans le document, comme dans un éditeur. */
+.dv-tabs { display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; overflow-y: hidden; padding: 6px 10px 0; background: var(--bg-2); border-bottom: 1px solid var(--border); scrollbar-width: thin; flex: none; }
+.dv-tab { flex: none; position: relative; display: inline-flex; align-items: center; gap: 7px; max-width: 240px; height: 34px; margin-bottom: -1px; padding: 0 12px;
+  border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.dv-tab:hover { color: var(--text-2); background: rgba(255, 255, 255, .035); }
+.dv-tab.on { background: var(--surface); color: var(--text); border-color: var(--border); }
+.dv-tab.on::before { content: ""; position: absolute; left: -1px; right: -1px; top: -1px; height: 2px; border-radius: 8px 8px 0 0; background: var(--accent); }
+.dv-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.dv-tab svg { width: 14px; height: 14px; flex: none; }
+.dv-tab.on svg { color: var(--accent); }
+.dv-tab .ell { overflow: hidden; text-overflow: ellipsis; }
+.dv-tab .hint { color: var(--muted); font-size: 11px; font-weight: 400; }
+:root[data-ui=light] .dv-tab:hover { background: rgba(16, 24, 48, .04); }
 .dv-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 18px; }
+.dv-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Visionneuse repliée : une bande à droite du fil, avec le bouton pour la déplier et le document affiché. */
+.team.viewing.vmin { grid-template-columns: 220px minmax(0, 1fr) 48px; }
+.dviewer.min { align-items: center; gap: 8px; padding: 8px 0; }
+.dv-strip { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; padding: 6px 0; border: 0; background: transparent; color: var(--text-2); }
+.dv-strip:hover { color: var(--text); background: rgba(255, 255, 255, .03); }
+.dv-strip .vt { writing-mode: vertical-rl; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 100%; min-height: 0; }
+.dv-strip .badge { padding: 1px 6px; font-size: 10.5px; }
 .dv-body .code { max-height: none; margin: -14px -16px; }
 @media (min-width: 901px) and (max-width: 1440px) {
   .team.viewing { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
   .team.viewing .team-list { display: none; }
+  /* Repliée, la visionneuse rend sa place à la liste de l'équipe et au fil. */
+  .team.viewing.vmin { grid-template-columns: 220px minmax(0, 1fr) 48px; }
+  .team.viewing.vmin .team-list { display: block; }
 }
 @media (max-width: 900px) {
   .dviewer, .dviewer.full { position: fixed; inset: 0; z-index: 70; border-radius: 0; border: 0; }
   .dv-full { display: none; }
+  /* Sur téléphone, la visionneuse repliée devient une pastille flottante qui la rouvre. */
+  .team.viewing.vmin { grid-template-columns: minmax(0, 1fr); }
+  .dviewer.min { inset: auto 12px calc(172px + env(safe-area-inset-bottom, 0px)) auto; flex-direction: row; padding: 4px 6px; border: 1px solid var(--border-2); border-radius: 999px; box-shadow: 0 10px 30px rgba(0, 0, 0, .45); }
+  .dviewer.min .dv-strip { flex-direction: row; padding: 0 8px 0 0; }
+  .dviewer.min .dv-strip .vt { writing-mode: horizontal-tb; max-width: 40vw; }
   .mview span { display: none; }
 }
 
