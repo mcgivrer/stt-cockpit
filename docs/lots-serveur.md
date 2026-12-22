@@ -120,6 +120,17 @@ Demandé par le DP (2026-12-22) : sur sa demande, la cheffe de projet met à jou
   - `RG_30_21` : rétablir une version en crée une nouvelle ;
   - `RG_39_01` à `RG_39_05` : l'écran Prompts (liste des cibles, proposition et diff, texte en service, versions, propositions tranchées).
 
+## Décisions prises pour la démo du prototype
+
+Demandé par le DP (2026-12-22) : mettre à jour le prototype installable avec les derniers changements. La démo hors serveur montre désormais les fusions autorisées et les prompts versionnés ; aucune règle nouvelle.
+
+- **Fusions** (RG_33_14, RG_33_15, RG_25_16) : l'état de la demande vient de la tâche de la démo (`mergeAsk`, `mergeRefused`), affiché comme `merge_state` côté serveur. Une tâche d'une persona en écriture sans relecteur passe en revue avec « fusion à autoriser » ; une persona en lecture seule n'en demande pas. Autoriser, refuser avec une raison (écrite dans le fil de la tâche), fusionner, clore sans fusionner : mêmes libellés et mêmes confirmations qu'en mode serveur. Une fusion faite ailleurs ferme les cartes de fusion de la branche dans le fil Réunion.
+- **Exemple** : T-107, relue et approuvée par Rémi, dont Camille demande la fusion (notification et carte dans le fil Réunion).
+- **Prompts** (RG_30_18 à RG_30_21, RG_39) : l'écran Prompts sert aussi la démo, avec les mêmes réponses que le serveur produites dans le navigateur (`promptVers`, `promptProps`). Les personas de la démo reçoivent les règles communes et le prompt de rôle en service ; l'éditeur de fiche note une version à chaque enregistrement. La démo ne fait pas proposer de version par Camille : l'exemple (consignes de Rémi, à la demande de Frédéric D.) est fourni, avec deux versions des règles communes et un refus.
+- **Diff** : un texte vide n'a aucune ligne ; des consignes ajoutées à une persona qui n'en avait pas ne montrent plus « −1 » (aussi en mode serveur).
+- **Démo déjà ouverte** : elle reçoit ces exemples à sa prochaine ouverture, sans perdre ses données.
+- **Application installable** (PWA) : construite depuis `web/` (et non plus depuis une copie du prototype), le service worker ne met jamais en cache `/api/` ni `/ws/`. Hors serveur, la détection du serveur laisse une requête 404 dans la console.
+
 ## Décisions prises pour la visionneuse et les panneaux repliables
 
 Demandé par le DP (2026-12-22), lot sans changement côté serveur.

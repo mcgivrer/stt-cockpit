@@ -223,6 +223,56 @@ function seedTasks() {
     Object.assign(t('l-301', 'Export CSV de la télémétrie', 'nora', 'high', 90, 'en-cours', 1, 'Un fichier par jour : horodatage, capteur, valeur, unité.', 51000, 5), { lot: 'T1 · Export', project: 'telemetrie-labo', machine: 'labo-iot' }),
   ]);
 }
+// Insère une notification avant la première plus ancienne, ou un message juste après le dernier plus ancien que lui
+// (les messages d'un fil de la démo ne sont pas tous rangés par date).
+function putAt(list, x, newestFirst) {
+  if (newestFirst) { const i = list.findIndex(y => y.at < x.at); if (i < 0) list.push(x); else list.splice(i, 0, x); return; }
+  let i = -1; list.forEach((y, k) => { if (y.at <= x.at) i = k; }); list.splice(i + 1, 0, x);
+}
+/** Démo (RG_25_16, RG_33_14) : Rémi a approuvé la revue de t-107 ; Camille demande la fusion, qui attend le DP. */
+function seedFusion() {
+  const name = 'persona/lea/t-107-codex-delta', t = store.tasks.find(x => x.id === 't-107'), b = store.git['stt-cockpit']?.branches[name];
+  if (!t || t.status !== 'revue' || !b || b.merged) return;
+  const at = Date.now() - 20 * 60e3;
+  Object.assign(t, { reviewOk: 'Rémi', mergeAsk: { by: 'camille', at, why: 'Rémi a approuvé la revue (aucun constat bloquant) ; Nora attend cette fusion pour le runner aarch64.' } });
+  const h = t.history || (t.history = []);
+  h.forEach(x => { if (x.s === 'revue' && x.at > at - 30 * 60e3) x.at = at - 45 * 60e3; });
+  h.push({ at: at - 5 * 60e3, s: 'revue approuvée', by: 'Rémi' }, { at, s: 'fusion à autoriser', by: 'Camille' });
+  h.sort((a, b) => a.at - b.at);
+  const r = store.threads['stt-cockpit/reunion'];
+  if (r) putAt(r.msgs, { id: 'w5', from: 'system', at, text: '', card: { kind: 'decision', level: 'warn', title: 'Fusion à autoriser : Adaptateur Codex, usage en delta',
+    text: 'Camille demande la fusion : Rémi a approuvé la revue de Léa. Elle attend l’autorisation du superviseur du projet ou d’un admin.',
+    fields: [['Branche', name], ['Commits', String(b.commits.length)], ['Demandée par', 'Camille (cheffe de projet)']],
+    actions: [{ label: 'Voir les changements', act: 'open-doc', arg: { proj: 'stt-cockpit', branch: name, path: 'cockpit/src/adapters/codex.ts' } }, { label: 'Autoriser la fusion', act: 'merge', arg: { proj: 'stt-cockpit', branch: name }, primary: true }] } });
+  putAt(store.notifs, { id: 'n5', at, level: 'warn', title: 'Fusion à autoriser : Codex en delta', text: 'Camille demande la fusion de la branche de Léa, relue et approuvée par Rémi.', hash: 'taches', task: 't-107', project: 'stt-cockpit', audience: 'project:stt-cockpit', read: {} }, true);
+}
+/** Démo (RG_30_18 à RG_30_21) : une version des règles communes déjà validée, une refusée, et une proposition pour Rémi qui attend un admin. */
+function seedPrompts() {
+  const now = Date.now(), base = D.prompts._commun, fred = 'u-fred', key = 'stt-cockpit/u-fred:camille';
+  const anchor = '- Tu n\'écris jamais de secret';
+  if (!base.includes(anchor)) return;
+  const v1 = base.replace(anchor, '- Tu cites le numéro de la tâche (par exemple L1/T3) dans tes messages, tes commits et ton rapport.\n' + anchor);
+  store.promptVers = store.promptVers || {};
+  store.promptProps = store.promptProps || [];
+  if (!store.promptVers.commun) store.promptVers.commun = [
+    { version: 0, text: base, note: 'règles du pack', by_user: null, created_at: null },
+    { version: 1, text: v1, note: 'proposée par Camille à la demande de Frédéric D., validée par Frédéric D. : citer le numéro de la tâche partout', by_user: fred, created_at: now - 2 * 86400e3 }];
+  const pp = (id, o) => { if (!store.promptProps.some(x => x.id === id)) store.promptProps.push(Object.assign({ id, project_id: 'stt-cockpit', thread_id: key, proposed_by: 'camille', requested_by: fred, decided_by: null, decided_at: null, note: '', version: null }, o)); };
+  pp('pp-c1', { target: 'commun', part: 'regles', base, text: v1, summary: 'Citer le numéro de la tâche (L1/T3) dans les messages, les commits et les rapports.', status: 'validee', version: 1, decided_by: fred, decided_at: now - 2 * 86400e3, created_at: now - 2 * 86400e3 - 30 * 60e3 });
+  pp('pp-c2', { target: 'commun', part: 'regles', base: v1, text: v1.replace(anchor, '- Tes messages de commit sont en anglais.\n' + anchor), summary: 'Écrire les messages de commit en anglais.', status: 'refusee', decided_by: fred, decided_at: now - 86400e3, note: 'Les commits restent en français, comme le reste du dépôt.', created_at: now - 86400e3 - 20 * 60e3 });
+  const remi = store.personas.find(x => x.id === 'remi');
+  if (!remi || remi.extra || store.promptProps.some(x => x.id === 'pp-r1')) return;
+  const text = '- Commence ton rapport par les constats `blocking`, puis les autres par gravité.\n- Vérifie que chaque demande de fusion cite la tâche (par exemple L1/T3) et sa branche ; sinon, rends `changes_requested`.';
+  const at = now - 15 * 60e3;
+  pp('pp-r1', { target: 'remi', part: 'consignes', base: '', text, summary: 'Deux consignes de revue : les constats bloquants en tête, et le numéro de tâche vérifié sur chaque demande de fusion.', status: 'proposee', created_at: at });
+  const th = thread(key);
+  putAt(th.msgs, { id: 'pv1', from: 'u:' + fred, at: at - 60e3, text: '@Camille ajoute une consigne à Rémi : les constats bloquants d’abord, et vérifier que chaque demande de fusion cite la tâche.' });
+  putAt(th.msgs, { id: 'pv2', from: 'p:camille', at: at - 20e3, status: 'done', text: 'C’est noté. Je propose une nouvelle version des consignes propres de Rémi, avec deux lignes. Un admin la valide dans l’écran Prompts ; Rémi ouvrira alors une nouvelle session.' });
+  putAt(th.msgs, { id: 'pv3', from: 'system', at, text: '', card: { kind: 'decision', level: 'warn', title: 'Nouvelle version de prompt à valider : Rémi', text: 'Camille propose une nouvelle version des consignes propres de Rémi, à ta demande.',
+    fields: [['Persona', 'Rémi · reviewer'], ['Partie', 'consignes propres'], ['Changement', '+2 lignes']],
+    actions: [{ label: 'Voir la proposition', act: 'goto', arg: 'prompts' }, { label: 'Valider la version', act: 'prompt', arg: { id: 'pp-r1' }, primary: true }] } });
+  putAt(store.notifs, { id: 'n6', at, level: 'warn', title: 'Prompt à valider : Rémi', text: 'Camille propose une nouvelle version des consignes de Rémi, à la demande de Frédéric D.', hash: 'prompts', prompt: 'pp-r1', audience: 'admins', read: {} }, true);
+}
 function seedReleases() {
   const tg = (v, n) => TARGETS.map((t, i) => ({ target: t, size: +(n + i * .35).toFixed(1), sha: hex(4), sig: true }));
   return {
@@ -354,6 +404,8 @@ function migrate() {
    addDemoDocs(store.git);
  }
  if (!store.releases) store.releases = seedReleases();
+ if (!store.ui.fusionSeed) { store.ui.fusionSeed = 1; seedFusion(); }
+ if (!store.ui.promptSeed) { store.ui.promptSeed = 1; seedPrompts(); }
  for (const u of store.users) {
   if (!u.username) u.username = u.email.split('@')[0].toLowerCase();
   if (u.seen === undefined) { u.seen = u.last || '—'; const [a, ...b] = u.name.split(' '); u.first = a; u.last = b.join(' '); }
@@ -534,7 +586,7 @@ function srvNotif(n) {
 /** Prompts versionnés (admins) : relus après une proposition, une décision, un rétablissement ou une fiche modifiée. */
 let srvPromptsT = 0;
 function srvLoadPrompts() {
-  if (me_()?.role !== 'admin') return;
+  if (!SRV.on || me_()?.role !== 'admin') return;
   clearTimeout(srvPromptsT);
   srvPromptsT = setTimeout(() => SRVX.api('/prompts').then(r => { SRV.prompts = r; }).catch(() => {}), 150);
 }
@@ -1113,10 +1165,13 @@ const active = () => store.personas.filter(p => p.status === 'active');
 const findMention = name => { const n = norm(name); return store.personas.find(p => norm(p.prenom) === n || p.id === n || (p.aliases || []).some(a => norm(a) === n)); };
 const isLead = p => p.roleKey === 'cheffe-de-projet';
 function lead(proj = curProjId()) { return teamOf(proj).find(isLead); }
-function rolePrompt(p) {
+function packRole(p) {
   const base = D.prompts[p.roleKey] || `# ${p.prenom}, ${p.role}\n\nTu es ${p.role} dans l’équipe.`;
-  return base.replace(/^# .*$/m, `# ${p.prenom}, ${p.role.toLowerCase()}`) + (p.extra ? `\n\n## Consignes propres\n${p.extra}` : '');
+  return base.replace(/^# .*$/m, `# ${p.prenom}, ${p.role.toLowerCase()}`);
 }
+/** Prompt de rôle en service : le texte propre à la persona s'il existe (RG_30_18), sinon celui du pack. */
+const roleText = p => p.promptText || packRole(p);
+function rolePrompt(p) { return roleText(p) + (p.extra ? `\n\n## Consignes propres\n\n${p.extra}` : ''); }
 function teamLines(proj = curProjId()) { return teamOf(proj).map(p => `- ${p.prenom} (@${p.id}) : ${p.role}, ${ENGINES[p.engine].label} ${p.model}, effort ${p.effort}`).join('\n'); }
 function machinesFor(p, uid) {
   return store.machines.filter(m => m.online && m.engines.includes(p.engine)
@@ -1395,7 +1450,7 @@ async function doRun(p, key, text, uid, opts) {
   try {
     const sample = useClaude() ? await getSample() : null;
     if (planMode) {
-      const prompt = `${D.prompts._commun}\n\n${rolePrompt(p)}\n\n## Équipe du projet ${store.projects.find(x => x.id === projOfKey(key))?.name || ''}\n${teamLines(projOfKey(key))}\n\n## Fil\n${transcript(key, 8)}\n\n${sj ? sujetPrompt(sj, opts.kickoff) : ''}${opts.kickoff ? 'Ouverture du cadrage' : 'Nouvelle demande du DP'} : """${text}"""\n\nRéponds uniquement par un objet JSON, sans texte autour :\n{"reponse": "2 à 4 phrases en ${LANG_PROMPT[langOf(uid)]} pour le DP", "objectif": "une phrase vérifiable", "taches": [{"titre": "court", "persona": "id d’une persona active, jamais ${p.id}", "brief": "1 à 2 phrases autonomes", "effort": "low|medium|high|xhigh|max", "estimation_min": 30}]}\nDe 0 à 5 tâches : 0 si la demande n’appelle pas de travail. Ajoute une tâche de relecture si une persona reviewer est active.`;
+      const prompt = `${commonText()}\n\n${rolePrompt(p)}\n\n## Équipe du projet ${store.projects.find(x => x.id === projOfKey(key))?.name || ''}\n${teamLines(projOfKey(key))}\n\n## Fil\n${transcript(key, 8)}\n\n${sj ? sujetPrompt(sj, opts.kickoff) : ''}${opts.kickoff ? 'Ouverture du cadrage' : 'Nouvelle demande du DP'} : """${text}"""\n\nRéponds uniquement par un objet JSON, sans texte autour :\n{"reponse": "2 à 4 phrases en ${LANG_PROMPT[langOf(uid)]} pour le DP", "objectif": "une phrase vérifiable", "taches": [{"titre": "court", "persona": "id d’une persona active, jamais ${p.id}", "brief": "1 à 2 phrases autonomes", "effort": "low|medium|high|xhigh|max", "estimation_min": 30}]}\nDe 0 à 5 tâches : 0 si la demande n’appelle pas de travail. Ajoute une tâche de relecture si une persona reviewer est active.`;
       promptChars = prompt.length;
       if (sample) {
         let val;
@@ -1419,7 +1474,7 @@ async function doRun(p, key, text, uid, opts) {
         notify({ level: 'info', title: 'Plan à valider', text: `${p.prenom} propose ${tasks.length} tâche${tasks.length > 1 ? 's' : ''} : ${store.plans[id].objectif}`, hash: 'equipe', project: proj, thread: key, audience: uid });
       }
     } else {
-      const prompt = `${D.prompts._commun}\n\n${rolePrompt(p)}\n\n## Équipe du projet ${store.projects.find(x => x.id === projOfKey(key))?.name || ''}\n${teamLines(projOfKey(key))}\n\n## Cadre de ce prototype\nTu tournes dans le prototype web du cockpit STT, sans accès aux fichiers ni aux outils. Réponds par écrit comme tu le ferais au début de ton travail : ton analyse, ce que tu vas faire, les questions qui bloquent. N’invente aucun résultat d’exécution (tests, commandes, fichiers modifiés). Réponds en ${LANG_PROMPT[langOf(uid)]}, en 160 mots de texte au plus, sans titre Markdown. Mise en forme possible : Markdown ; un bloc \`\`\`mermaid pour un schéma (flowchart, gantt, sequenceDiagram) ; une formule entre $$ et $$ ; un bloc \`\`\`html pour un tableau de bord, sans script ni attribut style, avec les classes dash, kpis, kpi, card, grid2, board, col, item, tag, ok, warn, ko et des éléments table, meter ou svg ; un bloc \`\`\`card contenant un JSON {kind: decision|alerte|info, title, text, actions: [{label, act: \"choose\", arg: texte de la réponse}]} pour poser une question à boutons. Les blocs ne comptent pas dans la limite de mots. Effort demandé : ${effort}.\n\n## Fil\n${transcript(key, 10)}\n\n${opts.task ? `Tâche confiée par la cheffe de projet : ${text}` : `Nouveau message : ${text}`}\n\nRéponds maintenant en tant que ${p.prenom}.`;
+      const prompt = `${commonText()}\n\n${rolePrompt(p)}\n\n## Équipe du projet ${store.projects.find(x => x.id === projOfKey(key))?.name || ''}\n${teamLines(projOfKey(key))}\n\n## Cadre de ce prototype\nTu tournes dans le prototype web du cockpit STT, sans accès aux fichiers ni aux outils. Réponds par écrit comme tu le ferais au début de ton travail : ton analyse, ce que tu vas faire, les questions qui bloquent. N’invente aucun résultat d’exécution (tests, commandes, fichiers modifiés). Réponds en ${LANG_PROMPT[langOf(uid)]}, en 160 mots de texte au plus, sans titre Markdown. Mise en forme possible : Markdown ; un bloc \`\`\`mermaid pour un schéma (flowchart, gantt, sequenceDiagram) ; une formule entre $$ et $$ ; un bloc \`\`\`html pour un tableau de bord, sans script ni attribut style, avec les classes dash, kpis, kpi, card, grid2, board, col, item, tag, ok, warn, ko et des éléments table, meter ou svg ; un bloc \`\`\`card contenant un JSON {kind: decision|alerte|info, title, text, actions: [{label, act: \"choose\", arg: texte de la réponse}]} pour poser une question à boutons. Les blocs ne comptent pas dans la limite de mots. Effort demandé : ${effort}.\n\n## Fil\n${transcript(key, 10)}\n\n${opts.task ? `Tâche confiée par la cheffe de projet : ${text}` : `Nouveau message : ${text}`}\n\nRéponds maintenant en tant que ${p.prenom}.`;
       promptChars = prompt.length;
       if (sample) {
         const r = await sample(prompt, { modelTier: tierOf(effort), signal: ctrl.signal, cache: false, onText: ({ text: t }) => { if (t && t !== 'Thinking...') msg.text = t; } });
@@ -1490,7 +1545,7 @@ const app = createApp({
     const narrow = () => matchMedia('(max-width: 900px)').matches;
     function toggleSide() { store.ui.sideMin = !store.ui.sideMin; }
     const navTip = label => (sideMin.value ? label : null);
-    const promptsPending = computed(() => (SRV.prompts?.proposals || []).filter(x => x.status === 'proposee').length);
+    const promptsPending = computed(() => ((SRV.on ? SRV.prompts?.proposals : store.promptProps) || []).filter(x => x.status === 'proposee').length);
     const me = computed(() => store.users.find(u => u.id === store.session));
     const isAdmin = computed(() => me.value?.role === 'admin');
     const ADMIN = ['personas', 'persona', 'machines', 'acces', 'releases', 'audit', 'prompts'];
@@ -1580,7 +1635,7 @@ const app = createApp({
         add('Aller à', 'go-releases', 'Releases des runners', 'release', () => go('releases'), { kw: 'versions mise à jour déploiement' });
         add('Aller à', 'go-acces', 'Utilisateurs et accès', 'lock', () => go('acces'), { kw: 'comptes rôles invitations demandes' });
         if (SRV.on) add('Aller à', 'go-audit', 'Journal d’audit', 'audit', () => go('audit'), { kw: 'audit traces historique qui a fait quoi sécurité' });
-        if (SRV.on) add('Aller à', 'go-prompts', 'Prompts des personas', 'edit', () => go('prompts'), { kw: 'versions règles communes consignes propositions valider rétablir', hint: promptsPending.value ? `${promptsPending.value} à valider` : '' });
+        add('Aller à', 'go-prompts', 'Prompts des personas', 'edit', () => go('prompts'), { kw: 'versions règles communes consignes propositions valider rétablir', hint: promptsPending.value ? `${promptsPending.value} à valider` : '' });
       }
       // Créer
       if (projs.value.length) add('Créer', 'new-sujet', 'Nouveau sujet', 'plus', () => { intent('nouveau-sujet'); go('accueil'); }, { kw: 'besoin cadrer demande' });
@@ -1730,7 +1785,7 @@ const app = createApp({
       <template v-if="isAdmin">
         <div class="nav-title">Configuration</div>
         <a href="#personas" :class="{on: view0==='personas' || view0==='persona'}" :title="navTip('Personas')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.personas"></svg><span class="nl">Personas</span><span class="count">{{ active().length }}</span></a>
-        <a v-if="SRV.on" href="#prompts" :class="{on: view0==='prompts'}" :title="navTip('Prompts')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.edit"></svg><span class="nl">Prompts</span><span class="count" v-if="promptsPending" style="color:var(--warn)" :title="promptsPending + ' à valider'">{{ promptsPending }}</span></a>
+        <a href="#prompts" :class="{on: view0==='prompts'}" :title="navTip('Prompts')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.edit"></svg><span class="nl">Prompts</span><span class="count" v-if="promptsPending" style="color:var(--warn)" :title="promptsPending + ' à valider'">{{ promptsPending }}</span></a>
         <a href="#releases" :class="{on: view0==='releases'}" :title="navTip('Releases des runners')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.release"></svg><span class="nl">Releases des runners</span><span class="count" v-if="lateMachines" style="color:var(--warn)">{{ lateMachines }}</span></a>
         <a href="#acces" :class="{on: view0==='acces'}" style="order:0" :title="navTip('Utilisateurs et accès')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.lock"></svg><span class="nl">Utilisateurs et accès</span><span class="count" v-if="store.users.some(u=>u.status==='demande')" style="color:var(--warn)">{{ store.users.filter(u=>u.status==='demande').length }}</span></a>
         <a v-if="SRV.on" href="#audit" :class="{on: view0==='audit'}" :title="navTip('Journal d’audit')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.audit"></svg><span class="nl">Journal d’audit</span></a>
@@ -1823,8 +1878,7 @@ const app = createApp({
       <machines-view v-else-if="view==='machines'"/>
       <access-view v-else-if="view==='acces'"/>
       <srv-audit-view v-else-if="view==='audit' && SRV.on"/>
-      <srv-prompts-view v-else-if="view==='prompts' && SRV.on"/>
-      <div v-else-if="view==='prompts'" class="card pad forbidden"><h1 class="h1">Prompts</h1><p class="sub">Les versions des prompts vivent sur le serveur. Ouvre le cockpit depuis un serveur pour les consulter.</p><p><a class="btn" href="#accueil">Revenir à l’accueil</a></p></div>
+      <srv-prompts-view v-else-if="view==='prompts'"/>
       <div v-else-if="view==='audit'" class="card pad forbidden"><h1 class="h1">Journal d’audit</h1><p class="sub">Le journal d’audit vit sur le serveur : il trace les actions réelles des comptes. Ouvre le cockpit depuis un serveur pour le consulter.</p><p><a class="btn" href="#accueil">Revenir à l’accueil</a></p></div>
       <account-view v-else-if="view==='compte'" :key="me.id"/>
       <tasks-view v-else-if="view==='taches'" :key="curProj"/>
@@ -2727,12 +2781,24 @@ app.component('team-view', {
         send();
         return;
       }
+      // RG_30_19 : seul un admin valide une nouvelle version de prompt, après confirmation.
+      if (a.act === 'prompt') {
+        if (u.role !== 'admin') { toast('Seul un admin valide une nouvelle version de prompt.', 'bad'); return; }
+        dialog.value = { title: 'Valider la nouvelle version', ok: 'Valider la version',
+          text: 'Le prompt change pour les prochains messages : la persona concernée (toute l’équipe pour les règles communes) ouvre une nouvelle session. La version actuelle reste dans l’historique de l’écran Prompts, où elle se rétablit.',
+          run: () => srvTry(() => demoPromptsApi(`/prompts/proposals/${a.arg.id}`, { body: { action: 'validate' } })).then(r => { if (r) toast(`${promptLabel(r.proposal)} : version ${r.proposal.version} en service.`, 'good'); }) };
+        return;
+      }
+      // RG_33_14 : venant du DP, une carte de revue ou de fusion fusionne la branche, après une confirmation qui nomme la branche et sa cible.
       if (a.act === 'merge') {
         const pr = store.projects.find(x => x.id === a.arg.proj);
         if (!pr || !canManage(pr)) { toast('Seul un admin ou le superviseur du projet peut fusionner.', 'bad'); return; }
         const b = store.git[a.arg.proj]?.branches[a.arg.branch];
         if (!b || b.merged) { m.cardDone[i] = 'Branche déjà fusionnée.'; return; }
-        mergeBranch(a.arg.proj, a.arg.branch, u.name); m.cardDone[i] = `Fusionnée par ${first} à ${timeStr(Date.now())}`; return;
+        const n = b.commits.length;
+        dialog.value = { title: a.label, ok: a.label, run: () => { authorizeMerge(a.arg.proj, a.arg.branch, u); m.cardDone[i] = `Fusionnée par ${first} à ${timeStr(Date.now())}`; },
+          text: `La branche ${a.arg.branch} (${n} commit${n > 1 ? 's' : ''}) sera fusionnée dans ${pr.branch || 'la branche principale'} : une machine du parc la fusionne, après la vérification du dépôt, puis la pousse.` };
+        return;
       }
       if (a.act === 'choose') {
         const p = P(m.from.slice(2)); m.cardDone[i] = `${first} a choisi : ${a.label}`;
@@ -3274,7 +3340,7 @@ app.component('persona-editor', {
       catch (e) { srvPrompt.value = e.message; }
     }
     if (SRV.on) watch(() => [showFull.value, JSON.stringify(f)], () => { serverProblems.value = []; if (!showFull.value) return; clearTimeout(previewTimer); previewTimer = setTimeout(preview, 350); });
-    const fullPrompt = computed(() => (SRV.on ? srvPrompt.value || 'Chargement…' : `${D.prompts._commun}\n\n${rolePrompt(f.prenom ? f : { ...f, prenom: 'Persona' })}`));
+    const fullPrompt = computed(() => (SRV.on ? srvPrompt.value || 'Chargement…' : `${commonText()}\n\n${rolePrompt(f.prenom ? f : { ...f, prenom: 'Persona' })}`));
     // RG_30_14 : en mode serveur, une version suivante seulement si ce que reçoit le CLI change.
     const nextVersion = computed(() => {
       if (!orig) return 1;
@@ -3299,8 +3365,10 @@ app.component('persona-editor', {
       if (blocked.value) return;
       if (SRV.on) return srvSave();
       const out = clone(f); out.prenom = out.prenom.trim(); out.id = newId.value;
-      if (orig) { Object.assign(orig, out, { version: orig.version + 1 }); toast(`${out.prenom} enregistrée en version ${orig.version}.`, 'good'); }
-      else { out.version = 1; store.personas.push(out); toast(`${out.prenom} rejoint l’équipe (version 1).`, 'good'); }
+      // RG_30_20 : la fiche enregistrée devient une version du prompt ; un autre modèle de rôle reprend le prompt du pack.
+      if (orig && out.roleKey !== orig.roleKey) out.promptText = '';
+      if (orig) { keepPromptBase(orig); Object.assign(orig, out, { version: orig.version + 1 }); notePromptVersion(orig, 'fiche modifiée'); toast(`${out.prenom} enregistrée en version ${orig.version}.`, 'good'); }
+      else { out.version = 1; store.personas.push(out); notePromptVersion(out, 'création de la persona'); toast(`${out.prenom} rejoint l’équipe (version 1).`, 'good'); }
       leave(true);
     }
     function leave(force) {
@@ -3817,15 +3885,24 @@ function commitProduct(proj, pid, taskId, titre, text, machine) {
   if (wt.state === 'revue' && !wt.pr) wt.pr = 1 + Math.max(0, ...repo.worktrees.map(w => w.pr || 0), 12);
   return { proj, branch: br, path };
 }
-function mergeBranch(proj, name, by) {
+function demoTaskOf(id) { return id ? store.tasks.find(x => x.id === id) || Object.values(store.plans).flatMap(pl => pl.tasks).find(x => x.id === id) : null; }
+/** Fusion décidée par le DP (RG_33_14) : son geste vaut autorisation, et la demande qui attendait est close. */
+function authorizeMerge(proj, name, u) {
+  const b = store.git[proj]?.branches[name]; if (!b || b.merged) return;
+  const t = demoTaskOf(b.task), ask = t?.mergeAsk;
+  if (t) { logT(t, 'fusionnée', `${u.first || u.name} · fusion autorisée`); delete t.mergeAsk; delete t.mergeRefused; }
+  for (const m of store.threads[reunionKey(proj)]?.msgs || []) if (!m.cardDone?.[0] && (m.card?.actions || []).some(a => a.act === 'merge' && a.arg?.branch === name)) m.cardDone = { ...(m.cardDone || {}), 0: `Fusionnée par ${u.first || u.name} à ${timeStr(Date.now())}` };
+  mergeBranch(proj, name, u.name, ask ? `à la demande de ${ask.by ? (P(ask.by)?.prenom || ask.by) + ' (cheffe de projet)' : 'la tâche, sans relecteur'}, autorisée par ${u.name}` : '');
+}
+function mergeBranch(proj, name, by, how = '') {
   const repo = store.git[proj], b = repo?.branches[name]; if (!b || b.merged) return;
   Object.assign(repo.main, b.files); (b.deleted || []).forEach(x => delete repo.main[x]);
   repo.branches.main.commits.unshift({ sha: hex(4).slice(0, 7), msg: `Merge ${name}`, author: by, at: Date.now(), files: Object.keys(b.files) });
   b.merged = true;
   const wt = repo.worktrees.find(w => w.branch === name); if (wt) { wt.state = 'fusionne'; wt.dirty = []; }
-  const t = store.tasks.find(x => x.id === b.task) || Object.values(store.plans).flatMap(pl => pl.tasks).find(x => x.id === b.task);
+  const t = demoTaskOf(b.task);
   if (t && t.status === 'revue') { t.status = 'fait'; logT(t, 'fait', by); }
-  notify({ level: 'good', title: `Fusion : ${name}`, text: `${by} a fusionné la branche dans ${store.projects.find(x => x.id === proj)?.branch || 'main'}.`, hash: 'projet', tab: 'worktrees', project: proj, audience: 'project:' + proj });
+  notify({ level: 'good', title: `Fusion : ${name}`, text: how ? `Branche fusionnée dans ${store.projects.find(x => x.id === proj)?.branch || 'main'}, ${how}.` : `${by} a fusionné la branche dans ${store.projects.find(x => x.id === proj)?.branch || 'main'}.`, hash: 'projet', tab: 'worktrees', project: proj, audience: 'project:' + proj });
 }
 function lineDiff(a, b) {
   const A = a.split('\n'), B = b.split('\n'), n = A.length, m = B.length;
@@ -4060,7 +4137,7 @@ app.component('project-view', {
     function explore(w) { ex.value.branch = w.branch; const ch = Object.keys(repo.value.branches[w.branch]?.files || {}); ex.value.path = ch[0] || 'README.md'; tab.value = 'explorer'; }
     function merge(w) {
       dialog.value = { title: `Fusionner ${w.branch}`, text: `Les ${ahead(w.branch)} commit(s) de ${P(w.persona)?.prenom} rejoignent ${pr.value.branch}. La tâche liée passe en Terminé et le worktree peut être supprimé.`, ok: 'Fusionner',
-        run: () => { mergeBranch(pr.value.id, w.branch, me_().name); toast(`${w.branch} fusionnée dans ${pr.value.branch}.`, 'good'); } };
+        run: () => { authorizeMerge(pr.value.id, w.branch, me_()); toast(`${w.branch} fusionnée dans ${pr.value.branch}.`, 'good'); } };
     }
     function removeWt(w) {
       if (w.dirty.length) return toast('Le worktree a des modifications non commitées.', 'bad');
@@ -4365,11 +4442,21 @@ async function startTask(w, by) {
   if (t.status !== 'en-cours') return;
   t.status = m && m.status === 'done' ? (P(p.reviewer)?.status === 'active' ? 'revue' : 'fait') : m?.status === 'stopped' ? 'a-faire' : 'echec';
   logT(t, t.status, p.prenom);
-  if (m && m.status === 'done') { m.doc = commitProduct(proj, p.id, t.id || w.id, t.titre, m.text, m.meta?.machine); taskDone(proj, p, t, m); }
+  if (m && m.status === 'done') { m.doc = commitProduct(proj, p.id, t.id || w.id, t.titre, m.text, m.meta?.machine); taskDone(proj, p, t, m, w.id); }
   else if (t.status === 'echec') notify({ level: 'bad', title: `Échec : ${t.titre}`, text: `${p.prenom} n’a pas terminé la tâche. Relance-la depuis Tâches.`, hash: 'taches', project: proj, audience: 'project:' + proj });
 }
-function taskDone(proj, p, t, m) {
+function taskDone(proj, p, t, m, wid) {
   const rev = P(p.reviewer), doc = m.doc;
+  if (t.status === 'fait' && doc?.branch && p.access !== 'lecture') {
+    t.status = 'revue'; t.mergeAsk = { by: null, at: Date.now(), why: `${p.prenom} n’a pas de relecteur : sa branche attend l’autorisation du DP pour être fusionnée.` };
+    logT(t, 'fusion à autoriser', 'Cockpit');
+    const wt = store.git[proj]?.worktrees.find(x => x.branch === doc.branch); if (wt) wt.state = 'revue';
+    notify({ level: 'warn', title: `Fusion à autoriser : ${t.titre}`, text: `${p.prenom} a commité son livrable ; la tâche n’a pas de relecteur. La fusion attend le superviseur du projet ou un admin.`, hash: 'taches', task: wid || t.id, project: proj, audience: 'project:' + proj });
+    addMsg(reunionKey(proj), { from: 'system', text: '', card: { kind: 'decision', level: 'warn', title: `Fusion à autoriser : ${t.titre}`, text: `${p.prenom} a commité son livrable ; la tâche n’a pas de relecteur. La fusion attend l’autorisation du superviseur du projet ou d’un admin.`,
+      fields: [['Branche', doc.branch], ['Fichier', doc.path], ['Machine', m.meta?.machine || '—']],
+      actions: [{ label: 'Ouvrir le livrable', act: 'open-doc', arg: { proj, branch: doc.branch, path: doc.path } }, { label: 'Autoriser la fusion', act: 'merge', arg: { proj, branch: doc.branch }, primary: true }] } });
+    return;
+  }
   if (t.status === 'revue') {
     notify({ level: 'info', title: `Revue demandée : ${t.titre}`, text: `${p.prenom} a terminé ; ${rev?.prenom || 'le relecteur'} relit avant fusion.`, hash: 'projet', tab: 'worktrees', project: proj, audience: 'project:' + proj });
     addMsg(reunionKey(proj), { from: 'system', text: '', card: { kind: 'revue', level: 'warn', title: `Revue prête : ${t.titre}`, text: `${p.prenom} a commité son livrable sur sa branche. ${rev?.prenom || 'Le relecteur'} relit avant fusion.`,
@@ -4387,7 +4474,10 @@ app.component('tasks-view', {
     const projId = computed(() => props.proj || curProjId());
     const projName = computed(() => store.projects.find(x => x.id === projId.value)?.name || '');
     const tasks = computed(() => allTasks(projId.value));
-    const br = w => (w.srv ? srvBranch(w.srv) : taskBranch(w.t.project || w.plan?.project || projId.value, w.t.id));
+    // Démo : l'état de la demande de fusion vient de la tâche (à autoriser, refusée), comme merge_state côté serveur.
+    const demoBranch = w => { const b = taskBranch(w.t.project || w.plan?.project || projId.value, w.t.id); if (!b) return null;
+      const t = w.t; return Object.assign(b, { ms: b.merged ? null : t.mergeAsk ? 'a-autoriser' : t.mergeRefused ? 'refusee' : null, note: b.merged ? '' : t.mergeRefused?.note || t.mergeAsk?.why || '' }); };
+    const br = w => (w.srv ? srvBranch(w.srv) : demoBranch(w));
     // Mode serveur : les fils du projet sont lus pour « Ouvrir le fil » ; diff, reprise et relance propres à la fiche.
     if (SRV.on) srvLoadThreads(projId.value);
     const diff = ref(null), rw = reactive({ id: null, note: '' }), rf = reactive({ id: null, note: '' }), retryTo = ref('');
@@ -4480,7 +4570,8 @@ app.component('tasks-view', {
     // Fiche : lancer une tâche du backlog, ou l'y remettre (mêmes gestes que le glisser-déposer).
     const canLaunch = w => !!w.srv && canAct(w) && w.srv.origin === 'plan' && w.srv.status === 'a-faire';
     // Tâche close à la main sans fusion : sa branche attend encore (badge « non fusionnée », « Fusionner » dans la fiche).
-    const unmerged = w => !!w.srv && w.srv.status === 'terminee' && !!w.srv.branch && w.srv.commits > 0 && !['fusionnee', 'a-fusionner', 'en-cours'].includes(w.srv.merge_state);
+    const unmerged = w => (w.srv ? w.srv.status === 'terminee' && !!w.srv.branch && w.srv.commits > 0 && !['fusionnee', 'a-fusionner', 'en-cours'].includes(w.srv.merge_state)
+      : w.t.status === 'fait' && P(w.t.persona)?.access !== 'lecture' && !!br(w) && !br(w).merged && br(w).commits > 0);
     const canBacklog = w => !!w.srv && canAct(w) && w.srv.origin === 'plan' && (w.srv.status === 'prete' || w.srv.status === 'en-cours' || (w.srv.status === 'a-faire' && !w.srv.held && !pilote.value));
     /** Colonnes où la tâche peut être déposée, selon son statut et les droits du compte ; « En revue » n'en fait jamais partie. */
     function targets(w) {
@@ -4545,24 +4636,39 @@ app.component('tasks-view', {
     }
     function act(w, a) {
       if (w.srv) return srvAct(w, a);
-      const t = w.t, by = me.value.first || me.value.name;
+      const t = w.t, by = me.value.first || me.value.name, b = br(w);
+      // RG_33_14 : le geste direct du DP vaut autorisation, après une confirmation qui nomme la branche et sa cible.
+      const confirmMerge = (title, ok, done) => { const into = store.projects.find(x => x.id === b.proj)?.branch || 'la branche principale';
+        dialog.value = { title, ok, run: () => { authorizeMerge(b.proj, b.branch, me.value); toast(done, 'good'); },
+          text: `La branche ${b.branch} (${b.commits} commit${b.commits > 1 ? 's' : ''}) sera fusionnée dans ${into} : une machine du parc la fusionne, après la vérification du dépôt, puis la pousse.` }; };
+      if (a === 'authorize' && b) { authorizeMerge(b.proj, b.branch, me.value); toast('Fusion autorisée : la branche est fusionnée.', 'good'); return; }
+      if (a === 'merge' && b) { confirmMerge('Fusionner la branche', 'Fusionner', `${b.branch} fusionnée.`); return; }
+      if (a === 'refuse') {
+        const note = rf.note.trim();
+        t.mergeRefused = { by: me.value.id, note, at: Date.now() }; delete t.mergeAsk;
+        logT(t, 'fusion refusée', by);
+        addMsg(threadKey(w.uid || store.session, t.persona, t.project || w.plan?.project), { from: 'system', text: `Fusion de ${b?.branch || 'la branche'} refusée par ${me.value.name}${note ? ' : ' + note : '.'} La branche reste en revue.` });
+        rf.id = null; rf.note = ''; toast('Fusion refusée : la branche reste en revue.', 'good'); return;
+      }
       if (a === 'retry' && t.direct) { const p = P(t.persona); if (!p || p.status !== 'active') { toast('Persona archivée : la demande ne peut pas être relancée.', 'bad'); return; } runPersona(p, t.thread, t.brief, { effort: t.effort, retryOf: t }); toast(`${p.prenom} reprend la demande.`); }
       else if (a === 'start' || a === 'retry') { startTask(w, by); toast(`${P(t.persona)?.prenom} prend « ${t.titre} ».`); }
       else if (a === 'approve') {
-        const b = br(w), pr = store.projects.find(x => x.id === (b?.proj || projId.value));
-        if (b && !b.merged && pr && canManage(pr)) { mergeBranch(b.proj, b.branch, me.value.name); toast(`Revue validée, ${b.branch} fusionnée.`, 'good'); }
+        const pr = store.projects.find(x => x.id === (b?.proj || projId.value));
+        if (b && !b.merged && pr && canManage(pr)) confirmMerge('Valider la revue et fusionner', 'Valider et fusionner', `Revue validée, ${b.branch} fusionnée.`);
         else if (b && !b.merged) { t.reviewOk = by; logT(t, 'revue', by + ' · revue validée'); toast('Revue validée : le superviseur du projet fusionnera la branche.', 'good'); }
         else { t.status = 'fait'; logT(t, 'fait', by); toast('Revue validée : tâche terminée.', 'good'); }
       }
-      else if (a === 'rework') { t.status = 'a-faire'; logT(t, 'a-faire', by); toast('Tâche renvoyée en reprise.'); }
+      else if (a === 'rework') { t.status = 'a-faire'; delete t.mergeAsk; delete t.mergeRefused; delete t.reviewOk; logT(t, 'a-faire', by); toast('Tâche renvoyée en reprise.'); }
       else if (a === 'stop') { runs[t.persona]?.ctrl?.abort(); }
       else if (a === 'backlog') {
         if (t.status === 'en-cours') dialog.value = { title: 'Remettre au backlog', text: `L’exécution de « ${t.titre} » est arrêtée ; la tâche attend d’être relancée.`, ok: 'Arrêter et remettre au backlog',
           run: () => { runs[t.persona]?.ctrl?.abort(); t.status = 'a-faire'; logT(t, 'a-faire', by + ' · backlog'); } };
         else { t.status = 'a-faire'; logT(t, 'a-faire', by + ' · backlog'); toast('Tâche remise au backlog.'); }
       }
-      else if (a === 'close') dialog.value = { title: 'Clore la tâche à la main', text: `« ${t.titre} » passe en Terminée sans nouvelle exécution, par exemple après une vérification hors du cockpit.`, ok: 'Clore la tâche',
-        run: () => { t.status = 'fait'; logT(t, 'fait', by + ' · close à la main'); toast('Tâche close.', 'good'); } };
+      else if (a === 'close') { const open = b && !b.merged && b.commits > 0;
+        dialog.value = { title: 'Clore la tâche à la main', ok: open ? 'Clore sans fusionner' : 'Clore la tâche',
+          text: `« ${t.titre} » passe en Terminée sans nouvelle exécution, par exemple après une vérification hors du cockpit.` + (open ? ` Sa branche ${b.branch} (${b.commits} commit${b.commits > 1 ? 's' : ''}) ne sera pas fusionnée : tu pourras la fusionner plus tard depuis la fiche.` : ''),
+          run: () => { t.status = 'fait'; delete t.mergeAsk; logT(t, 'fait', by + ' · close à la main'); toast(open ? 'Tâche close, branche non fusionnée.' : 'Tâche close.', 'good'); } }; }
       else if (a === 'cancel') dialog.value = { title: 'Annuler la tâche', text: `« ${t.titre} » passe en Annulée. Une exécution en cours est arrêtée proprement.`, ok: 'Annuler la tâche', danger: true,
         run: () => { if (t.status === 'en-cours') runs[t.persona]?.ctrl?.abort(); t.status = 'annule'; logT(t, 'annule', by); } };
       else if (a === 'thread') { store.ui.thread[store.session] = threadKey(w.uid || store.session, t.persona, t.project || w.plan?.project); location.hash = 'equipe'; }
@@ -4606,7 +4712,7 @@ app.component('tasks-view', {
           <span v-if="running(w)" class="badge good live"><span class="dot"></span>{{ Math.max(0, Math.round((clock - running(w).start)/1000)) }} s</span>
           <span v-else-if="k==='bloque'" class="badge" :class="w.t.status==='echec' ? 'bad' : w.t.status==='bloquee' ? 'warn' : 'off'">{{ ST_LABEL[w.t.status] }}</span>
           <span v-else-if="w.t.wait" class="badge" :class="w.t.wait==='prête' ? 'info' : 'off'">{{ w.t.wait }}</span></span>
-        <span v-if="br(w)" class="tbr" :title="br(w).branch"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg><span class="mono ell">{{ br(w).branch.split('/').slice(2).join('/') || br(w).branch }}</span><span v-if="br(w).merged" class="badge off">fusionnée</span><span v-else-if="br(w).wt && br(w).wt.pr && br(w).wt.state==='revue'" class="badge warn">PR #{{ br(w).wt.pr }}</span><span v-else-if="unmerged(w)" class="badge warn">non fusionnée</span><span v-else-if="br(w).ms" class="badge" :class="SRV_MERGE[br(w).ms][1]">{{ SRV_MERGE[br(w).ms][0] }}</span></span>
+        <span v-if="br(w)" class="tbr" :title="br(w).branch"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg><span class="mono ell">{{ br(w).branch.split('/').slice(2).join('/') || br(w).branch }}</span><span v-if="br(w).merged" class="badge off">fusionnée</span><span v-else-if="!w.srv && br(w).ms" class="badge" :class="SRV_MERGE[br(w).ms][1]">{{ SRV_MERGE[br(w).ms][0] }}</span><span v-else-if="br(w).wt && br(w).wt.pr && br(w).wt.state==='revue'" class="badge warn">PR #{{ br(w).wt.pr }}</span><span v-else-if="unmerged(w)" class="badge warn">non fusionnée</span><span v-else-if="br(w).ms" class="badge" :class="SRV_MERGE[br(w).ms][1]">{{ SRV_MERGE[br(w).ms][0] }}</span></span>
         <span class="lot-tag">{{ w.lot }}</span>
       </button>
       <p v-if="!col(k).length" class="empty" style="padding:14px 6px">Aucune tâche.</p>
@@ -4643,15 +4749,17 @@ app.component('tasks-view', {
     <div v-else-if="cur.srv && !['a-faire','annule'].includes(cur.t.status)"><span class="label">Branche et worktree</span><p class="help" style="margin:0">{{ cur.t.direct ? 'Demande directe : la réponse reste dans le fil, sans livrable commité.' : 'Persona en lecture seule : pas de branche, son travail est dans son rapport et son fil.' }}</p></div>
     <div v-if="cur.srv && canRetry(cur)"><label class="label" for="tk-retry">Relancer avec</label>
       <select id="tk-retry" class="input" style="width:auto" v-model="retryTo"><option value="">{{ P(cur.t.persona)?.prenom || cur.t.persona }} (même persona, même fil)</option><option v-for="p in teamOf(cur.srv.project_id).filter(p => p.id !== cur.t.persona)" :key="p.id" :value="p.id">{{ p.prenom }} · {{ p.role }}</option></select></div>
-    <div v-if="cur.srv && rf.id===cur.id"><label class="label" for="tk-refuse">Pourquoi tu refuses la fusion (facultatif)</label>
+    <div v-if="rf.id===cur.id"><label class="label" for="tk-refuse">Pourquoi tu refuses la fusion (facultatif)</label>
       <textarea id="tk-refuse" class="input" rows="3" v-model="rf.note" placeholder="Ce qui manque, ou quand la fusionner"></textarea>
       <div class="help">La branche reste en revue, sans être fusionnée ; la raison va dans le fil de la tâche. Tu pourras la fusionner plus tard, la renvoyer en reprise ou la clore.</div></div>
     <div v-if="cur.srv && rw.id===cur.id"><label class="label" for="tk-rework">Ce qu’il faut corriger</label>
       <textarea id="tk-rework" class="input" rows="4" v-model="rw.note" placeholder="Ce qui ne va pas, ce que tu attends à la place"></textarea>
       <div class="help">{{ P(cur.t.persona)?.prenom }} reprend la tâche sur la même branche, avec tes corrections ; la revue repassera ensuite.</div></div>
     <div v-if="br(cur) && !cur.srv"><span class="label">Branche et worktree</span>
-      <div class="between nw" style="gap:10px;flex-wrap:wrap"><div style="min-width:0"><div class="mono ell">{{ br(cur).branch }}</div><div class="help" style="margin:0">{{ br(cur).merged ? 'Fusionnée dans la branche principale' : (br(cur).wt ? (WT_STATE[br(cur).wt.state]?.[0] || br(cur).wt.state) + (br(cur).wt.pr ? ' · PR #' + br(cur).wt.pr : '') + ' · ' + br(cur).wt.machine + ' · ' + br(cur).wt.path : '') }} · {{ br(cur).commits }} commit(s)</div></div>
-        <button class="btn sm" @click="exploreBranch(cur)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg>Explorer la branche</button></div></div>
+      <div class="between nw" style="gap:10px;flex-wrap:wrap"><div style="min-width:0"><div class="mono ell">{{ br(cur).branch }}</div><div class="help" style="margin:0">{{ br(cur).merged ? 'Fusionnée dans la branche principale' : (br(cur).wt ? (WT_STATE[br(cur).wt.state]?.[0] || br(cur).wt.state) + (br(cur).wt.pr ? ' · PR #' + br(cur).wt.pr : '') + ' · ' + br(cur).wt.machine + ' · ' + br(cur).wt.path : '') }} · {{ br(cur).commits }} commit(s)<template v-if="unmerged(cur)"> · <span class="badge warn">non fusionnée</span></template><template v-else-if="br(cur).ms"> · <span class="badge" :class="SRV_MERGE[br(cur).ms][1]">{{ SRV_MERGE[br(cur).ms][0] }}</span></template></div></div>
+        <button class="btn sm" @click="exploreBranch(cur)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg>Explorer la branche</button></div>
+      <pre v-if="br(cur).note" class="srv-note">{{ br(cur).ms === 'refusee' ? 'Raison du refus : ' + br(cur).note : br(cur).note }}</pre>
+      <p v-if="br(cur).ms === 'a-autoriser'" class="help" style="margin:6px 0 0">{{ cur.t.mergeAsk.by ? (P(cur.t.mergeAsk.by)?.prenom || cur.t.mergeAsk.by) + ' demande la fusion' : 'La fusion est demandée' }} : elle attend l’autorisation du superviseur du projet ou d’un admin{{ canMerge(cur) ? ', donc la tienne' : '' }}.</p></div>
     <div v-else-if="!cur.srv && !['a-faire','annule','ignoree'].includes(cur.t.status)"><span class="label">Branche et worktree</span><p class="help" style="margin:0">{{ cur.t.direct ? 'Demande directe : la réponse reste dans le fil, sans livrable commité.' : 'Pas encore de commit pour cette tâche.' }}</p></div>
     <div v-if="cur.t.history && cur.t.history.length"><span class="label">Historique</span>
       <div class="hist"><div v-for="(h,i) in cur.t.history" :key="i" class="row nw" style="gap:10px"><span class="mono muted nowrap">{{ fmtDate(h.at) }}</span><span class="badge">{{ ST_LABEL[h.s] || h.s }}</span><span class="t2">{{ h.by }}</span></div></div></div>
@@ -4680,8 +4788,14 @@ app.component('tasks-view', {
       <button class="btn ghost" @click="act(cur, 'thread'); open=null"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" v-html="SVG.thread"></svg>Ouvrir le fil</button>
       <button v-if="cur.t.status==='a-faire'" class="btn primary" @click="act(cur, 'start')"><svg viewBox="0 0 24 24" fill="currentColor" v-html="SVG.play"></svg>Démarrer</button>
       <button v-if="cur.t.status==='echec'" class="btn primary" @click="act(cur, 'retry')">Relancer</button>
-      <template v-if="cur.t.status==='revue'"><button class="btn" @click="act(cur, 'rework')">Demander une reprise</button><button class="btn primary" @click="act(cur, 'approve')" :disabled="!!cur.t.reviewOk && !(br(cur) && canMerge(cur))">{{ br(cur) && !br(cur).merged ? (canMerge(cur) ? 'Valider et fusionner' : (cur.t.reviewOk ? 'Revue validée' : 'Valider la revue')) : 'Valider la revue' }}</button></template>
+      <template v-if="cur.t.status==='revue' && br(cur) && br(cur).ms==='a-autoriser'"><button class="btn" @click="act(cur, 'rework')">Demander une reprise</button>
+        <template v-if="canMerge(cur)"><button v-if="rf.id!==cur.id" class="btn" @click="rf.id = cur.id">Refuser la fusion</button><button v-else class="btn danger" @click="act(cur, 'refuse')">Confirmer le refus</button>
+          <button class="btn primary" @click="act(cur, 'authorize')">Autoriser la fusion</button></template></template>
+      <template v-else-if="cur.t.status==='revue' && br(cur) && br(cur).ms==='refusee'"><button class="btn" @click="act(cur, 'rework')">Demander une reprise</button><button v-if="canMerge(cur)" class="btn primary" @click="act(cur, 'merge')">Fusionner</button></template>
+      <template v-else-if="cur.t.status==='revue'"><button class="btn" @click="act(cur, 'rework')">Demander une reprise</button><button class="btn primary" @click="act(cur, 'approve')" :disabled="!!cur.t.reviewOk && !(br(cur) && canMerge(cur))">{{ br(cur) && !br(cur).merged ? (canMerge(cur) ? 'Valider et fusionner' : (cur.t.reviewOk ? 'Revue validée' : 'Valider la revue')) : 'Valider la revue' }}</button></template>
+      <button v-if="unmerged(cur) && canMerge(cur)" class="btn primary" @click="act(cur, 'merge')">Fusionner</button>
       <button v-if="running(cur)" class="btn danger" @click="act(cur, 'stop')">Arrêter</button>
+      <button v-if="!['fait','annule','en-cours'].includes(cur.t.status) && !cur.t.direct && br(cur) && canMerge(cur)" class="btn" @click="act(cur, 'close')">Clore à la main</button>
       <button v-if="!['fait','annule'].includes(cur.t.status) && canCancel(cur)" class="btn danger" @click="act(cur, 'cancel')">Annuler la tâche</button>
     </template>
   </modal-box>
@@ -5269,7 +5383,8 @@ function auditChanges(e) {
 /* ---------- prompts versionnés (RG_30_18 à RG_30_21, admins) ---------- */
 /** Diff ligne à ligne (plus longue sous-suite commune) ; les plages inchangées se replient autour des changements. */
 function promptDiff(a, b, ctx = 3) {
-  const A = String(a ?? '').split('\n'), B = String(b ?? '').split('\n'), n = A.length, m = B.length;
+  // Un texte vide n'a aucune ligne : des consignes ajoutées à une persona qui n'en avait pas ne retirent rien.
+  const A = a ? String(a).split('\n') : [], B = b ? String(b).split('\n') : [], n = A.length, m = B.length;
   const L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
   const all = [];
@@ -5289,9 +5404,95 @@ function promptDiff(a, b, ctx = 3) {
 }
 const PROMPT_PART = { regles: 'règles communes', role: 'prompt de rôle', consignes: 'consignes propres' };
 const PROMPT_STATUS = { proposee: ['à valider', 'warn'], validee: ['validée', 'good'], refusee: ['refusée', 'bad'], remplacee: ['remplacée', 'off'] };
+/* Démo hors serveur : les mêmes réponses que le serveur (GET /prompts, versions, décision, rétablissement), tenues dans le navigateur. */
+function commonText() { const v = store.promptVers?.commun; return v && v.length ? v[v.length - 1].text : D.prompts._commun; }
+/** Versions d'une cible, la plus ancienne d'abord ; la version en service d'avant le suivi est ajoutée si elle manque. */
+function demoPromptVersions(target) {
+  const V = store.promptVers || {};
+  if (target === 'commun') return V.commun && V.commun.length ? V.commun : [{ version: 0, text: D.prompts._commun, note: 'règles du pack', by_user: null, created_at: null }];
+  const p = P(target); if (!p) return [];
+  const list = V[target] || [];
+  return list.length && list[list.length - 1].version === p.version ? list
+    : list.concat([{ version: p.version, text: roleText(p), consignes: p.extra || '', own: !!p.promptText, note: 'version en service avant le suivi des versions', by_user: null, created_at: null }]);
+}
+function keepPromptBase(p) { const V = store.promptVers || (store.promptVers = {}); V[p.id] = demoPromptVersions(p.id); }
+function notePromptVersion(p, note, by = store.session) {
+  const V = store.promptVers || (store.promptVers = {});
+  (V[p.id] || (V[p.id] = [])).push({ version: p.version, text: roleText(p), consignes: p.extra || '', own: !!p.promptText, note, by_user: by, created_at: Date.now() });
+}
+function demoPromptsData() {
+  const cv = demoPromptVersions('commun');
+  return { common: { version: cv[cv.length - 1].version, text: commonText() },
+    personas: store.personas.filter(p => p.status === 'active').map(p => ({ id: p.id, name: p.prenom, role: p.role, version: p.version, role_text: roleText(p), consignes: p.extra || '', own_role: !!p.promptText })),
+    proposals: [...(store.promptProps || [])].sort((a, b) => b.created_at - a.created_at) };
+}
+const promptNow = (target, part) => (target === 'commun' ? commonText() : part === 'role' ? roleText(P(target)) : P(target)?.extra || '');
+const promptLabel = pp => (pp.target === 'commun' ? 'Règles communes' : `${P(pp.target)?.prenom || pp.target} · ${PROMPT_PART[pp.part]}`);
+/** Nouvelle version d'une cible ; la persona (toute l'équipe pour les règles communes) change de prompt au prochain message. */
+function applyPrompt(target, part, text, why, u) {
+  const V = store.promptVers || (store.promptVers = {});
+  if (target === 'commun') {
+    V.commun = demoPromptVersions('commun');
+    const v = V.commun[V.commun.length - 1].version + 1;
+    V.commun.push({ version: v, text, note: why, by_user: u.id, created_at: Date.now() });
+    return v;
+  }
+  const p = P(target); keepPromptBase(p);
+  if (part === 'role') p.promptText = text; else p.extra = text;
+  p.version++; notePromptVersion(p, why, u.id);
+  return p.version;
+}
+// La décision va dans le fil de la demande, et la carte de la proposition y est close.
+function promptThreadNote(pp, text, done) {
+  if (!pp.thread_id || !store.threads[pp.thread_id]) return;
+  for (const m of store.threads[pp.thread_id].msgs) if ((m.card?.actions || []).some(a => a.act === 'prompt' && a.arg?.id === pp.id)) m.cardDone = { ...(m.cardDone || {}), 0: done };
+  addMsg(pp.thread_id, { from: 'system', text });
+}
+function demoDecidePrompt(id, action, note, u) {
+  const pp = (store.promptProps || []).find(x => x.id === id);
+  if (!pp) throw new Error('Proposition introuvable.');
+  if (pp.status !== 'proposee') throw new Error('Cette proposition est déjà tranchée.');
+  const lbl = promptLabel(pp), by = u.first || u.name, cp = P(pp.proposed_by)?.prenom || 'la cheffe de projet';
+  if (action === 'refuse') {
+    Object.assign(pp, { status: 'refusee', decided_by: u.id, decided_at: Date.now(), note: String(note || '').trim() });
+    promptThreadNote(pp, `${lbl} : proposition de ${cp} refusée par ${u.name}${pp.note ? ' : ' + pp.note : '.'}`, `Refusée par ${by}`);
+    return { proposal: pp };
+  }
+  if (promptNow(pp.target, pp.part) !== pp.base) throw new Error('Le texte en service a changé depuis cette proposition : la cheffe de projet doit la refaire sur le nouveau texte.');
+  const why = `proposée par ${cp}${pp.requested_by ? ' à la demande de ' + uName(pp.requested_by) : ''}, validée par ${u.name} : ${pp.summary}`;
+  pp.version = applyPrompt(pp.target, pp.part, pp.text, why, u);
+  Object.assign(pp, { status: 'validee', decided_by: u.id, decided_at: Date.now() });
+  promptThreadNote(pp, `${lbl} : version ${pp.version} validée par ${u.name}. ${pp.target === 'commun' ? 'Toute l’équipe ouvre' : (P(pp.target)?.prenom || pp.target) + ' ouvre'} une nouvelle session au prochain message.`, `Version ${pp.version} validée par ${by}`);
+  return { proposal: pp };
+}
+function demoRestorePrompt(target, version, u) {
+  const list = demoPromptVersions(target), v = list.find(x => x.version === version);
+  if (!v) throw new Error('Version introuvable.');
+  const why = `rétablie depuis la version ${version}`;
+  if (target === 'commun') return { version: applyPrompt('commun', 'regles', v.text, why, u) };
+  const p = P(target); keepPromptBase(p);
+  // Le prompt du pack revient si la version rétablie l'utilisait et qu'il n'a pas changé depuis ; sinon son texte devient le prompt propre.
+  p.promptText = !v.own && v.text === packRole(p) ? '' : v.text; p.extra = v.consignes || '';
+  p.version++; notePromptVersion(p, why, u.id);
+  return { version: p.version };
+}
+async function demoPromptsApi(path, opts = {}) {
+  const u = me_(); if (u?.role !== 'admin') throw new Error('Seuls les admins valident et rétablissent les prompts.');
+  const b = opts.body || {};
+  let m;
+  if ((m = path.match(/^\/prompts\/([^/]+)\/versions$/))) {
+    const list = demoPromptVersions(decodeURIComponent(m[1]));
+    return { current: list.length ? list[list.length - 1].version : 0, versions: [...list].reverse() };
+  }
+  if ((m = path.match(/^\/prompts\/([^/]+)\/versions\/(\d+)\/restore$/))) return demoRestorePrompt(decodeURIComponent(m[1]), +m[2], u);
+  if ((m = path.match(/^\/prompts\/proposals\/([^/]+)$/))) return demoDecidePrompt(m[1], b.action, b.note, u);
+  throw new Error('Requête inconnue : ' + path);
+}
+const promptsApi = (path, opts) => (SRV.on ? SRVX.api(path, opts) : demoPromptsApi(path, opts));
+// Écran Prompts : servi par le serveur, ou par la démo hors serveur avec des données fictives.
 app.component('srv-prompts-view', {
   setup() {
-    const data = computed(() => SRV.prompts);
+    const data = computed(() => (SRV.on ? SRV.prompts : demoPromptsData()));
     const sel = ref(null), vers = ref(null), diffOf = ref(null), busy = ref(false), dialog = ref(null);
     const refuse = reactive({ id: null, note: '' });
     const pending = computed(() => (data.value?.proposals || []).filter(x => x.status === 'proposee'));
@@ -5319,10 +5520,10 @@ app.component('srv-prompts-view', {
     async function loadVersions() {
       const t = cur.value; vers.value = null; diffOf.value = null;
       if (!t) return;
-      const r = await srvTry(() => SRVX.api(`/prompts/${encodeURIComponent(t.id)}/versions`));
+      const r = await srvTry(() => promptsApi(`/prompts/${encodeURIComponent(t.id)}/versions`));
       if (r && cur.value?.id === t.id) vers.value = r;
     }
-    watch(() => [cur.value?.id, cur.value?.version], loadVersions, { immediate: true });
+    watch(() => [cur.value?.id, cur.value?.version, SRV.on ? 0 : (store.promptVers?.[cur.value?.id] || []).length], loadVersions, { immediate: true });
     // Ouverte depuis une notification : la cible de la proposition, et la proposition en vue.
     watch(() => [store.ui.openPrompt, data.value], () => {
       const id = store.ui.openPrompt; if (!id || !data.value) return;
@@ -5336,7 +5537,7 @@ app.component('srv-prompts-view', {
     const who = t => (t.id === 'commun' ? 'toute l’équipe ouvre' : `${t.label} ouvre`);
     async function decide(pp, action) {
       busy.value = true;
-      const r = await srvTry(() => SRVX.api(`/prompts/proposals/${pp.id}`, { body: { action, note: action === 'refuse' ? refuse.note : '' } }));
+      const r = await srvTry(() => promptsApi(`/prompts/proposals/${pp.id}`, { body: { action, note: action === 'refuse' ? refuse.note : '' } }));
       busy.value = false;
       if (!r) return;
       toast(action === 'refuse' ? `${label(pp)} : proposition refusée.` : `${label(pp)} : version ${r.proposal.version} en service.`, 'good');
@@ -5352,11 +5553,11 @@ app.component('srv-prompts-view', {
       dialog.value = { title: `Rétablir la version ${v.version}`, ok: 'Rétablir',
         text: `Le texte de la version ${v.version} devient une nouvelle version${t.id === 'commun' ? ' des règles communes' : ` du prompt de ${t.label}`}, et ${who(t)} une nouvelle session au prochain message. Rien n’est effacé : la version actuelle reste dans l’historique.`,
         run: async () => {
-          const r = await srvTry(() => SRVX.api(`/prompts/${encodeURIComponent(t.id)}/versions/${v.version}/restore`, { body: {} }));
+          const r = await srvTry(() => promptsApi(`/prompts/${encodeURIComponent(t.id)}/versions/${v.version}/restore`, { body: {} }));
           if (r) { toast(`Version ${v.version} rétablie : c’est maintenant la version ${r.version}.`, 'good'); srvLoadPrompts(); }
         } };
     }
-    function openThread(pp) { if (pp.project_id) setProject(pp.project_id); store.ui.srvOpenThread = pp.thread_id; location.hash = 'equipe'; }
+    function openThread(pp) { if (pp.project_id) setProject(pp.project_id); if (SRV.on) store.ui.srvOpenThread = pp.thread_id; else store.ui.thread[store.session] = pp.thread_id; location.hash = 'equipe'; }
     const fmt = t => new Date(t).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     return { data, sel, vers, diffOf, busy, dialog, refuse, pending, targets, cur, curText, curPending, decided, label, userName, diffs, vDiff, decide, validate, restore, openThread, fmt, relTime, P, PROMPT_STATUS, store };
   },
