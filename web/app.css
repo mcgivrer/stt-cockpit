@@ -208,6 +208,8 @@ table.t { width: 100%; border-collapse: collapse; }
 /* ---------- connexion ---------- */
 .login { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 520px); height: 100dvh; overflow-y: auto; }
 .hero { position: relative; overflow: hidden; padding: 48px 56px; display: flex; flex-direction: column; background: radial-gradient(900px 500px at 20% 110%, rgba(124, 108, 255, .28), transparent 60%), radial-gradient(700px 420px at 85% -10%, rgba(76, 201, 240, .22), transparent 60%), #080d1b; }
+/* Le ciel étoilé reste sombre dans les deux thèmes : ses textes gardent les couleurs du thème sombre. */
+.hero { color-scheme: dark; --text: #e7ecff; --text-2: #b7c1e6; --muted: #8b97c2; color: var(--text); }
 .hero-sky { position: absolute; inset: 0; z-index: 0; background-color: #02040a;
   background-image: radial-gradient(1px 1px at 12% 22%, #cfe8ff 60%, transparent), radial-gradient(1px 1px at 32% 68%, #cfe8ff 60%, transparent), radial-gradient(1.5px 1.5px at 58% 18%, #fff 60%, transparent),
     radial-gradient(1px 1px at 76% 52%, #cfe8ff 60%, transparent), radial-gradient(1px 1px at 88% 82%, #cfe8ff 60%, transparent), radial-gradient(1.5px 1.5px at 44% 88%, #fff 60%, transparent),
