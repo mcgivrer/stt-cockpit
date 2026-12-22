@@ -59,6 +59,32 @@ a { color: var(--accent); }
 .nav svg { width: 17px; height: 17px; flex: none; }
 .foot { margin-top: auto; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 12px; color: var(--muted); display: grid; gap: 8px; }
 .foot b { color: var(--text-2); }
+/* Menu de gauche : bouton de repli dans son en-tête ; replié, il devient un rail d'icônes (grand écran seulement). */
+.brand-t { flex: 1; min-width: 0; }
+.side-fold { flex: none; margin-left: auto; color: var(--muted); }
+.side-fold:hover { color: var(--text); }
+.side-fold svg { width: 18px; height: 18px; }
+/* Point d'état du serveur dans le rail : distinct de .srv-live, qui reste unique dans la page. */
+.rail-live { display: none; }
+.rail-live .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.rail-live.live-en-ligne .dot { background: var(--good); }
+.rail-live.live-reconnexion .dot, .rail-live.live-connexion .dot { background: var(--warn); }
+.app { transition: grid-template-columns .18s ease; }
+@media (prefers-reduced-motion: reduce) { .app { transition: none; } }
+@media (min-width: 901px) {
+  .app.side-min { grid-template-columns: 64px minmax(0, 1fr); }
+  .side-min .side { padding: 14px 8px; overflow-x: hidden; }
+  .side-min .brand { flex-direction: column; gap: 8px; padding: 2px 0 10px; }
+  .side-min .brand-t, .side-min .lotbox, .side-min .foot { display: none; }
+  .side-min .side-fold { margin: 0; }
+  .side-min .nav-title { font-size: 0; height: 1px; padding: 0; margin: 10px 10px; background: var(--border); }
+  .side-min .nav a { position: relative; justify-content: center; padding: 9px 0; }
+  .side-min .nav a .nl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .side-min .nav a .count { position: absolute; top: 2px; right: 4px; min-width: 16px; height: 16px; padding: 0 4px; margin: 0; border-radius: 8px; background: var(--surface-3); color: var(--text-2); font-size: 10px; line-height: 16px; text-align: center; }
+  .side-min .nav a .count.wide { display: none; }
+  .side-min .rail-live { display: flex; justify-content: center; margin-top: auto; padding: 10px 0 4px; }
+}
+@media (max-width: 900px) { .side .brand .side-fold { display: none; } }
 .main { display: flex; flex-direction: column; height: 100dvh; }
 .top { height: 58px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 22px; border-bottom: 1px solid var(--border); background: var(--top-bg); }
 .crumb { color: var(--muted); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -182,6 +208,8 @@ table.t { width: 100%; border-collapse: collapse; }
 /* ---------- connexion ---------- */
 .login { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 520px); height: 100dvh; overflow-y: auto; }
 .hero { position: relative; overflow: hidden; padding: 48px 56px; display: flex; flex-direction: column; background: radial-gradient(900px 500px at 20% 110%, rgba(124, 108, 255, .28), transparent 60%), radial-gradient(700px 420px at 85% -10%, rgba(76, 201, 240, .22), transparent 60%), #080d1b; }
+/* Le ciel étoilé reste sombre dans les deux thèmes : ses textes gardent les couleurs du thème sombre. */
+.hero { color-scheme: dark; --text: #e7ecff; --text-2: #b7c1e6; --muted: #8b97c2; color: var(--text); }
 .hero-sky { position: absolute; inset: 0; z-index: 0; background-color: #02040a;
   background-image: radial-gradient(1px 1px at 12% 22%, #cfe8ff 60%, transparent), radial-gradient(1px 1px at 32% 68%, #cfe8ff 60%, transparent), radial-gradient(1.5px 1.5px at 58% 18%, #fff 60%, transparent),
     radial-gradient(1px 1px at 76% 52%, #cfe8ff 60%, transparent), radial-gradient(1px 1px at 88% 82%, #cfe8ff 60%, transparent), radial-gradient(1.5px 1.5px at 44% 88%, #fff 60%, transparent),
@@ -526,17 +554,44 @@ i.hl { width: 12px; height: 12px; border-radius: 3px; display: inline-block; bac
 .dv-t .meta { font-size: 12px; color: var(--muted); }
 .dv-acts { display: flex; align-items: center; gap: 4px; flex: none; }
 .seg.sm button { min-height: 30px; padding: 0 10px; font-size: 12.5px; }
-.dv-docs { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px; border-bottom: 1px solid var(--border); }
-.dv-docs .chip { flex: none; min-height: 28px; font-size: 12px; }
+/* Onglets de la visionneuse : l'onglet actif se fond dans le document, comme dans un éditeur. */
+.dv-tabs { display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; overflow-y: hidden; padding: 6px 10px 0; background: var(--bg-2); border-bottom: 1px solid var(--border); scrollbar-width: thin; flex: none; }
+.dv-tab { flex: none; position: relative; display: inline-flex; align-items: center; gap: 7px; max-width: 240px; height: 34px; margin-bottom: -1px; padding: 0 12px;
+  border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.dv-tab:hover { color: var(--text-2); background: rgba(255, 255, 255, .035); }
+.dv-tab.on { background: var(--surface); color: var(--text); border-color: var(--border); }
+.dv-tab.on::before { content: ""; position: absolute; left: -1px; right: -1px; top: -1px; height: 2px; border-radius: 8px 8px 0 0; background: var(--accent); }
+.dv-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.dv-tab svg { width: 14px; height: 14px; flex: none; }
+.dv-tab.on svg { color: var(--accent); }
+.dv-tab .ell { overflow: hidden; text-overflow: ellipsis; }
+.dv-tab .hint { color: var(--muted); font-size: 11px; font-weight: 400; }
+:root[data-ui=light] .dv-tab:hover { background: rgba(16, 24, 48, .04); }
 .dv-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 18px; }
+.dv-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Visionneuse repliée : une bande à droite du fil, avec le bouton pour la déplier et le document affiché. */
+.team.viewing.vmin { grid-template-columns: 220px minmax(0, 1fr) 48px; }
+.dviewer.min { align-items: center; gap: 8px; padding: 8px 0; }
+.dv-strip { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; padding: 6px 0; border: 0; background: transparent; color: var(--text-2); }
+.dv-strip:hover { color: var(--text); background: rgba(255, 255, 255, .03); }
+.dv-strip .vt { writing-mode: vertical-rl; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 100%; min-height: 0; }
+.dv-strip .badge { padding: 1px 6px; font-size: 10.5px; }
 .dv-body .code { max-height: none; margin: -14px -16px; }
 @media (min-width: 901px) and (max-width: 1440px) {
   .team.viewing { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
   .team.viewing .team-list { display: none; }
+  /* Repliée, la visionneuse rend sa place à la liste de l'équipe et au fil. */
+  .team.viewing.vmin { grid-template-columns: 220px minmax(0, 1fr) 48px; }
+  .team.viewing.vmin .team-list { display: block; }
 }
 @media (max-width: 900px) {
   .dviewer, .dviewer.full { position: fixed; inset: 0; z-index: 70; border-radius: 0; border: 0; }
   .dv-full { display: none; }
+  /* Sur téléphone, la visionneuse repliée devient une pastille flottante qui la rouvre. */
+  .team.viewing.vmin { grid-template-columns: minmax(0, 1fr); }
+  .dviewer.min { inset: auto 12px calc(172px + env(safe-area-inset-bottom, 0px)) auto; flex-direction: row; padding: 4px 6px; border: 1px solid var(--border-2); border-radius: 999px; box-shadow: 0 10px 30px rgba(0, 0, 0, .45); }
+  .dviewer.min .dv-strip { flex-direction: row; padding: 0 8px 0 0; }
+  .dviewer.min .dv-strip .vt { writing-mode: horizontal-tb; max-width: 40vw; }
   .mview span { display: none; }
 }
 
@@ -749,3 +804,28 @@ kbd { font: 600 11px/1 var(--mono, ui-monospace, monospace); padding: 3px 6px; b
 /* SSO Google et GitHub (écran 16) */
 .sso-settings { display: contents; }
 .sso-p .sso-form { padding: 12px 0 0; }
+
+/* ---------- prompts versionnés (RG_30_18 à RG_30_21) ---------- */
+.pv { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; margin-top: 16px; align-items: start; }
+.pv-list { padding: 8px; display: grid; gap: 2px; position: sticky; top: 0; }
+.pv-t { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); text-align: left; min-height: 48px; }
+.pv-t:hover { background: rgba(255, 255, 255, .03); color: var(--text); }
+:root[data-ui=light] .pv-t:hover { background: rgba(16, 24, 48, .04); }
+.pv-t.on { background: var(--surface-2); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+.pv-hash { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 8px; background: var(--surface-3); color: var(--accent); font-weight: 700; }
+.pv-tt { flex: 1; min-width: 0; display: grid; }
+.pv-tt small { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-tv { display: grid; justify-items: end; gap: 3px; font-size: 11.5px; flex: none; }
+.pv-main { display: grid; gap: 14px; min-width: 0; }
+.pv-prop { display: grid; gap: 10px; box-shadow: inset 3px 0 0 var(--warn); scroll-margin-top: 12px; }
+.pv-diff, .pv-text { border: 1px solid var(--border); border-radius: 8px; max-height: 440px; margin-top: 10px; background: var(--bg-2); }
+.pv-prop .pv-diff { margin-top: 0; }
+.pv-diff .ln .g { width: 28px; text-align: center; padding-right: 6px; }
+.pv-add { color: var(--good); font-weight: 600; } .pv-del { color: var(--bad); font-weight: 600; }
+.pv-vers { display: grid; margin-top: 8px; }
+.pv-v, .pv-d { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--border); }
+.pv-d { grid-template-columns: 96px minmax(0, 1fr); }
+.pv-v.cur > .mono { color: var(--accent); font-weight: 700; }
+.pv-vn { display: grid; min-width: 0; } .pv-vn .muted { font-size: 12px; }
+.pv-vd { grid-column: 1 / -1; }
+@media (max-width: 900px) { .pv { grid-template-columns: minmax(0, 1fr); } .pv-list { position: static; } }

@@ -482,6 +482,45 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE decisions_21 RENAME TO decisions;
   CREATE INDEX decisions_at ON decisions(answered_at);
   `,
+  // 22 : prompts versionnés. Règles communes (scope « commun ») et prompt de chaque persona (« persona:<id> ») : chaque
+  // version garde le texte tel que le CLI l'a reçu, et pourquoi elle existe. Propositions de la cheffe de projet, faites à
+  // la demande d'un humain (runs.human) et validées par un admin.
+  `
+  ALTER TABLE runs ADD COLUMN human INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE prompt_versions (
+    scope TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    role_path TEXT,
+    role_override INTEGER NOT NULL DEFAULT 0,
+    text TEXT NOT NULL,
+    consignes TEXT,
+    note TEXT,
+    by_user TEXT,
+    proposal_id TEXT,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (scope, version)
+  );
+  CREATE TABLE prompt_proposals (
+    id TEXT PRIMARY KEY,
+    target TEXT NOT NULL,
+    part TEXT NOT NULL CHECK (part IN ('regles','role','consignes')),
+    text TEXT NOT NULL,
+    base TEXT NOT NULL,
+    summary TEXT,
+    status TEXT NOT NULL CHECK (status IN ('proposee','validee','refusee','remplacee')),
+    project_id TEXT,
+    thread_id TEXT,
+    run_id TEXT,
+    proposed_by TEXT,
+    requested_by TEXT,
+    decided_by TEXT,
+    decided_at INTEGER,
+    note TEXT,
+    version INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX prompt_proposals_status ON prompt_proposals(status, created_at);
+  `,
 ];
 
 export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {

@@ -11,8 +11,9 @@ import type { UsageBoard } from './usage.ts';
 export const CARD_KINDS = ['decision', 'alerte', 'info', 'revue', 'tache', 'livrable', 'echec'] as const;
 export type CardKind = (typeof CARD_KINDS)[number];
 export type CardLevel = 'info' | 'warn' | 'bad' | 'good';
-/** choose : répondre dans le fil ; goto : page du cockpit ; open-doc : fichier du dépôt ; merge : valider la revue d'une tâche. */
-export type CardAct = 'choose' | 'goto' | 'open-doc' | 'merge';
+/** choose : répondre dans le fil ; goto : page du cockpit ; open-doc : fichier du dépôt ; merge : valider la revue d'une tâche ;
+ *  prompt : valider une nouvelle version de prompt (admins). */
+export type CardAct = 'choose' | 'goto' | 'open-doc' | 'merge' | 'prompt';
 
 export interface CardAction {
   label: string;
@@ -42,11 +43,11 @@ export interface CardAnswer {
 const LEVEL_OF: Record<CardKind, CardLevel> = { decision: 'info', alerte: 'warn', info: 'info', revue: 'warn', tache: 'info', livrable: 'good', echec: 'bad' };
 const TITLE_OF: Record<CardKind, string> = { decision: 'Décision', alerte: 'Alerte', info: 'Information', revue: 'Revue', tache: 'Tâche', livrable: 'Livrable', echec: 'Échec' };
 const PERSONA_ACTS: CardAct[] = ['choose', 'goto'];
-const COCKPIT_ACTS: CardAct[] = ['choose', 'goto', 'open-doc', 'merge'];
+const COCKPIT_ACTS: CardAct[] = ['choose', 'goto', 'open-doc', 'merge', 'prompt'];
 /** Pages qu'une carte peut ouvrir (`goto`). */
-export const GOTO = ['accueil', 'equipe', 'taches', 'consommation', 'projet', 'projets', 'compte'];
+export const GOTO = ['accueil', 'equipe', 'taches', 'consommation', 'projet', 'projets', 'compte', 'prompts'];
 /** Actions qui comptent comme la réponse à la carte ; goto et open-doc ne font que naviguer. */
-export const ANSWERING: CardAct[] = ['choose', 'merge'];
+export const ANSWERING: CardAct[] = ['choose', 'merge', 'prompt'];
 
 const str = (v: unknown, max: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
@@ -95,6 +96,7 @@ export function extractCards(text: string): Array<Card | null> {
 /** Ce que font les actions des cartes du cockpit ; branché par `Work` (validation de revue, fusion). */
 export interface CardHandlers {
   merge(u: User, arg: unknown): string;
+  prompt(u: User, arg: unknown): string;
 }
 
 export class Cards {
@@ -134,6 +136,10 @@ export class Cards {
     if (action.act === 'merge') {
       if (msg.from_kind !== 'system' || !this.handlers) throw new Problem(400, 'invalid', 'Seule une carte du cockpit fusionne.');
       note = this.handlers.merge(u, action.arg);
+    }
+    if (action.act === 'prompt') {
+      if (msg.from_kind !== 'system' || !this.handlers) throw new Problem(400, 'invalid', 'Seule une carte du cockpit valide un prompt.');
+      note = this.handlers.prompt(u, action.arg);
     }
     const at = now();
     this.db.prepare('INSERT INTO card_answers (message_id, card, action, label, by_id, note, at) VALUES (?,?,?,?,?,?,?)').run(messageId, n, index, action.label, u.id, note, at);

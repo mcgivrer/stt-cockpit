@@ -132,6 +132,12 @@
       "type": "string",
       "pattern": "^prompts/.+\\.md$"
     },
+    "prompt_text": {
+      "description": "Prompt de rôle propre à cette persona, à la place du fichier `prompt` du pack : nouvelle version validée par un admin, sur proposition de la cheffe de projet. Le changer ouvre une nouvelle version.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20000
+    },
     "consignes": {
       "description": "Consignes propres à cette persona, ajoutées après le prompt du rôle. Les changer ouvre une nouvelle version.",
       "type": "string",

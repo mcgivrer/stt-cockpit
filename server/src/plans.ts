@@ -24,6 +24,7 @@ import { type Db, json, now, parse } from './db.ts';
 import type { Hub } from './hub.ts';
 import type { Link, Notifications } from './notifications.ts';
 import type { Persona, Personas } from './personas.ts';
+import { MAX_PROMPT_CHANGES, type Prompts } from './prompts.ts';
 import { isLead, Problem, type Project, type Projects, type Sujets } from './projects.ts';
 import { EFFORTS, type Effort, type Person, type RunnerToServer, type Usage, type Workspace } from './protocol.ts';
 import type { Repos } from './repos.ts';
@@ -251,6 +252,8 @@ export class Work {
   private pendingMerges = new Map<string, { task_id: string; uuid: string }>();
   /** Vrai pendant que le serveur crée ses propres demandes à la cheffe de projet (compte rendu) : pas de contexte ajouté. */
   private internal = false;
+  /** RG_30_18 : propositions de prompt de la cheffe de projet. */
+  prompts: Prompts | null = null;
 
   constructor(db: Db, hub: Hub, projects: Projects, sujets: Sujets, runs: Runs, personas: Personas, packDir: string) {
     this.db = db;
@@ -289,15 +292,38 @@ export class Work {
         },
       ],
     };
+    // RG_30_18 : nouvelles versions de prompt demandées par le DP, chacune validée ensuite par un admin ; null sinon.
+    const promptChanges = {
+      description: 'Les nouvelles versions de prompt que le DP t’a demandées, sinon null.',
+      anyOf: [
+        { type: 'null' },
+        {
+          type: 'array',
+          maxItems: MAX_PROMPT_CHANGES,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['target', 'part', 'text', 'summary'],
+            properties: {
+              target: { type: 'string', description: '« commun » pour les règles communes à toute l’équipe, sinon l’id de la persona.' },
+              part: { type: 'string', enum: ['regles', 'role', 'consignes'] },
+              text: { type: 'string', description: 'Le texte complet, tel qu’il doit devenir.' },
+              summary: { type: 'string', description: 'Ce qui change et pourquoi, en une ou deux phrases.' },
+            },
+          },
+        },
+      ],
+    };
     this.leadOutput = {
       title: 'Réponse de la cheffe de projet',
       type: 'object',
       additionalProperties: false,
-      required: ['reply', 'plan', 'moves'],
+      required: ['reply', 'plan', 'moves', 'prompt_changes'],
       properties: {
         reply: { type: 'string', description: 'Ta réponse au DP, telle qu’il la lira dans le fil.' },
         plan: { description: 'Le plan quand tu en proposes un, sinon null.', anyOf: [{ type: 'null' }, cliSchema(plan)] },
         moves,
+        prompt_changes: promptChanges,
       },
     };
     // Une réponse sans `moves` (outil plus ancien, ou réponse en texte) reste lisible.
@@ -434,6 +460,7 @@ export class Work {
       '',
       this.movesHelp(p),
       '',
+      ...(this.prompts ? [this.prompts.brief(this.projects.team(p), prompt), ''] : []),
       '---',
       '',
       prompt,
@@ -1068,6 +1095,7 @@ export class Work {
     if (run.status === 'done' && thread?.project_id && persona && isLead(persona) && thread.kind !== 'tache') {
       this.proposeFrom(run, thread);
       this.leadMoves(run, thread, persona);
+      this.leadPromptChanges(run, thread, persona);
     }
   }
 
@@ -1550,6 +1578,17 @@ export class Work {
   }
 
   /** La cheffe de projet déplace des tâches par sa réponse (`moves`) : le serveur applique ce qui est permis et le dit dans le fil. */
+  /** RG_30_18 : propositions de prompt de la réponse (sortie structurée, sinon dernier bloc JSON qui en porte). */
+  private leadPromptChanges(run: RunRow, thread: ThreadRow, persona: Persona): void {
+    if (!this.prompts) return;
+    const structured = run.structured as { prompt_changes?: unknown } | null;
+    const items =
+      structured && Array.isArray(structured.prompt_changes)
+        ? structured.prompt_changes
+        : ((extractJson(run.text ?? '').filter((b) => typeof b === 'object' && b !== null && 'prompt_changes' in (b as object)).pop() as { prompt_changes?: unknown } | undefined)?.prompt_changes ?? null);
+    this.prompts.fromLead(run, thread, persona, items);
+  }
+
   private leadMoves(run: RunRow, thread: ThreadRow, persona: Persona): void {
     const p = this.projects.get(thread.project_id!);
     if (!p || p.status === 'archive') return;

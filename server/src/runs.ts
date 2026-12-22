@@ -12,6 +12,8 @@ type Ended = Extract<RunnerToServer, { type: 'run.ended' }>;
 
 export interface RunRow {
   id: string;
+  /** Exécution demandée par le message d'un humain (et non par le serveur). */
+  human?: number;
   thread_id: string;
   persona_id: string;
   user_id: string;
@@ -269,7 +271,9 @@ export class Runs {
         continue;
       }
       const run = this.createRun(userId, threadId, t.persona, eff.effort, prompt);
-      runs.push(run);
+      // RG_30_18 : exécution demandée par un humain ; seule celle-là peut proposer une nouvelle version de prompt.
+      this.db.prepare('UPDATE runs SET human = 1 WHERE id = ?').run(run.id);
+      runs.push({ ...run, human: 1 });
       if (project) this.hooks.directRequest?.(thread, t.persona, run);
     }
     for (const e of errors) this.addMessage({ thread_id: threadId, from_kind: 'system', from_id: null, text: e });

@@ -20,6 +20,7 @@ import { Hub } from './hub.ts';
 import { Machines } from './machines.ts';
 import { Notifications, Presence } from './notifications.ts';
 import { isLeadRole, opensNewVersion, type Persona, Personas } from './personas.ts';
+import { Prompts } from './prompts.ts';
 import { Work } from './plans.ts';
 import { type Project, Problem, Projects, Sujets } from './projects.ts';
 import { Repos } from './repos.ts';
@@ -96,7 +97,11 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   sujets.notes = notifications;
   const presence = new Presence(notifications, machines, hub, config.heartbeatSeconds);
   const cards = new Cards(db, hub, runs, projects);
-  cards.handlers = { merge: (u, arg) => work.cardMerge(u, arg) };
+  // RG_30_18 à RG_30_21 : prompts versionnés, proposés par la cheffe de projet, validés par un admin.
+  const prompts = new Prompts(db, hub, personas, runs);
+  prompts.notes = notifications;
+  work.prompts = prompts;
+  cards.handlers = { merge: (u, arg) => work.cardMerge(u, arg), prompt: (u, arg) => prompts.cardValidate(u, arg) };
   // Lot W : comptes, invitations, liens de réinitialisation, profil (RG_28_09, RG_28_16, RG_29_04, RG_29_05, RG_29_14).
   const comptes = new Comptes(db, hub, auth);
   const usageBoard = new UsageBoard(db, projects, personas, config.packDir);
@@ -112,6 +117,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   const audit = new Audit(db, hub);
   audit.attach(fastify);
   work.audit = audit;
+  prompts.audit = audit;
 
   // CORS : les webviews Tauri n'ont pas la même origine que le serveur. Les jetons voyagent dans l'en-tête Authorization,
   // jamais dans des cookies, donc aucun risque de requête forgée depuis un autre site.
@@ -627,6 +633,24 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     return r;
   },
   );
+  // ---- prompts versionnés (RG_30_18 à RG_30_21) : propositions de la cheffe de projet, versions, rétablissement ------------------
+  fastify.get('/api/v1/prompts', { preHandler: admin }, async () => {
+    const common = personas.common();
+    return {
+      common: { version: common.version, text: common.text },
+      personas: personas.list().map((p) => ({ id: p.id, name: p.name, role: p.role, version: p.version, own_role: !!p.prompt_text, role_text: personas.roleText(p), consignes: p.consignes ?? null })),
+      proposals: prompts.proposals(),
+    };
+  });
+  fastify.post<{ Params: { id: string }; Body: { action?: string; note?: string } }>('/api/v1/prompts/proposals/:id', { preHandler: admin }, async (req) => ({
+    proposal: prompts.decide(req.user!, req.params.id, String(req.body?.action ?? 'validate'), String(req.body?.note ?? '')),
+  }));
+  fastify.get<{ Params: { target: string } }>('/api/v1/prompts/:target/versions', { preHandler: admin }, async (req) => prompts.versions(req.user!, req.params.target));
+  fastify.post<{ Params: { target: string; version: string } }>('/api/v1/prompts/:target/versions/:version/restore', { preHandler: admin }, async (req) => {
+    const v = Number(req.params.version);
+    if (!Number.isInteger(v) || v < 0) throw new Problem(400, 'invalid', 'Numéro de version invalide.');
+    return prompts.restore(req.user!, req.params.target, v);
+  });
   fastify.get<{ Params: { id: string } }>('/api/v1/personas/:id/history', { preHandler: admin }, async (req, reply) => {
     if (!personas.get(req.params.id)) return reply.code(404).send({ error: 'not_found', message: 'Persona inconnue.' });
     return { history: personas.history(req.params.id) };

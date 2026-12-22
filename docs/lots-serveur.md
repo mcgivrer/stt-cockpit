@@ -89,6 +89,74 @@ Lot livré par la PR #11, complétée à la demande du DP (2026-12-22) : toute f
   - `RG_10_30` : badge « non fusionnée » et « Fusionner » dans la fiche d'une tâche close sans fusion ; « Clore sans fusionner » le dit ;
   - `RG_10_31` : « Autoriser la fusion » et « Refuser la fusion » dans la fiche, badges « fusion à autoriser » et « fusion refusée ».
 
+## Décisions prises pour les prompts versionnés
+
+Demandé par le DP (2026-12-22) : sur sa demande, la cheffe de projet met à jour les prompts des personas ; une nouvelle version est créée, et une version précédente se rétablit.
+
+- **Ce qui se modifie** (choix du DP : tout, règles communes comprises) :
+  - les règles communes, ajoutées avant le prompt de chaque persona ;
+  - le prompt de rôle d'une persona : à sa première modification, il devient propre à la persona (`prompt_text` dans la fiche, à la place du fichier du pack) ;
+  - les consignes propres d'une persona.
+- **La cheffe de projet propose, sur demande seulement** :
+  - nouveau champ `prompt_changes` de sa sortie structurée (ou d'un bloc JSON), 3 propositions au plus : `{target: "commun" | id de persona, part: "regles" | "role" | "consignes", text: le texte complet, summary}` ;
+  - seulement en réponse au message d'un humain : une exécution lancée par le serveur (compte rendu de tâche, lancement piloté) ne propose rien, et le fil le dit (colonne `runs.human`) ;
+  - quand le message parle de prompt, de consigne ou de règle, son contexte reçoit les règles communes en service et le prompt des personas nommées (toute l'équipe si aucune ne l'est), pour proposer un texte complet ;
+  - chaque proposition est vérifiée : cible et partie cohérentes, persona active, texte non vide (sauf des consignes vides, qui les retirent), longueur, texte différent de celui en service. Le fil donne le bilan, avec la raison des refus ;
+  - une nouvelle proposition pour la même cible remplace celle qui attendait.
+- **Un admin valide ou refuse** (choix du DP : les admins seulement, puisque les personas servent à tous les projets) :
+  - les admins sont prévenus (« Prompt à valider ») ; une carte dans le fil de la demande propose « Valider la version », après confirmation ;
+  - l'écran Prompts (Configuration › Personas › Prompts) montre la proposition et son diff ligne à ligne, avec « Valider la version » et « Refuser » (raison facultative, écrite dans le fil) ;
+  - une proposition dont le texte en service a changé entre-temps ne se valide pas (409 `stale`) : la cheffe de projet doit la refaire sur le nouveau texte ;
+  - valider crée une nouvelle version : celle de la fiche pour une persona, qui ouvre une nouvelle session (RG_30_14) ; une version des règles communes, après laquelle toutes les personas ouvrent une nouvelle session (les sessions gardées sont oubliées).
+- **Versions** : chaque version garde le texte tel que le moteur le reçoit (prompt de rôle et consignes, ou règles communes), sa date, son auteur et sa raison : « proposée par Camille à la demande de …, validée par … », « fiche modifiée », « rétablie depuis la version … ». Une modification dans l'éditeur de la fiche en crée une aussi. Les fiches d'avant ce lot ont leur version en service notée à la première modification ; la version 0 des règles communes est celle du pack.
+- **Rétablir** une version précédente (admins) en crée une nouvelle, qui reprend son texte : rien n'est effacé. Pour une persona, le prompt du pack revient si la version rétablie l'utilisait et qu'il n'a pas changé depuis ; sinon son texte devient le prompt propre.
+- **Écran Prompts** (RG_39), réservé aux admins, avec le nombre de propositions à valider dans le menu : les règles communes et chaque persona, la proposition en attente et son diff, le texte en service, les versions (différences avec la version en service, « Rétablir ») et les propositions tranchées. Il s'ouvre sur la cible qui a une proposition. « Ouvrir le fil » ne sert qu'aux demandes de l'admin lui-même ; pour celles d'un autre compte, l'écran dit dans quel fil elle a été faite, sans l'ouvrir (lire le fil privé d'un autre reste un geste tracé, RG_07_12).
+- **Journal d'audit** : `prompt.valide`, `prompt.refuse`, `prompt.retabli` (famille « Prompts »).
+- Migration 22 : `prompt_versions`, `prompt_proposals`, `runs.human`. Schéma de fiche : `prompt_text`, 20 000 caractères au plus.
+- **Nouvelles règles**, numérotées à la suite (à porter dans la spec) :
+  - `RG_30_18` : sur demande d'un humain, la cheffe de projet propose une nouvelle version des règles communes, du prompt de rôle ou des consignes d'une persona ;
+  - `RG_30_19` : un admin valide (nouvelle version, nouvelle session) ou refuse ; une proposition périmée ne se valide pas ;
+  - `RG_30_20` : chaque version du prompt est gardée, avec son texte, son auteur et sa raison ;
+  - `RG_30_21` : rétablir une version en crée une nouvelle ;
+  - `RG_39_01` à `RG_39_05` : l'écran Prompts (liste des cibles, proposition et diff, texte en service, versions, propositions tranchées).
+
+## Décisions prises pour la démo du prototype
+
+Demandé par le DP (2026-12-22) : mettre à jour le prototype installable avec les derniers changements. La démo hors serveur montre désormais les fusions autorisées et les prompts versionnés ; aucune règle nouvelle.
+
+- **Fusions** (RG_33_14, RG_33_15, RG_25_16) : l'état de la demande vient de la tâche de la démo (`mergeAsk`, `mergeRefused`), affiché comme `merge_state` côté serveur. Une tâche d'une persona en écriture sans relecteur passe en revue avec « fusion à autoriser » ; une persona en lecture seule n'en demande pas. Autoriser, refuser avec une raison (écrite dans le fil de la tâche), fusionner, clore sans fusionner : mêmes libellés et mêmes confirmations qu'en mode serveur. Une fusion faite ailleurs ferme les cartes de fusion de la branche dans le fil Réunion.
+- **Exemple** : T-107, relue et approuvée par Rémi, dont Camille demande la fusion (notification et carte dans le fil Réunion).
+- **Prompts** (RG_30_18 à RG_30_21, RG_39) : l'écran Prompts sert aussi la démo, avec les mêmes réponses que le serveur produites dans le navigateur (`promptVers`, `promptProps`). Les personas de la démo reçoivent les règles communes et le prompt de rôle en service ; l'éditeur de fiche note une version à chaque enregistrement. La démo ne fait pas proposer de version par Camille : l'exemple (consignes de Rémi, à la demande de Frédéric D.) est fourni, avec deux versions des règles communes et un refus.
+- **Diff** : un texte vide n'a aucune ligne ; des consignes ajoutées à une persona qui n'en avait pas ne montrent plus « −1 » (aussi en mode serveur).
+- **Démo déjà ouverte** : elle reçoit ces exemples à sa prochaine ouverture, sans perdre ses données.
+- **Application installable** (PWA) : construite depuis `web/` (et non plus depuis une copie du prototype), le service worker ne met jamais en cache `/api/` ni `/ws/`. Hors serveur, la détection du serveur laisse une requête 404 dans la console.
+
+## Décisions prises pour la visionneuse et les panneaux repliables
+
+Demandé par le DP (2026-12-22), lot sans changement côté serveur.
+
+- **Onglets de la visionneuse** (choix du DP : tous les documents du fil, sans fermeture) :
+  - les boutons de nom de fichier deviennent de vrais onglets, comme dans un éditeur : l'onglet actif se fond dans le document, avec un liseré de la couleur d'accent ;
+  - motif ARIA des onglets : `tablist`, `tab` avec `aria-selected`, `tabpanel` relié à l'onglet actif, un seul onglet dans l'ordre de tabulation ;
+  - au clavier, les flèches, Début et Fin changent d'onglet, et le focus suit ;
+  - la barre d'onglets est toujours là, même avec un seul document. Un message ouvert dans la visionneuse, ou un document ouvert d'ailleurs, y a aussi son onglet ;
+  - deux fichiers du même nom se distinguent par leur dossier, ou par leur branche s'ils ont aussi le même dossier.
+- **Visionneuse repliable** : un bouton à gauche de son en-tête la replie.
+  - Repliée, elle laisse à droite du fil une bande de 48 px : le bouton pour la déplier, la persona, le nom du document affiché à la verticale et le nombre d'onglets. Toute la bande la déplie.
+  - Le fil s'élargit. Entre 901 et 1 440 px, la liste de l'équipe revient.
+  - Ouvrir un autre document la déplie. Le plein écran se quitte en la repliant.
+  - Sur téléphone, où elle occupe tout l'écran, elle se replie en pastille flottante au-dessus du composer.
+- **Menu de gauche repliable** (choix du DP : rail d'icônes) : un bouton dans son en-tête, à droite du logo.
+  - Replié, le menu devient un rail de 64 px : les icônes seules, une infobulle sur chacune, et les compteurs en pastille, sauf celui des machines (« en ligne / enrôlées »). Les libellés restent lus par les lecteurs d'écran.
+  - L'encart du lot et le pied du menu disparaissent ; en mode serveur, un point montre l'état de la connexion.
+  - Sur téléphone, le menu reste un tiroir, sans ce bouton.
+- **État gardé dans le navigateur**, comme les autres préférences d'affichage : le menu replié l'est encore au rechargement. La visionneuse repliée l'est pour son utilisateur, et le reste jusqu'au prochain document ouvert.
+- **Commandes** (Ctrl K) : « Replier ou déplier le menu » (le tiroir sur téléphone), et « Replier la visionneuse » ou « Déplier la visionneuse » quand une visionneuse est ouverte.
+- **Nouvelles règles**, numérotées à la suite (à porter dans la spec) :
+  - `RG_08_22` : les documents du fil en onglets, au clavier ;
+  - `RG_08_23` : visionneuse repliée en bande, en pastille sur téléphone ;
+  - `RG_19_26` : menu de gauche replié en rail d'icônes, gardé dans le navigateur.
+
 ## Décisions prises pour le kanban piloté
 
 - **Numéro de tâche** : chaque carte affiche « lot/tâche » (`L1/T3`), et la fiche le met dans son titre. C'est aussi la référence qu'utilise la cheffe de projet. Dans le prototype hors serveur, les tâches d'un plan sont numérotées `P1/T1`, les autres par leur identifiant.

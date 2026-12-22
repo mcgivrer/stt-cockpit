@@ -187,4 +187,6 @@ export type ClientEvent =
   | { type: 'notification.read'; ids: string[] | 'all'; unread: number }
   | { type: 'card.answered'; message_id: string; card: number; answer: unknown }
   // Journal d'audit : une entrée inscrite (aux admins seulement).
-  | { type: 'audit.created'; entry: unknown };
+  | { type: 'audit.created'; entry: unknown }
+  // Prompts versionnés : une proposition, une validation, un refus ou un rétablissement (aux admins seulement).
+  | { type: 'prompts.updated' };

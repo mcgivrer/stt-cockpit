@@ -158,7 +158,7 @@ describe('kanban : glisser-déposer, backlog et lancement piloté', () => {
     assert.match(kick.prompt, /## Kanban du projet Kanban/);
     assert.match(kick.prompt, /- L3\/Y Tâche Y \(yann\) : à faire \(attend X\)/);
     assert.match(kick.prompt, /Lancement des tâches : piloté/);
-    assert.deepEqual(kick.output_schema.required, ['reply', 'plan', 'moves']);
+    assert.deepEqual(kick.output_schema.required, ['reply', 'plan', 'moves', 'prompt_changes']);
     const moves = [
       { task: 'L3/X', to: 'en-cours', reason: 'Premier maillon.' },
       { task: 'L3/Y', to: 'en-cours', reason: 'Pour voir.' },

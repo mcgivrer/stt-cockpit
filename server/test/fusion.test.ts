@@ -103,7 +103,7 @@ describe('lots S2b et S3 : sortie structurée, branches et fusion', () => {
     cadrage = (await api(`/api/v1/sujets/${s.id}/cadrage`, { method: 'POST', token: tok.ana })).json.thread.id;
     const q = await runner.start('camille');
     assert.equal(q.output_schema.title, 'Réponse de la cheffe de projet');
-    assert.deepEqual(q.output_schema.required, ['reply', 'plan', 'moves']);
+    assert.deepEqual(q.output_schema.required, ['reply', 'plan', 'moves', 'prompt_changes']);
     // RG_33_05 : hors tâche, la persona lit une copie de la branche principale propre au fil.
     assert.equal(q.workspace.mode, 'read');
     assert.equal(q.workspace.repo_url, `file://${origin}`);

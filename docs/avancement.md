@@ -444,6 +444,44 @@ Les tâches se déplacent d'une colonne à l'autre, à la souris, et la cheffe d
 
 ![Fusion à autoriser, dans la fiche de la tâche](avancement/fusion-a-autoriser.webp)
 
+### Visionneuse à onglets et panneaux repliables
+
+- **Onglets** : les documents du fil en vrais onglets dans la visionneuse, au clavier compris.
+- **Visionneuse repliable** depuis son en-tête : une bande à droite du fil, ou une pastille sur téléphone.
+- **Menu de gauche repliable** depuis son en-tête, en rail d'icônes, gardé au rechargement.
+
+![Visionneuse à onglets, menu replié en rail d'icônes](avancement/visionneuse-onglets.webp)
+
+![Visionneuse repliée en bande à droite du fil](avancement/visionneuse-repliee.webp)
+
+- **Vérification** : `e2e/interface/visionneuse_panneaux.py` (27 contrôles) · décisions [visionneuse et panneaux](lots-serveur.md#décisions-prises-pour-la-visionneuse-et-les-panneaux-repliables) · spec HTML : [Visionneuse](spec/ecrans/index.html#visionneuse)
+
+### Prompts versionnés
+
+- **À la demande du DP**, la cheffe de projet propose une nouvelle version des règles communes, du prompt de rôle ou des consignes d'une persona.
+- **Un admin valide ou refuse**, depuis la carte du fil ou l'écran Prompts, qui montre le diff ; valider crée une nouvelle version et une nouvelle session.
+- **Chaque version est gardée**, avec son auteur et sa raison, et se rétablit en nouvelle version.
+
+![Écran Prompts : proposition à valider et son diff](avancement/prompts-proposition.webp)
+
+![Versions du prompt de Léa : différences et rétablissement](avancement/prompts-versions.webp)
+
+- **Vérification** : `server/test/prompts.test.ts` (6 tests), `e2e/interface/prompts_versions.py` (25 contrôles) · décisions [prompts versionnés](lots-serveur.md#décisions-prises-pour-les-prompts-versionnés)
+
+### Prototype hors serveur et application installable
+
+La démo du prototype (ouverte sans serveur : fichier, artefact claude.ai, application installable) montre aussi les fusions autorisées et les prompts versionnés, avec des données fictives tenues dans le navigateur.
+
+- **Fusions** : Rémi a approuvé la revue de T-107 et Camille demande la fusion, qui attend l'admin (fiche ou carte du fil Réunion) ; refus avec une raison, puis « Fusionner » ; une tâche sans relecteur qui commite attend aussi. Chaque fusion directe passe par une confirmation qui nomme la branche et sa cible.
+- **Prompts** : l'écran Prompts, les mêmes gestes qu'en mode serveur (valider, refuser, comparer, rétablir), avec une proposition de Camille pour les consignes de Rémi et deux versions des règles communes. Les personas de la démo reçoivent les règles et le prompt en service.
+- **Application installable** : construite depuis `web/`, hors ligne après le premier chargement.
+
+![Démo : fusion demandée par Camille, à autoriser](avancement/demo-fusion-a-autoriser.webp)
+
+![Démo : proposition de Camille pour Rémi, à valider](avancement/demo-prompts.webp)
+
+- **Vérification** : `e2e/interface/demo_fusions_prompts.py` (41 contrôles) · décisions [prototype hors serveur](lots-serveur.md#décisions-prises-pour-la-démo-du-prototype)
+
 ## Étapes restantes
 
 Toutes les étapes prévues sont faites : chaque écran du prototype travaille sur le serveur. Restent les points ouverts ci-dessous.
