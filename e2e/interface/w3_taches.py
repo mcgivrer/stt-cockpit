@@ -92,9 +92,13 @@ try:
         check(p.locator('.side .nav a[href="#taches"] .count').inner_text() == '4', 'barre latérale : 4 tâches ouvertes')
         p.screenshot(path=str(V.out / '1-kanban.png'))
 
-        # 2. T1 livrée avec un commit, fusionnée d'office (pas de relecteur) ; la suite démarre, en direct.
+        # 2. T1 livrée avec un commit, sans relecteur : sa fusion attend l'autorisation du DP (RG_33_14). Sarah, superviseure,
+        #    l'autorise ; la branche est fusionnée et la suite démarre, en direct.
         push_branch(t1['workspace']['branch'], 'docs/adr/0003-format-csv.md', '# ADR 0003\n\nUn fichier par mois.\n')
         runner.report(t1['run_id'], 'T1', FakeRunner.git(t1['workspace']['branch'], ['docs/adr/0003-format-csv.md']))
+        check(until(lambda: col('En revue').locator('.tcard', has_text='ADR du format CSV').locator('.badge', has_text='fusion à autoriser').count() == 1), 'T1 livrée : sa fusion attend le DP')
+        tk1 = next(t for t in api('/projects/stt/tasks', sarah)['tasks'] if t['code'] == 'T1')
+        api(f"/tasks/{tk1['id']}/merge", sarah, {})
         m = runner.merge_request(); runner.merge_result(m['req_id'], 'merged', head='beef001')
         check(until(lambda: col('Terminé').locator('.tcard', has_text='ADR du format CSV').locator('.badge', has_text='fusionnée').count() == 1), 'T1 terminée, branche fusionnée (en direct)')
         t2 = runner.start('lea', 'Bouton d’export')
@@ -147,11 +151,17 @@ try:
         s.locator('.tcard', has_text='Bouton d’export').click()
         smodal = s.get_by_role('dialog')
         smodal.get_by_role('button', name='Fusionner', exact=True).click()
+        conf = s.locator('[role="dialog"]').last
+        check(until(lambda: conf.get_by_text('sera fusionnée dans main').count() == 1), 'Sarah : la fusion est confirmée avant de partir')
+        conf.get_by_role('button', name='Fusionner', exact=True).click()
         m = runner.merge_request(); runner.merge_result(m['req_id'], 'conflict', conflicts=['web/export.js'])
         check(until(lambda: smodal.locator('.badge', has_text='conflit').count() >= 1 and smodal.locator('.srv-note', has_text='web/export.js').count() == 1), 'Sarah : conflit, et les fichiers en cause')
         res = runner.start('lea', 'Résoudre')
         check(until(lambda: s.locator('.tcard', has_text='T2-R1').count() == 1 or s.locator('.tcard', has_text='Résoudre').count() == 1), 'la tâche de résolution apparaît au kanban')
         runner.report(res['run_id'], 'T2-R1', FakeRunner.git(t2['workspace']['branch'], ['web/export.js'], commits=3))
+        # La branche a changé : sa fusion attend de nouveau l'autorisation de Sarah.
+        check(until(lambda: smodal.get_by_role('button', name='Autoriser la fusion').count() == 1), 'résolution faite : Sarah autorise la nouvelle fusion')
+        smodal.get_by_role('button', name='Autoriser la fusion').click()
         m = runner.merge_request(); runner.merge_result(m['req_id'], 'merged', head='beef002')
         check(until(lambda: smodal.locator('.badge', has_text='terminée').count() >= 1), 'T2 fusionnée par Sarah, terminée')
         s.screenshot(path=str(V.out / '3-sarah-fusion.png'))

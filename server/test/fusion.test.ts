@@ -125,7 +125,7 @@ describe('lots S2b et S3 : sortie structurée, branches et fusion', () => {
   });
 
   let t1Key = '';
-  it('RG_33_05 / RG_33_06 : une tâche démarre sur sa branche ; sans relecteur, elle est fusionnée d’office', async () => {
+  it('RG_33_05 / RG_33_06 : une tâche démarre sur sa branche ; sans relecteur, sa fusion attend l’autorisation du DP (RG_33_14)', async () => {
     await api(`/api/v1/plans/${planId}/decision`, { token: tok.ana, body: { action: 'validate' } });
     const t1 = await runner.start('hugo');
     assert.equal(t1.output_schema.title, 'Rapport de fin de tâche');
@@ -139,20 +139,33 @@ describe('lots S2b et S3 : sortie structurée, branches et fusion', () => {
     assert.match(t1.prompt, /Tu travailles sur la branche persona\/hugo\/t1-tache-t1/);
     t1Key = w.key;
     runner.end(t1.run_id, '', { structured: report('T1'), git: FakeRunner.git({ branch: w.branch, files: ['docs/adr/0002.md'] }) });
+    await sleep(150);
+    let t = await byCode('T1');
+    assert.deepEqual([t.status, t.merge_state, t.files], ['en-revue', 'a-autoriser', ['docs/adr/0002.md']]);
+    assert.ok(t.merge_asked_at, 'l’attente du DP est datée');
+    // Le rapport structuré n'est pas montré brut.
+    assert.equal((await lastMsg(t.thread_id)).text, 'Rapport de fin de tâche (done) : T1 : done.');
+    // Le DP est prévenu, et la carte du fil lui propose d'autoriser ; personne d'autre n'autorise ni ne refuse.
+    const notes = (await api('/api/v1/notifications', { token: tok.sup })).json.notifications;
+    assert.ok(notes.some((n: any) => n.kind === 'fusion.a-autoriser' && /Hugo a terminé, sans relecteur ; la branche persona\/hugo\/t1-tache-t1 \(1 commit\) attend ton autorisation/.test(n.text)));
+    assert.ok(!(await api('/api/v1/notifications', { token: tok.ana })).json.notifications.some((n: any) => n.kind === 'fusion.a-autoriser'));
+    assert.equal((await api(`/api/v1/tasks/${t.id}/merge`, { token: tok.ana, body: {} })).status, 403);
+    assert.equal((await api(`/api/v1/tasks/${t.id}/merge`, { token: tok.ana, body: { action: 'refuse' } })).status, 403);
+    assert.equal((await api(`/api/v1/tasks/${t.id}/merge`, { token: tok.sup, body: { action: 'oups' } })).status, 400);
+    const r = await api(`/api/v1/tasks/${t.id}/merge`, { token: tok.sup, body: {} });
+    assert.equal(r.json.task.merge_state, 'en-cours');
     const m = await runner.mergeRequest();
     assert.equal(m.branch, w.branch);
     assert.equal(m.check, true);
-    assert.deepEqual(m.author, { name: 'Hugo', email: 'hugo@personas.stt' });
-    let t = await byCode('T1');
-    assert.deepEqual([t.status, t.merge_state, t.files], ['en-revue', 'en-cours', ['docs/adr/0002.md']]);
-    // Le rapport structuré n'est pas montré brut.
-    assert.equal((await lastMsg(t.thread_id)).text, 'Rapport de fin de tâche (done) : T1 : done.');
+    assert.deepEqual(m.author, { name: 'Sup', email: 'sup@exemple.fr' });
     runner.mergeResult(m.req_id, 'merged', { head: 'f00d' });
     const rm = await runner.next((x) => x.type === 'worktree.remove');
     assert.deepEqual([rm.project_id, rm.key], ['stt', t1Key]);
     t = await byCode('T1');
     assert.deepEqual([t.status, t.merge_state], ['terminee', 'fusionnee']);
-    assert.match((await lastMsg(t.thread_id)).text, /fusionnée dans main d’office/);
+    assert.match((await lastMsg(t.thread_id)).text, /fusionnée dans main par Sup/);
+    const msgs = (await api(`/api/v1/threads/${t.thread_id}/messages`, { token: tok.ana })).json.messages;
+    assert.ok(msgs.some((x: any) => x.text === 'Fusion de persona/hugo/t1-tache-t1 autorisée par Sup.'));
     await runner.start('camille', 'Rapport de fin de tâche T1').then((x) => runner.end(x.run_id, 'ok'));
   });
 
@@ -225,6 +238,17 @@ describe('lots S2b et S3 : sortie structurée, branches et fusion', () => {
 
     // Résolution faite : la fusion repart ; cette fois, la vérification du dépôt échoue.
     runner.end(res.run_id, '', { structured: report('T2-R1'), git: FakeRunner.git({ branch: t2.workspace.branch, commits: 3 }) });
+    await sleep(150);
+    assert.deepEqual([(await byCode('T2')).merge_state, (await byCode('T2')).commits], ['a-autoriser', 3], 'la branche a changé : nouvelle autorisation');
+    // Refusée, puis le DP revient dessus.
+    assert.equal((await api(`/api/v1/tasks/${t.id}/merge`, { token: tok.sup, body: { action: 'refuse', note: 'x'.repeat(4001) } })).status, 413);
+    r = await api(`/api/v1/tasks/${t.id}/merge`, { token: tok.sup, body: { action: 'refuse', note: 'Attends la démo de jeudi.' } });
+    assert.deepEqual([r.json.task.status, r.json.task.merge_state, r.json.task.merge_note], ['en-revue', 'refusee', 'Attends la démo de jeudi.']);
+    assert.equal((await api(`/api/v1/tasks/${t.id}/merge`, { token: tok.sup, body: { action: 'refuse' } })).status, 409, 'plus rien à refuser');
+    assert.match((await lastMsg(t.thread_id)).text, /^Fusion de persona\/lea\/t2-tache-t2 refusée par Sup : Attends la démo de jeudi\.$/);
+    const refus = (await api('/api/v1/audit?action=tache.fusion-refusee', { token: tok.admin })).json.entries;
+    assert.ok(refus.some((e: any) => e.target_id === t.id && e.actor_id === uid.sup));
+    await api(`/api/v1/tasks/${t.id}/merge`, { token: tok.sup, body: {} });
     const m2 = await runner.mergeRequest();
     assert.equal((await byCode('T2-R1')).status, 'terminee');
     runner.mergeResult(m2.req_id, 'checks_failed', { output: 'code 3\ntests rouges' });
@@ -233,6 +257,8 @@ describe('lots S2b et S3 : sortie structurée, branches et fusion', () => {
     after = await byCode('T2');
     assert.equal(after.merge_state, 'tests-ko');
     runner.end(res2.run_id, '', { structured: report('T2-R2'), git: FakeRunner.git({ branch: t2.workspace.branch, commits: 4 }) });
+    await sleep(150);
+    await api(`/api/v1/tasks/${t.id}/merge`, { token: tok.sup, body: {} });
     const m3 = await runner.mergeRequest();
     runner.mergeResult(m3.req_id, 'merged', { head: 'beef' });
     // Fusion faite : le worktree de la tâche et celui de sa revue sont nettoyés, la suite démarre.

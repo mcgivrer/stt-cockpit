@@ -6,10 +6,11 @@
 // Codex `--output-schema`) ; pour les autres, il lit le dernier bloc ```json de la réponse. Dans les deux cas, l'objet est
 // revalidé par les schémas du pack (plan.schema.json, report.schema.json).
 //
-// Worktrees, branches et fusion (S3, RG_33_05 à 08, RG_33_12) : chaque tâche d'une persona qui écrit a sa branche
+// Worktrees, branches et fusion (S3, RG_33_05 à 08, RG_33_12, RG_33_14) : chaque tâche d'une persona qui écrit a sa branche
 // `persona/<persona>/<tâche>-<titre>` ; le runner commite et pousse après chaque exécution. La tâche relue attend la
-// validation humaine de sa revue, puis la fusion par le superviseur ou un admin. Une tâche sans relecteur est fusionnée
-// d'office. Conflit ou vérification en échec : une tâche de résolution part chez la persona auteur.
+// validation humaine de sa revue, puis la fusion par le superviseur ou un admin. Toute fusion attend l'autorisation du DP
+// (superviseur ou admin) : tâche sans relecteur, demande de la cheffe de projet, fusion qui repart après une résolution.
+// Conflit ou vérification en échec : une tâche de résolution part chez la persona auteur.
 
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -43,13 +44,15 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
   echec: 'en échec',
   annulee: 'annulée',
 };
-const MOVE_LABEL: Record<string, string> = { 'en-cours': 'En cours', 'a-faire': 'À faire', annulee: 'Annulée', terminee: 'Terminée', 'en-revue': 'En revue', fusionnee: 'Fusionnée' };
+const MOVE_LABEL: Record<string, string> = { 'en-cours': 'En cours', 'a-faire': 'À faire', annulee: 'Annulée', terminee: 'Terminée', 'en-revue': 'En revue', fusionnee: 'Fusion' };
 /** Où en est la branche d'une tâche en revue, pour la cheffe de projet. */
 const MERGE_LABEL: Record<MergeState, string> = {
   ouverte: 'revue de la persona relectrice attendue',
   'revue-approuvee': 'revue approuvée par la persona relectrice, fusion possible',
   'revue-validee': 'revue validée par un humain, fusion possible',
-  'a-fusionner': 'fusion demandée',
+  'a-autoriser': 'fusion demandée, en attente de l’autorisation du DP',
+  refusee: 'fusion refusée par le DP',
+  'a-fusionner': 'fusion autorisée, envoyée à une machine',
   'en-cours': 'fusion en cours',
   fusionnee: 'fusionnée',
   conflit: 'fusion en conflit, résolution en cours',
@@ -145,8 +148,8 @@ export interface TaskRow {
   head: string | null;
   commits: number;
   files: string[];
-  /** Demande de fusion : ouverte, revue-approuvee (relecteur), revue-validee (membre), a-fusionner, en-cours, fusionnee,
-   *  conflit, tests-ko, erreur. */
+  /** Demande de fusion : ouverte, revue-approuvee (relecteur), revue-validee (membre), a-autoriser (attend le DP), refusee
+   *  (par le DP), a-fusionner (autorisée), en-cours, fusionnee, conflit, tests-ko, erreur. */
   merge_state: MergeState | null;
   merge_note: string | null;
   review_ok_by: string | null;
@@ -161,13 +164,15 @@ export interface TaskRow {
   review_asked_at: number | null;
   /** Remise au backlog : la tâche ne part pas d'elle-même, même quand le lancement du projet est automatique. */
   held: boolean;
-  /** Fusion demandée par la cheffe de projet (sa persona), sans validation humaine. */
+  /** Fusion demandée par la cheffe de projet (sa persona), autorisée ensuite par le DP. */
   merged_by_persona: string | null;
+  /** Depuis quand la fusion attend l'autorisation du DP (RG_26_05, decision_wait). */
+  merge_asked_at: number | null;
 }
 
 export type TaskView = TaskRow & { usage: { runs: number; tokens: number; machine_ms: number; cost_usd: number }; run_machine: string | null };
 
-export type MergeState = 'ouverte' | 'revue-approuvee' | 'revue-validee' | 'a-fusionner' | 'en-cours' | 'fusionnee' | 'conflit' | 'tests-ko' | 'erreur';
+export type MergeState = 'ouverte' | 'revue-approuvee' | 'revue-validee' | 'a-autoriser' | 'refusee' | 'a-fusionner' | 'en-cours' | 'fusionnee' | 'conflit' | 'tests-ko' | 'erreur';
 type MergeResult = Extract<RunnerToServer, { type: 'merge.result' }>;
 
 /** Schéma tel que les CLI l'acceptent : sans `$schema` ni `$id` (le mode strict d'OpenAI les refuse). */
@@ -448,7 +453,7 @@ export class Work {
           const why = [
             t.held ? 'au backlog' : '',
             waits.length ? `attend ${waits.map((d) => d.code).join(', ')}` : '',
-            t.status === 'en-revue' && t.merge_state ? MERGE_LABEL[t.merge_state] : '',
+            t.status === 'en-revue' && t.merge_state ? `${MERGE_LABEL[t.merge_state]}${t.merge_state === 'refusee' && t.merge_note ? ` (« ${t.merge_note} »)` : ''}` : '',
             t.branch && t.commits ? `branche ${t.branch}, ${t.commits} commit${t.commits > 1 ? 's' : ''}` : '',
           ]
             .filter(Boolean)
@@ -468,8 +473,9 @@ export class Work {
         : 'Lancement des tâches : automatique. Une tâche part dès que ses dépendances sont terminées et que sa persona est libre ; tu peux en remettre au backlog, en relancer une, ou en annuler.',
       'Pour déplacer des tâches dans le kanban, donne la liste `moves` : dans ta sortie structurée si ton outil t’en impose une, sinon dans un bloc ```json {"moves": [...]} à la fin de ta réponse. ' +
         'Chaque déplacement : {"task": "L1/T3", "to": "en-cours" | "a-faire" | "annulee" | "fusionnee", "reason": "pourquoi"}. « en-cours » lance la tâche si ses dépendances sont terminées ; ' +
-        '« a-faire » la remet au backlog, en arrêtant son exécution si elle tourne ; « annulee » l’annule ; « fusionnee » fait fusionner dans la branche principale la branche d’une tâche en revue ' +
-        'que sa persona relectrice a approuvée : le cockpit la fusionne après la vérification du dépôt, tu ne pousses jamais toi-même. Le serveur refuse ce qui n’est pas permis et te le dit dans le fil. Sans déplacement, `moves` vaut null.',
+        '« a-faire » la remet au backlog, en arrêtant son exécution si elle tourne ; « annulee » l’annule ; « fusionnee » demande au DP l’autorisation de fusionner dans la branche principale la branche ' +
+        'd’une tâche en revue que sa persona relectrice a approuvée : quand il l’autorise, le cockpit la fusionne après la vérification du dépôt ; tu ne pousses jamais toi-même, et une fusion refusée par le DP ne se redemande pas. ' +
+        'Le serveur refuse ce qui n’est pas permis et te le dit dans le fil. Sans déplacement, `moves` vaut null.',
       'Dans ta copie du dépôt, git se lit (status, log, diff, show, branch -a) : les branches des tâches sont sur origin, par exemple `git log origin/main..origin/<branche>`.',
     ].join('\n');
   }
@@ -900,6 +906,41 @@ export class Work {
         link,
       });
     }
+    if (b.merge_state !== 'a-autoriser' && a.merge_state === 'a-autoriser') {
+      // RG_33_14 : la fusion attend l'autorisation du DP, qui est prévenu, avec une carte dans le fil qui suit la tâche.
+      const lead = a.merged_by_persona ? (this.personas.get(a.merged_by_persona)?.name ?? a.merged_by_persona) : null;
+      const reviewer = persona?.review_by ? this.personas.get(persona.review_by)?.name : null;
+      const why =
+        b.merge_state === 'conflit' || b.merge_state === 'tests-ko'
+          ? `${who} a résolu la fusion refusée`
+          : lead
+            ? `${lead} demande la fusion${reviewer ? `, après la revue approuvée de ${reviewer}` : ''}`
+            : `${who} a terminé, sans relecteur`;
+      const commits = `${a.commits} commit${a.commits > 1 ? 's' : ''}`;
+      notify([p.supervisor_id], {
+        kind: 'fusion.a-autoriser',
+        level: 'warn',
+        title: `Fusion à autoriser : ${label}`,
+        text: `${why} ; la branche ${a.branch} (${commits}) attend ton autorisation pour être fusionnée dans ${p.main_branch}.`,
+        link,
+      });
+      const actions: CardAction[] = [];
+      if (a.branch && a.files[0]) actions.push({ label: 'Voir les changements', act: 'open-doc', arg: { project_id: p.id, branch: a.branch, path: a.files[0] } });
+      actions.push({ label: 'Autoriser la fusion', act: 'merge', arg: { task_id: a.id }, primary: true });
+      actions.push({ label: 'Ouvrir le kanban', act: 'goto', arg: 'taches' });
+      this.postCard(a, {
+        kind: 'decision',
+        level: 'warn',
+        title: `Fusion à autoriser : ${label}`,
+        text: `${why}. Le superviseur du projet ou un admin autorise la fusion dans ${p.main_branch}, ou la refuse depuis la fiche de la tâche ; une machine la fait ensuite, après la vérification du dépôt.`,
+        fields: [
+          ['Branche', a.branch ?? ''],
+          ['Commits', a.commits ? String(a.commits) : ''],
+          ['Fichiers', Work.filesField(a.files)],
+        ].filter((f) => f[1]) as Array<[string, string]>,
+        actions,
+      });
+    }
   }
 
   /** Action « merge » d'une carte de revue : valide la revue, ou fusionne une revue déjà validée (superviseur, admin). */
@@ -907,6 +948,10 @@ export class Work {
     const id = String((arg as { task_id?: unknown } | null)?.task_id ?? '');
     const t = this.task(id);
     if (!t) throw new Problem(404, 'not_found', 'Tâche introuvable.');
+    if (t.merge_state === 'a-autoriser') {
+      this.merge(u, id);
+      return `Fusion autorisée par ${u.name}.`;
+    }
     if (t.merge_state === 'revue-validee') {
       this.merge(u, id);
       return `Fusion lancée par ${u.name}.`;
@@ -1083,15 +1128,15 @@ export class Work {
       after = this.setTask(t.id, { status: 'terminee', report, ended_at: ended });
       const origin = this.task(t.resolves);
       if (origin && (origin.merge_state === 'conflit' || origin.merge_state === 'tests-ko')) {
-        this.requestMerge(this.setTask(origin.id, { merge_state: 'a-fusionner', merge_note: null, head: after.head, commits: after.commits, files: after.files }));
+        // La branche a changé : sa fusion repart, après une nouvelle autorisation du DP.
+        this.setTask(origin.id, { merge_state: 'a-autoriser', merge_note: null, merge_asked_at: ended, merged_by: null, head: after.head, commits: after.commits, files: after.files });
       }
     } else if (t.needs_review) {
       // RG_33_07 : la tâche passe en revue, et sa branche fait l'objet d'une demande de fusion.
       after = this.setTask(t.id, { status: 'en-revue', report, ended_at: ended, merge_state: this.task(t.id)!.commits > 0 ? (t.merge_state ?? 'ouverte') : null, review_asked_at: ended });
     } else if (this.task(t.id)!.commits > 0) {
-      // Pas de relecteur : la branche est fusionnée d'office, après la vérification du dépôt.
-      after = this.setTask(t.id, { status: 'en-revue', report, ended_at: ended, merge_state: 'a-fusionner' });
-      this.requestMerge(after);
+      // Pas de relecteur : la fusion est demandée au DP, puis faite après la vérification du dépôt.
+      after = this.setTask(t.id, { status: 'en-revue', report, ended_at: ended, merge_state: 'a-autoriser', merge_asked_at: ended });
     } else {
       after = this.setTask(t.id, { status: 'terminee', report, ended_at: ended });
     }
@@ -1164,7 +1209,8 @@ export class Work {
     if (why.length > 4000) throw new Problem(413, 'too_large', 'Corrections trop longues (4 000 caractères au plus).');
     const feedback = `Reprise demandée par ${u.name} : ${why}`;
     this.reviewAnswered(u, t);
-    const after = this.setTask(t.id, { status: 'prete', feedback, merge_state: null, merge_note: null, review_ok_by: null, ended_at: null, reworks: t.reworks + 1 });
+    this.mergeAnswered(u, t);
+    const after = this.setTask(t.id, { status: 'prete', feedback, merge_state: null, merge_note: null, merge_asked_at: null, review_ok_by: null, ended_at: null, reworks: t.reworks + 1 });
     for (const r of this.db.prepare('SELECT id FROM tasks WHERE lot_id = ?').all(t.lot_id) as Array<{ id: string }>) {
       const rt = this.task(r.id)!;
       if (rt.deps.includes(t.id) && this.isReviewOf(rt, t) && rt.status === 'terminee') this.setTask(rt.id, { status: 'a-faire' });
@@ -1174,6 +1220,13 @@ export class Work {
     return this.task(after.id)!;
   }
 
+  /** RG_26_05 : la demande d'autorisation de fusion a sa réponse (autorisée, refusée, reprise ou close) ; mesurée une fois. */
+  private mergeAnswered(u: User, t: TaskRow): void {
+    if (t.merge_state !== 'a-autoriser' || !t.merge_asked_at) return;
+    this.usage?.decision(u.id, t.project_id, t.lot_id, 'fusion', t.merge_asked_at, now());
+    this.setTask(t.id, { merge_asked_at: null });
+  }
+
   /** RG_26_05 : la revue qui attendait un humain a sa réponse (validée ou renvoyée) ; l'attente est mesurée une fois. */
   private reviewAnswered(u: User, t: TaskRow): void {
     if (!t.review_asked_at) return;
@@ -1181,7 +1234,11 @@ export class Work {
     this.setTask(t.id, { review_asked_at: null });
   }
 
-  /** Le superviseur du projet ou un admin fusionne une branche relue, ou relance une fusion refusée (RG_33_07). */
+  /**
+   * RG_33_07, RG_33_14 : le DP (superviseur du projet ou admin) fusionne une branche relue, autorise une fusion demandée
+   * (tâche sans relecteur, cheffe de projet, résolution faite), revient sur un refus, ou relance une fusion qui a échoué.
+   * Son geste vaut autorisation ; rien d'autre n'envoie une fusion à une machine.
+   */
   merge(u: User, id: string): TaskRow {
     const t = this.task(id);
     if (!t) throw new Problem(404, 'not_found', 'Tâche introuvable.');
@@ -1193,9 +1250,33 @@ export class Work {
     if (!closed && (t.status !== 'en-revue' || !t.merge_state || ['a-fusionner', 'en-cours', 'fusionnee'].includes(t.merge_state))) {
       throw new Problem(409, 'state', 'Cette tâche n’attend pas de fusion.');
     }
-    const after = this.setTask(t.id, { merge_state: 'a-fusionner', merge_note: null, merged_by: u.id, review_ok_by: t.review_ok_by ?? u.id });
+    const asked = t.merge_state === 'a-autoriser';
+    this.mergeAnswered(u, t);
+    const after = this.setTask(t.id, { merge_state: 'a-fusionner', merge_note: null, merge_asked_at: null, merged_by: u.id, review_ok_by: t.review_ok_by ?? u.id });
+    if (asked) this.note(after, `Fusion de ${t.branch} autorisée par ${u.name}.`);
     this.requestMerge(after);
     return this.task(t.id)!;
+  }
+
+  /** RG_33_14 : le DP refuse une fusion demandée ; la branche reste en revue, et la raison va dans son fil. */
+  refuseMerge(u: User, id: string, note: string): TaskRow {
+    const t = this.task(id);
+    if (!t) throw new Problem(404, 'not_found', 'Tâche introuvable.');
+    const p = this.projects.writable(t.project_id, u);
+    if (!this.projects.canManage(p, u)) throw new Problem(403, 'forbidden', 'Seuls le superviseur du projet ou un admin autorisent ou refusent une fusion.');
+    if (t.merge_state !== 'a-autoriser') throw new Problem(409, 'state', 'Aucune fusion de cette tâche n’attend d’autorisation.');
+    const why = note.trim();
+    if (why.length > 4000) throw new Problem(413, 'too_large', 'Raison trop longue (4 000 caractères au plus).');
+    this.mergeAnswered(u, t);
+    const after = this.setTask(t.id, { merge_state: 'refusee', merge_note: why || null, merge_asked_at: null });
+    this.note(after, `Fusion de ${t.branch} refusée par ${u.name}${why ? ` : ${why}` : '.'}`);
+    this.audit?.record({
+      actor: { id: u.id, name: u.name },
+      action: 'tache.fusion-refusee',
+      target: { kind: 'tache', id: t.id, label: `${t.code} · ${t.title}` },
+      note: `${t.branch} · projet ${t.project_id}`,
+    });
+    return after;
   }
 
   private isMember(p: Project, u: User): boolean {
@@ -1252,15 +1333,15 @@ export class Work {
     const p = this.projects.get(t.project_id);
     if (msg.status === 'merged') {
       const who = t.merged_by ? this.userPerson(t.merged_by)?.name : null;
-      const lead = !who && t.merged_by_persona ? (this.personas.get(t.merged_by_persona)?.name ?? t.merged_by_persona) : null;
-      const how = who ? ` par ${who}` : lead ? ` à la demande de ${lead} (cheffe de projet), après la revue approuvée` : ' d’office (pas de relecteur)';
+      const lead = t.merged_by_persona ? (this.personas.get(t.merged_by_persona)?.name ?? t.merged_by_persona) : null;
+      const how = lead ? ` à la demande de ${lead} (cheffe de projet)${who ? `, autorisée par ${who}` : ''}` : who ? ` par ${who}` : ' d’office (pas de relecteur)';
       const after = this.setTask(t.id, { status: 'terminee', merge_state: 'fusionnee', merged_at: now(), merge_note: msg.head, ended_at: t.ended_at ?? now() });
       this.note(after, `Branche ${t.branch} fusionnée dans ${p?.main_branch ?? 'la branche principale'}${how}.`);
       this.audit?.record({
         actor: t.merged_by ? { id: t.merged_by, name: who ?? t.merged_by } : null,
         action: 'tache.fusionnee',
         target: { kind: 'tache', id: t.id, label: `${t.code} · ${t.title}` },
-        note: `${t.branch} → ${p?.main_branch ?? 'branche principale'} (${String(msg.head ?? '').slice(0, 12)})${who ? '' : lead ? `, demandée par ${lead} (cheffe de projet)` : ', d’office : pas de relecteur'} · projet ${t.project_id}`,
+        note: `${t.branch} → ${p?.main_branch ?? 'branche principale'} (${String(msg.head ?? '').slice(0, 12)})${lead ? `, demandée par ${lead} (cheffe de projet)` : who ? '' : ', d’office : pas de relecteur'} · projet ${t.project_id}`,
       });
       this.cleanWorktrees(after);
       if (p) void this.repos?.refresh(p).catch(() => undefined);
@@ -1502,11 +1583,13 @@ export class Work {
   }
 
   /**
-   * La cheffe de projet fait fusionner la branche d'une tâche en revue que sa persona relectrice a approuvée (ou qu'un
-   * humain a validée) : même chemin que la fusion humaine, vérification du dépôt comprise ; elle ne pousse jamais elle-même.
+   * La cheffe de projet demande la fusion de la branche d'une tâche en revue que sa persona relectrice a approuvée (ou
+   * qu'un humain a validée) ; RG_33_14 : le DP l'autorise, puis la fusion suit le chemin habituel, vérification du dépôt
+   * comprise. Elle ne pousse jamais elle-même, et ne redemande pas une fusion refusée.
    */
   private leadMerge(t: TaskRow, lead: Persona): string {
     if (t.merge_state === 'fusionnee') return 'déjà fusionnée.';
+    if (t.merge_state === 'a-autoriser') return 'autorisation déjà demandée au DP.';
     if (!t.branch || !t.commits) throw new Problem(409, 'state', `${t.code} n’a pas de branche à fusionner.`);
     if (t.status !== 'en-revue' || !['revue-approuvee', 'revue-validee'].includes(t.merge_state ?? '')) {
       throw new Problem(
@@ -1515,11 +1598,10 @@ export class Work {
         t.status === 'en-revue' && t.merge_state ? `${t.code} : ${MERGE_LABEL[t.merge_state]}.` : `${t.code} n’est pas en revue : seule une branche relue et approuvée se fusionne.`,
       );
     }
-    // L'attente d'une décision humaine s'arrête : la cheffe de projet a tranché à sa place.
-    const after = this.setTask(t.id, { merge_state: 'a-fusionner', merge_note: null, merged_by_persona: lead.id, review_asked_at: null });
-    this.note(after, `Fusion de ${t.branch} demandée par ${lead.name}, après la revue approuvée.`);
-    this.requestMerge(after);
-    return `fusion de ${t.branch} demandée, après la vérification du dépôt.`;
+    // La revue n'attend plus d'humain : la décision qui reste est l'autorisation de la fusion, demandée au DP.
+    const after = this.setTask(t.id, { merge_state: 'a-autoriser', merge_note: null, merged_by_persona: lead.id, review_asked_at: null, merge_asked_at: now() });
+    this.note(after, `Fusion de ${t.branch} demandée par ${lead.name}, après la revue approuvée : elle attend l’autorisation du DP.`);
+    return `autorisation de fusionner ${t.branch} demandée au DP ; le cockpit la fusionnera quand il l’aura autorisée, après la vérification du dépôt.`;
   }
 
   /** « L1/T3 », ou « T3 » quand un seul lot ouvert du projet a cette tâche. */
@@ -1555,7 +1637,9 @@ export class Work {
     const p = this.projects.writable(t.project_id, u);
     if (!this.projects.canManage(p, u)) throw new Problem(403, 'forbidden', 'Seuls le superviseur du projet ou un admin clôturent une tâche à la main.');
     if (t.status === 'en-cours') throw new Problem(409, 'state', 'Annule d’abord l’exécution en cours.');
-    const after = this.setTask(t.id, { status: 'terminee', ended_at: now() });
+    // Close sans fusion : une demande d'autorisation en attente a sa réponse, et la branche reste « non fusionnée ».
+    this.mergeAnswered(u, t);
+    const after = this.setTask(t.id, { status: 'terminee', ended_at: now(), ...(t.merge_state === 'a-autoriser' ? { merge_state: null, merge_asked_at: null } : {}) });
     this.dispatch();
     return after;
   }

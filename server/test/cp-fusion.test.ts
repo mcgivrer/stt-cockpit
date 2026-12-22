@@ -1,4 +1,5 @@
-// La cheffe de projet fait fusionner une branche relue et approuvée ; une tâche close sans fusion se fusionne encore.
+// La cheffe de projet demande la fusion d'une branche relue et approuvée, que le DP autorise (RG_33_14) ; une tâche close
+// sans fusion se fusionne encore.
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { type App, buildApp } from '../src/app.ts';
@@ -8,6 +9,7 @@ let app: App;
 let api: ReturnType<typeof client>;
 let runner: FakeRunner;
 const tok: Record<string, string> = {};
+const uid: Record<string, string> = {};
 
 const json = (o: unknown) => `Voici.\n\n\`\`\`json\n${JSON.stringify(o, null, 1)}\n\`\`\``;
 const report = (task_id: string, review: unknown = null) => ({
@@ -46,7 +48,7 @@ describe('fusion demandée par la cheffe de projet, et fusion d’une tâche clo
     await api('/api/v1/setup', { body: { email: 'admin@exemple.fr', name: 'Admin', password: PWD } });
     tok.admin = (await api('/api/v1/auth/login', { body: { email: 'admin@exemple.fr', password: PWD } })).json.token;
     const ana = (await api('/api/v1/users', { token: tok.admin, body: { email: 'ana@exemple.fr', name: 'Ana', role: 'user', password: PWD } })).json.user.id;
-    await api('/api/v1/users', { token: tok.admin, body: { email: 'sup@exemple.fr', name: 'Sup', role: 'superviseur', password: PWD } });
+    uid.sup = (await api('/api/v1/users', { token: tok.admin, body: { email: 'sup@exemple.fr', name: 'Sup', role: 'superviseur', password: PWD } })).json.user.id;
     tok.sup = (await api('/api/v1/auth/login', { body: { email: 'sup@exemple.fr', password: PWD } })).json.token;
     tok.ana = (await api('/api/v1/auth/login', { body: { email: 'ana@exemple.fr', password: PWD } })).json.token;
     const all = (await api('/api/v1/personas', { token: tok.admin })).json.personas;
@@ -63,7 +65,7 @@ describe('fusion demandée par la cheffe de projet, et fusion d’une tâche clo
     await app.close();
   });
 
-  it('relue et approuvée par Rémi, la branche de Léa est fusionnée à la demande de Camille ; trop tôt, c’est refusé', async () => {
+  it('relue et approuvée par Rémi, Camille demande la fusion de la branche de Léa, le DP l’autorise ; trop tôt, c’est refusé', async () => {
     const th = (await api('/api/v1/projects/cf/threads', { token: tok.sup, body: { persona_id: 'camille' } })).json.thread;
     await api(`/api/v1/threads/${th.id}/messages`, { token: tok.sup, body: { text: 'Plan L1.' } });
     const c = await runner.start('camille', 'Plan L1.');
@@ -80,22 +82,33 @@ describe('fusion demandée par la cheffe de projet, et fusion d’une tâche clo
     runner.end(r1.run_id, json(report('R1', { verdict: 'approved', findings: [] })));
     const cr = await runner.start('camille', 'Rapport de fin de tâche R1');
     assert.match(cr.prompt, /L1\/T1 Tâche T1 \(lea\) : en revue \(revue approuvée par la persona relectrice, fusion possible, branche persona\/lea\/t1-tache-t1, 1 commit\)/);
-    assert.match(cr.prompt, /« fusionnee » fait fusionner/);
+    assert.match(cr.prompt, /« fusionnee » demande au DP l’autorisation de fusionner/);
     assert.match(cr.prompt, /git log origin\/main\.\.origin\/<branche>/);
     assert.ok(cr.output_schema.properties.moves.anyOf[1].items.properties.to.enum.includes('fusionnee'));
     runner.end(cr.run_id, 'ok', lead({ reply: 'Je fais fusionner T1.', plan: null, moves: [{ task: 'L1/T1', to: 'fusionnee', reason: 'Revue de Rémi approuvée.' }, { task: 'L1/R1', to: 'fusionnee', reason: 'Pour voir.' }] }));
+    await sleep(150);
+    // RG_33_14 : rien ne part vers une machine ; la fusion attend l'autorisation du DP, qui est prévenu.
+    assert.equal(runner.inbox.filter((x: any) => x.type === 'merge.request').length, 0);
+    assert.equal((await byCode()).T1.merge_state, 'a-autoriser');
+    let msgs = (await api(`/api/v1/threads/${th.id}/messages`, { token: tok.sup })).json.messages;
+    assert.match(msgs.at(-1).text, /- L1\/T1 → Fusion : autorisation de fusionner persona\/lea\/t1-tache-t1 demandée au DP ; le cockpit la fusionnera quand il l’aura autorisée, après la vérification du dépôt\./);
+    assert.match(msgs.at(-1).text, /- L1\/R1 → Fusion : refusé, R1 n’a pas de branche à fusionner\./);
+    const n = (await api('/api/v1/notifications', { token: tok.sup })).json.notifications.find((x: any) => x.kind === 'fusion.a-autoriser');
+    assert.match(n.text, /^Camille demande la fusion, après la revue approuvée de Rémi ; la branche persona\/lea\/t1-tache-t1 \(1 commit\) attend ton autorisation pour être fusionnée dans main\.$/);
+    // Le DP autorise : la fusion part, au nom du DP, et le fil dit qui a demandé et qui a autorisé.
+    assert.equal((await api(`/api/v1/tasks/${(await byCode()).T1.id}/merge`, { token: tok.sup, body: {} })).json.task.merge_state, 'en-cours');
     const m = await runner.mergeRequest();
     assert.equal(m.branch, 'persona/lea/t1-tache-t1');
-    assert.equal((await byCode()).T1.merge_state, 'en-cours');
-    let msgs = (await api(`/api/v1/threads/${th.id}/messages`, { token: tok.sup })).json.messages;
-    assert.match(msgs.at(-1).text, /- L1\/T1 → Fusionnée : fusion de persona\/lea\/t1-tache-t1 demandée, après la vérification du dépôt\./);
-    assert.match(msgs.at(-1).text, /- L1\/R1 → Fusionnée : refusé, R1 n’a pas de branche à fusionner\./);
     runner.mergeResult(m.req_id, 'merged', { head: 'cafe001' });
     await sleep(150);
     const t = await byCode();
-    assert.deepEqual([t.T1.status, t.T1.merge_state, t.T1.merged_by_persona, t.T1.merged_by], ['terminee', 'fusionnee', 'camille', null]);
+    assert.deepEqual([t.T1.status, t.T1.merge_state, t.T1.merged_by_persona, t.T1.merged_by], ['terminee', 'fusionnee', 'camille', uid.sup]);
+    const tmsgs = (await api(`/api/v1/threads/${t.T1.thread_id}/messages`, { token: tok.sup })).json.messages;
+    assert.ok(tmsgs.some((x: any) => /fusionnée dans main à la demande de Camille \(cheffe de projet\), autorisée par Sup\./.test(x.text)));
     const audit = (await api('/api/v1/audit?action=tache.fusionnee', { token: tok.admin })).json.entries;
-    assert.ok(audit.some((e: any) => e.action === 'tache.fusionnee' && /demandée par Camille \(cheffe de projet\)/.test(e.note)));
+    assert.ok(audit.some((e: any) => e.actor_id === uid.sup && /demandée par Camille \(cheffe de projet\)/.test(e.note)));
+    // L'attente du DP est comptée comme une décision « fusion ».
+    assert.ok((app.db.prepare("SELECT COUNT(*) AS n FROM decisions WHERE kind = 'fusion'").get() as { n: number }).n >= 1);
     // T2 : Camille demande la fusion avant la revue, c'est refusé avec la raison.
     const t2 = await runner.start('lea', 'Tâche T2');
     runner.end(t2.run_id, json(report('T2')), { git: FakeRunner.git() });
@@ -103,7 +116,7 @@ describe('fusion demandée par la cheffe de projet, et fusion d’une tâche clo
     runner.end(cr2.run_id, 'ok', lead({ reply: 'Je tente.', plan: null, moves: [{ task: 'L1/T2', to: 'fusionnee', reason: 'Vite.' }] }));
     await sleep(150);
     msgs = (await api(`/api/v1/threads/${th.id}/messages`, { token: tok.sup })).json.messages;
-    assert.match(msgs.at(-1).text, /- L1\/T2 → Fusionnée : refusé, T2 : revue de la persona relectrice attendue\./);
+    assert.match(msgs.at(-1).text, /- L1\/T2 → Fusion : refusé, T2 : revue de la persona relectrice attendue\./);
   });
 
   it('close à la main sans fusion, la branche se fusionne encore depuis la fiche (superviseur ou admin)', async () => {

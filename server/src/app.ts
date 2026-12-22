@@ -875,7 +875,13 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
     if (action !== 'validate') throw new Problem(400, 'invalid', 'Action : validate ou rework.');
     return { task: work.validateReview(req.user!, req.params.id) };
   });
-  fastify.post<{ Params: { id: string } }>('/api/v1/tasks/:id/merge', { preHandler: user }, async (req) => ({ task: work.merge(req.user!, req.params.id) }));
+  // RG_33_14 : toute fusion attend le DP ; son geste l'autorise (action par défaut), ou la refuse avec une raison.
+  fastify.post<{ Params: { id: string }; Body: { action?: string; note?: string } }>('/api/v1/tasks/:id/merge', { preHandler: user }, async (req) => {
+    const action = req.body?.action ?? 'authorize';
+    if (action === 'refuse') return { task: work.refuseMerge(req.user!, req.params.id, String(req.body?.note ?? '')) };
+    if (action !== 'authorize') throw new Problem(400, 'invalid', 'Action : authorize ou refuse.');
+    return { task: work.merge(req.user!, req.params.id) };
+  });
   fastify.get<{ Params: { id: string } }>('/api/v1/tasks/:id/diff', { preHandler: user }, async (req) => {
     const t = work.getTask(req.user!, req.params.id);
     if (!t.branch) throw new Problem(404, 'not_found', 'Cette tâche n’a pas de branche.');

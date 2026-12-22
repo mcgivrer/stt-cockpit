@@ -123,7 +123,9 @@ describe('runner Rust <-> serveur', { skip: !existsSync(bin) }, () => {
     const proposed = await until(async () => (await api('/api/v1/projects/e2e/plans', { token })).json.plans?.find((p: any) => p.status === 'proposee'));
     assert.equal((await api(`/api/v1/plans/${proposed.id}/decision`, { token, body: { action: 'validate' } })).status, 200);
 
-    // Sans relecteur, la branche est fusionnée d'office après la vérification du dépôt.
+    // Sans relecteur, la fusion attend l'autorisation du DP (RG_33_14), puis le runner la fait après la vérification du dépôt.
+    const asked = await until(async () => (await api('/api/v1/projects/e2e/tasks', { token })).json.tasks.find((t: any) => t.code === 'T1' && t.merge_state === 'a-autoriser'), 30_000);
+    assert.equal((await api(`/api/v1/tasks/${asked.id}/merge`, { token, body: {} })).status, 200);
     const t1 = await until(async () => (await api('/api/v1/projects/e2e/tasks', { token })).json.tasks.find((t: any) => t.code === 'T1' && t.merge_state === 'fusionnee'), 30_000);
     assert.equal(t1.status, 'terminee');
     assert.equal(t1.branch, 'persona/lea/t1-premier-fichier');

@@ -462,6 +462,26 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE tasks ADD COLUMN merged_by_persona TEXT;
   `,
+  // 21 : toute fusion attend l'autorisation du DP (superviseur du projet ou admin). Depuis quand elle l'attend, et
+  // l'attente mesurée comme une décision (RG_26_05) : la contrainte des types de décision est reprise avec « fusion ».
+  `
+  ALTER TABLE tasks ADD COLUMN merge_asked_at INTEGER;
+  CREATE TABLE decisions_21 (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT,
+    project_id TEXT NOT NULL,
+    lot_id TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL CHECK (kind IN ('plan','question','revue','fusion')),
+    asked_at INTEGER NOT NULL,
+    answered_at INTEGER NOT NULL,
+    wait_ms INTEGER NOT NULL
+  );
+  INSERT INTO decisions_21 (id, user_id, project_id, lot_id, kind, asked_at, answered_at, wait_ms)
+    SELECT id, user_id, project_id, lot_id, kind, asked_at, answered_at, wait_ms FROM decisions;
+  DROP TABLE decisions;
+  ALTER TABLE decisions_21 RENAME TO decisions;
+  CREATE INDEX decisions_at ON decisions(answered_at);
+  `,
 ];
 
 export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {

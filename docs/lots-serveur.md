@@ -54,21 +54,40 @@ Les points d'accroche laissés par S1 (`Sujets.attachedLots()`, `Sujets.openTask
 
 ## Décisions prises pour le git de la cheffe de projet et les fusions
 
+Lot livré par la PR #11, complétée à la demande du DP (2026-12-22) : toute fusion attend son autorisation.
+
 - **Constat** :
   - Claude Code en lecture seule tourne en mode `dontAsk`, qui refuse toute commande shell non pré-autorisée. Le banc de contrat du 18 décembre l'avait vu : « le modèle a tenté Bash et le mode dontAsk l'a refusé ». La cheffe de projet et les relecteurs ne pouvaient donc pas lancer git du tout. Leur copie du dépôt est un worktree dont le dépôt vit hors de leur dossier : les commandes git n'y sont pas tenues pour sûres d'office.
   - « Clore à la main », donc aussi glisser une tâche vers « Terminé », passe la tâche Terminée sans fusionner sa branche, et la carte ne le montrait pas.
 - **Git en lecture** pour les personas en lecture seule sous Claude Code : `--allowedTools` avec `git status`, `log`, `diff`, `show`, `ls-files`, `blame`, `rev-parse`, `rev-list`, `merge-base`, `shortlog`, `branch -a`, `branch -r`, `branch --list`, `worktree list`.
   - Aucune écriture : ni `commit`, ni `merge`, ni `push`, ni `checkout`. `log` et `diff` acceptent `--output`, qui écrirait un fichier dans la copie de lecture, sans toucher au dépôt.
   - Codex en lecture seule lisait déjà git (bac à sable en lecture). Vibe en lecture seule n'a pas d'outil shell : pas de git.
-- **La cheffe de projet fait fusionner** (`moves`, `to: "fusionnee"`) la branche d'une tâche en revue que sa persona relectrice a approuvée, ou qu'un humain a validée.
-  - La fusion suit le même chemin qu'une fusion humaine : le runner, la vérification du dépôt, une tâche de résolution en cas de conflit. Elle ne pousse jamais elle-même.
+- **Toute fusion attend l'autorisation du DP** (demandé par le DP), c'est-à-dire du superviseur du projet ou d'un admin. Rien n'envoie une fusion à une machine sans son geste.
+  - Trois chemins fusionnaient sans lui ; ils demandent maintenant son autorisation (état `a-autoriser`) :
+    - une tâche sans relecteur qui a commité, auparavant fusionnée d'office ;
+    - la demande de la cheffe de projet ;
+    - la fusion qui repart après une résolution de conflit ou de vérification : la branche a changé.
+  - Le DP est prévenu (notification « Fusion à autoriser », qui dit qui demande et pourquoi), et une carte du fil qui suit la tâche propose « Autoriser la fusion ».
+  - Dans la fiche : « Autoriser la fusion », ou « Refuser la fusion » avec une raison facultative. Une fusion refusée (état `refusee`) laisse la branche en revue ; la raison va dans le fil et le journal d'audit (`tache.fusion-refusee`). Le DP peut ensuite la fusionner, la renvoyer en reprise ou la clore.
+  - Les gestes directs du DP (« Valider et fusionner », « Fusionner », « Relancer la fusion », et la carte de revue qui fusionne) valent autorisation, mais passent par une confirmation qui nomme la branche et sa cible.
+  - L'attente du DP est mesurée comme une décision « fusion » (RG_26_05), avec les plans, les questions et les revues (migration 21 : `merge_asked_at`, et le type `fusion` dans `decisions`).
+  - Conséquence : une tâche sans relecteur reste « En revue » jusqu'à l'autorisation, et les tâches qui en dépendent attendent aussi.
+- **La cheffe de projet demande la fusion** (`moves`, `to: "fusionnee"`) de la branche d'une tâche en revue que sa persona relectrice a approuvée, ou qu'un humain a validée.
+  - Sa demande passe par le DP. Une fois autorisée, la fusion suit le chemin habituel : le runner, la vérification du dépôt, une tâche de résolution en cas de conflit. Elle ne pousse jamais elle-même, et ne redemande pas une fusion refusée.
   - Avant l'approbation de la revue, c'est refusé avec la raison.
-  - Le fil, la notification et le journal d'audit disent « à la demande de Camille (cheffe de projet), après la revue approuvée » (colonne `merged_by_persona`, migration 20).
-  - Son contexte montre, pour chaque tâche en revue, où en est la fusion, et la branche avec ses commits.
+  - Le fil, la notification et le journal d'audit disent « à la demande de Camille (cheffe de projet), autorisée par … » (colonne `merged_by_persona`, migration 20).
+  - Son contexte montre, pour chaque tâche en revue, où en est la fusion (dont « en attente de l'autorisation du DP » et un refus avec sa raison), et la branche avec ses commits.
 - **Clore sans fusionner** reste possible.
   - La confirmation le dit (« Sa branche … ne sera pas fusionnée ») et le bouton devient « Clore sans fusionner ».
   - Une tâche terminée dont la branche a des commits non fusionnés porte le badge « non fusionnée ». Sa fiche propose « Fusionner » au superviseur et aux admins (`POST /tasks/:id/merge`, désormais aussi pour une tâche terminée).
 - **À faire sur une machine qui a Claude Code** : repasser le banc (`stt-runner contract --provider claude`), puisque l'adaptateur change.
+- **Nouvelles règles**, numérotées à la suite (à porter dans la spec) :
+  - `RG_24_12` : git en lecture pour les personas en lecture seule sous Claude Code, sans aucune commande qui écrit ;
+  - `RG_33_14` : toute fusion dans la branche principale attend l'autorisation du DP (superviseur du projet ou admin) ; ses gestes directs la valent, après confirmation. Remplace la fusion d'office de `RG_33_07` et la fusion qui repart d'elle-même de `RG_33_08` ;
+  - `RG_33_15` : le DP refuse une fusion demandée, avec une raison facultative ; la branche reste en revue ;
+  - `RG_25_16` : la cheffe de projet demande la fusion d'une branche relue et approuvée ; la demande va au DP ;
+  - `RG_10_30` : badge « non fusionnée » et « Fusionner » dans la fiche d'une tâche close sans fusion ; « Clore sans fusionner » le dit ;
+  - `RG_10_31` : « Autoriser la fusion » et « Refuser la fusion » dans la fiche, badges « fusion à autoriser » et « fusion refusée ».
 
 ## Décisions prises pour le kanban piloté
 
