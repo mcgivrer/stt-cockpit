@@ -125,6 +125,15 @@ La page Configuration › Personas permet aux admins de définir autant de perso
 - `RG_30_16` Le formulaire ne propose que les modèles annoncés par au moins une machine éligible au placement choisi.
 - `RG_30_17` Le relecteur doit être une autre persona active. Le formulaire signale une revue non croisée, quand le relecteur et l’auteur utilisent le même fournisseur.
 
+### Prompts versionnés
+
+Le prompt qu’une persona reçoit se compose des règles communes à toute l’équipe, de son prompt de rôle et de ses consignes propres. Chacune de ces parties évolue par versions, proposées par la cheffe de projet et validées par un admin, dans l’écran Prompts (`RG_39`).
+
+- `RG_30_18` Sur demande d’un humain seulement, la cheffe de projet propose une nouvelle version des règles communes, du prompt de rôle ou des consignes propres d’une persona : le texte complet et ce qui change. Une exécution lancée par le serveur, comme un compte rendu de tâche, ne propose rien. Le prompt de rôle modifié devient propre à la persona, à la place du fichier du pack.
+- `RG_30_19` Un admin valide la proposition ou la refuse, avec une raison facultative ; les personas servent à tous les projets, aucun autre rôle ne tranche. Valider crée une nouvelle version : la persona, ou toute l’équipe pour les règles communes, ouvre une nouvelle session au message suivant. Une proposition dont le texte en service a changé depuis ne se valide pas.
+- `RG_30_20` Chaque version du prompt est gardée avec le texte que le moteur reçoit, sa date, son auteur et sa raison. Une modification dans l’éditeur de la fiche en crée une aussi. La version 0 des règles communes est celle du pack.
+- `RG_30_21` Rétablir une version précédente crée une nouvelle version, qui reprend son texte : rien n’est effacé.
+
 ## Machines et runners
 
 Chaque machine porte un UUID unique. Le runner le génère à son premier démarrage et le conserve dans son répertoire de données. Par défaut, une machine n’est rattachée à personne : elle est partagée et exécute le travail de tous les utilisateurs.
@@ -204,7 +213,7 @@ Ces tables complètent celles de l’onglet principal, où `runners` devient `ma
 
 ## Maquettes des écrans
 
-Les vingt-trois écrans du cockpit et de son application de bureau, avec leur capture, sont dans l’onglet Maquettes des écrans. La [spec des écrans](ecrans/index.html) en détaille les repères et les règles codées de `RG_00` à `RG_19`, plus RG\_37 pour l’application de bureau et RG\_38 pour le journal d’audit.
+Les vingt-quatre écrans du cockpit et de son application de bureau, avec leur capture, sont dans l’onglet Maquettes des écrans. La [spec des écrans](ecrans/index.html) en détaille les repères et les règles codées de `RG_00` à `RG_19`, plus RG\_37 pour l’application de bureau, RG\_38 pour le journal d’audit et RG\_39 pour les prompts.
 
 ## Questions ouvertes
 

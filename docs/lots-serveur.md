@@ -70,7 +70,7 @@ Lot livré par la PR #11, complétée à la demande du DP (2026-12-22) : toute f
   - Le DP est prévenu (notification « Fusion à autoriser », qui dit qui demande et pourquoi), et une carte du fil qui suit la tâche propose « Autoriser la fusion ».
   - Dans la fiche : « Autoriser la fusion », ou « Refuser la fusion » avec une raison facultative. Une fusion refusée (état `refusee`) laisse la branche en revue ; la raison va dans le fil et le journal d'audit (`tache.fusion-refusee`). Le DP peut ensuite la fusionner, la renvoyer en reprise ou la clore.
   - Les gestes directs du DP (« Valider et fusionner », « Fusionner », « Relancer la fusion », et la carte de revue qui fusionne) valent autorisation, mais passent par une confirmation qui nomme la branche et sa cible.
-  - L'attente du DP est mesurée comme une décision « fusion » (RG_26_05), avec les plans, les questions et les revues (migration 21 : `merge_asked_at`, et le type `fusion` dans `decisions`).
+  - L'attente du DP est mesurée comme une décision « fusion » (RG_26_09), avec les plans, les questions et les revues (migration 21 : `merge_asked_at`, et le type `fusion` dans `decisions`).
   - Conséquence : une tâche sans relecteur reste « En revue » jusqu'à l'autorisation, et les tâches qui en dépendent attendent aussi.
 - **La cheffe de projet demande la fusion** (`moves`, `to: "fusionnee"`) de la branche d'une tâche en revue que sa persona relectrice a approuvée, ou qu'un humain a validée.
   - Sa demande passe par le DP. Une fois autorisée, la fusion suit le chemin habituel : le runner, la vérification du dépôt, une tâche de résolution en cas de conflit. Elle ne pousse jamais elle-même, et ne redemande pas une fusion refusée.
@@ -81,13 +81,14 @@ Lot livré par la PR #11, complétée à la demande du DP (2026-12-22) : toute f
   - La confirmation le dit (« Sa branche … ne sera pas fusionnée ») et le bouton devient « Clore sans fusionner ».
   - Une tâche terminée dont la branche a des commits non fusionnés porte le badge « non fusionnée ». Sa fiche propose « Fusionner » au superviseur et aux admins (`POST /tasks/:id/merge`, désormais aussi pour une tâche terminée).
 - **À faire sur une machine qui a Claude Code** : repasser le banc (`stt-runner contract --provider claude`), puisque l'adaptateur change.
-- **Nouvelles règles**, numérotées à la suite (à porter dans la spec) :
+- **Nouvelles règles**, numérotées à la suite (portées dans la spec le 2026-12-22) :
   - `RG_24_12` : git en lecture pour les personas en lecture seule sous Claude Code, sans aucune commande qui écrit ;
   - `RG_33_14` : toute fusion dans la branche principale attend l'autorisation du DP (superviseur du projet ou admin) ; ses gestes directs la valent, après confirmation. Remplace la fusion d'office de `RG_33_07` et la fusion qui repart d'elle-même de `RG_33_08` ;
   - `RG_33_15` : le DP refuse une fusion demandée, avec une raison facultative ; la branche reste en revue ;
   - `RG_25_16` : la cheffe de projet demande la fusion d'une branche relue et approuvée ; la demande va au DP ;
   - `RG_10_30` : badge « non fusionnée » et « Fusionner » dans la fiche d'une tâche close sans fusion ; « Clore sans fusionner » le dit ;
-  - `RG_10_31` : « Autoriser la fusion » et « Refuser la fusion » dans la fiche, badges « fusion à autoriser » et « fusion refusée ».
+  - `RG_10_31` : « Autoriser la fusion » et « Refuser la fusion » dans la fiche, badges « fusion à autoriser » et « fusion refusée » ;
+  - `RG_10_32`, ajoutée par la spec : toute fusion lancée directement par le DP passe par une confirmation qui nomme la branche et sa cible.
 
 ## Décisions prises pour les prompts versionnés
 
@@ -113,12 +114,12 @@ Demandé par le DP (2026-12-22) : sur sa demande, la cheffe de projet met à jou
 - **Écran Prompts** (RG_39), réservé aux admins, avec le nombre de propositions à valider dans le menu : les règles communes et chaque persona, la proposition en attente et son diff, le texte en service, les versions (différences avec la version en service, « Rétablir ») et les propositions tranchées. Il s'ouvre sur la cible qui a une proposition. « Ouvrir le fil » ne sert qu'aux demandes de l'admin lui-même ; pour celles d'un autre compte, l'écran dit dans quel fil elle a été faite, sans l'ouvrir (lire le fil privé d'un autre reste un geste tracé, RG_07_12).
 - **Journal d'audit** : `prompt.valide`, `prompt.refuse`, `prompt.retabli` (famille « Prompts »).
 - Migration 22 : `prompt_versions`, `prompt_proposals`, `runs.human`. Schéma de fiche : `prompt_text`, 20 000 caractères au plus.
-- **Nouvelles règles**, numérotées à la suite (à porter dans la spec) :
+- **Nouvelles règles**, numérotées à la suite (portées dans la spec le 2026-12-22) :
   - `RG_30_18` : sur demande d'un humain, la cheffe de projet propose une nouvelle version des règles communes, du prompt de rôle ou des consignes d'une persona ;
   - `RG_30_19` : un admin valide (nouvelle version, nouvelle session) ou refuse ; une proposition périmée ne se valide pas ;
   - `RG_30_20` : chaque version du prompt est gardée, avec son texte, son auteur et sa raison ;
   - `RG_30_21` : rétablir une version en crée une nouvelle ;
-  - `RG_39_01` à `RG_39_05` : l'écran Prompts (liste des cibles, proposition et diff, texte en service, versions, propositions tranchées).
+  - `RG_39_01` à `RG_39_13` : l'écran Prompts, détaillé repère par repère dans la spec des écrans (accès réservé aux admins, cible ouverte d'abord, fil privé non ouvert, diff, validation et refus, proposition périmée, versions et rétablissement).
 
 ## Décisions prises pour la démo du prototype
 
@@ -152,10 +153,11 @@ Demandé par le DP (2026-12-22), lot sans changement côté serveur.
   - Sur téléphone, le menu reste un tiroir, sans ce bouton.
 - **État gardé dans le navigateur**, comme les autres préférences d'affichage : le menu replié l'est encore au rechargement. La visionneuse repliée l'est pour son utilisateur, et le reste jusqu'au prochain document ouvert.
 - **Commandes** (Ctrl K) : « Replier ou déplier le menu » (le tiroir sur téléphone), et « Replier la visionneuse » ou « Déplier la visionneuse » quand une visionneuse est ouverte.
-- **Nouvelles règles**, numérotées à la suite (à porter dans la spec) :
+- **Nouvelles règles**, numérotées à la suite (portées dans la spec le 2026-12-22) :
   - `RG_08_22` : les documents du fil en onglets, au clavier ;
   - `RG_08_23` : visionneuse repliée en bande, en pastille sur téléphone ;
-  - `RG_19_26` : menu de gauche replié en rail d'icônes, gardé dans le navigateur.
+  - `RG_19_26` : menu de gauche replié en rail d'icônes, gardé dans le navigateur ;
+  - ajoutées par la spec : `RG_08_24` (motif ARIA des onglets), `RG_08_25` (état replié gardé par utilisateur, replier quitte le plein écran) et `RG_19_27` (libellés du rail lus par les lecteurs d'écran).
 
 ## Décisions prises pour le kanban piloté
 
@@ -171,7 +173,7 @@ Demandé par le DP (2026-12-22), lot sans changement côté serveur.
   - vers « En revue » : jamais, la revue suit une exécution. Une tâche en revue ne revient pas au backlog : elle se renvoie avec les corrections (« Demander une reprise »).
 - **Qui déplace** : comme pour annuler, le superviseur, un admin, ou la personne qui a validé le plan. Les colonnes permises sont en pointillé pendant le glisser, les autres estompées. La fiche a les mêmes gestes (« Lancer », « Remettre au backlog ») pour le clavier et le tactile.
 - **La cheffe de projet** déplace des tâches par sa réponse : `moves`, dans sa sortie structurée ou dans un bloc JSON, avec `{task: "L1/T3", to: en-cours | a-faire | annulee, reason}`. Elle ne clôt pas une tâche. Le serveur applique ce qui est permis, refuse le reste avec la raison, et écrit le bilan dans le fil (« Déplacements demandés par Camille »). Le compte rendu de fin de tâche lui donne désormais le kanban du projet et la consigne des déplacements, dans les deux modes.
-- **Nouvelles règles**, numérotées à la suite (à porter dans la spec) :
+- **Nouvelles règles**, numérotées à la suite (portées dans la spec le 2026-12-22) :
   - `RG_10_25` : numéro de la tâche sur sa carte et dans sa fiche ;
   - `RG_10_26` : glisser-déposer entre colonnes, permis selon le statut et le compte ;
   - `RG_10_27` : « À faire » est le backlog ;

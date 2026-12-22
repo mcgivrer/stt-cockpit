@@ -23,7 +23,7 @@ Les comptes, les rôles, l’authentification, la configuration des personas et 
 
 ## Codes des règles
 
-Chaque règle de cette spec porte un code `RG_XX_YY` : XX est la fonction, YY le rang de la règle dans cette fonction. Le registre est commun avec la [spec des écrans](ecrans/index.html), qui porte les codes 00 (règles transverses) et 01 à 19 (un par écran), plus 37 pour les écrans de l’application de bureau et 38 pour celui du journal d’audit. Un code attribué ne change plus : une règle retirée libère son code, une règle ajoutée prend le numéro suivant.
+Chaque règle de cette spec porte un code `RG_XX_YY` : XX est la fonction, YY le rang de la règle dans cette fonction. Le registre est commun avec la [spec des écrans](ecrans/index.html), qui porte les codes 00 (règles transverses) et 01 à 19 (un par écran), plus 37 pour les écrans de l’application de bureau, 38 pour celui du journal d’audit et 39 pour celui des prompts. Un code attribué ne change plus : une règle retirée libère son code, une règle ajoutée prend le numéro suivant.
 
 | Code | Fonction | Où |
 | --- | --- | --- |
@@ -284,6 +284,7 @@ pub struct RunOutcome {
 - `RG_24_09` **Tests de contrat** : chaque adaptateur est testé sur des sorties enregistrées (fichiers JSONL), une série par version de CLI supportée.
 - `RG_24_10` **Mistral Vibe** (contrat validé en direct sur la 3.2.7) : le runner lance `vibe --prompt-file … --output streaming --workdir <worktree> --trust`, avec `--auto-approve` car personne ne valide les outils en headless. Les droits viennent de la liste `--enabled-tools` du niveau d’accès : un outil hors liste reste proposé au modèle, mais son appel est refusé. Vibe 3.x n’a plus d’outil de recherche, l’agent cherche avec `bash` : une persona en lecture seule lit des fichiers sans pouvoir chercher. Le prompt de persona passe par `--system-prompt-file` à chaque tour. L’usage et le coût de l’exécution sont lus dans `export.json` (`--output-dir`). Les modèles accessibles dépendent du compte de chaque machine (abonnement, catalogue Mistral) ; Oscar utilise `mistral-5-0-nano`. `MISTRAL_API_KEY` doit exister sur la machine.
 - `RG_24_11` **Banc de contrat** : `stt-runner contract` confronte chaque adaptateur au CLI installé sur la machine. Hors ligne, il vérifie que les commandes passent, avec une clé invalide et sans rien facturer. En direct (`--live`), il vérifie persona, reprise, nature de l’usage, lecture seule, écriture et annulation. Les flux réels enregistrés sont rejoués par les tests du runner. Versions validées : Claude Code 2.1.346 et Mistral Vibe 3.2.7 en direct, Codex 0.179.0 hors ligne.
+- `RG_24_12` **Git en lecture** : une persona en lecture seule sous Claude Code a les commandes git qui lisent (`status`, `log`, `diff`, `show`, `ls-files`, `blame`, `rev-parse`, `rev-list`, `merge-base`, `shortlog`, `branch -a`, `branch -r`, `branch --list`, `worktree list`), et aucune qui écrit : ni `commit`, ni `merge`, ni `push`, ni `checkout`. Codex en lecture seule les avait déjà ; Mistral Vibe en lecture seule n’a pas d’outil shell.
 
 ## Orchestration par la cheffe de projet
 
@@ -323,6 +324,14 @@ Camille transforme une demande en plan de tâches, tu le valides, et le dispatch
 
 `RG_25_12` **Mode automatique** (plus tard) : un plan peut partir sans validation sous des seuils que tu fixes, par exemple un effort au plus `medium` et un budget de lot plafonné.
 
+`RG_25_13` **Lancement des tâches** : réglé par projet. Automatique, une tâche part dès que ses dépendances sont terminées et que sa persona est libre. Piloté, aucune ne part d’elle-même : la cheffe de projet ou un humain la lance. Une tâche remise au backlog ne part plus d’elle-même, même en automatique.
+
+`RG_25_14` **Déplacements de la cheffe de projet** : par sa réponse (`moves`), elle lance, remet au backlog ou annule des tâches, et demande la fusion d’une branche relue (RG\_25\_16). Le serveur applique ce qui est permis, refuse le reste avec la raison, et écrit le bilan dans le fil.
+
+`RG_25_15` **Lancement piloté** : la cheffe de projet est sollicitée à la validation du plan et à chaque fin de tâche, avec le kanban du projet et la consigne des déplacements.
+
+`RG_25_16` **Fusion demandée par la cheffe de projet** : pour une tâche en revue que sa persona relectrice a approuvée, ou qu’un humain a validée, elle demande la fusion ; la demande va au DP (RG\_33\_14). Elle ne pousse jamais elle-même, et ne redemande pas une fusion refusée. Elle lit git dans sa copie du dépôt (RG\_24\_12).
+
 ## Projets et dépôts git
 
 Toute l’activité de l’équipe se passe dans un projet : fils, plans, tâches et livrables. Chaque projet a un dépôt git, et tout ce que produisent les personas y est commité. Les écrans 03 à 06 de la spec des écrans en donnent l’interface.
@@ -333,13 +342,15 @@ Toute l’activité de l’équipe se passe dans un projet : fils, plans, tâche
 - `RG_33_04` Seules les personas de l’équipe du projet répondent dans ses fils et reçoivent ses tâches ; une mention hors équipe est refusée.
 - `RG_33_05` Une tâche qui démarre crée la branche `persona/<persona>/<tâche>-<titre>` depuis la branche principale, et un worktree sur la machine qui l’exécute.
 - `RG_33_06` Le livrable est commité sur cette branche, dans le dossier du rôle : sources pour le code, `docs/adr/`, `docs/ux/`, `docs/maquettes/`, `docs/securite/`, `docs/revues/`, `docs/plans/`. L’auteur du commit est la persona ; le compte qui a demandé la tâche figure en co-auteur. Le runner commite et pousse après chaque exécution, même interrompue. Une modification hors du périmètre `paths` de la persona est annulée et signalée dans le fil de la tâche.
-- `RG_33_07` Une tâche avec relecteur passe en revue et ouvre une demande de fusion ; le relecteur lit sa branche. Après son verdict favorable, la revue est validée (RG\_33\_12) et le superviseur du projet ou un admin fusionne ; la tâche passe à fait et les worktrees de la tâche et de ses revues sont nettoyés. Une tâche sans relecteur qui a commité est fusionnée d’office, pour que les tâches qui en dépendent partent d’une branche principale qui la contient.
-- `RG_33_08` Une fusion en conflit, ou dont la vérification du dépôt (`.stt/check`) échoue, est refusée et rien n’est poussé. Une tâche de résolution est proposée à la persona auteur : même branche, même worktree, la branche principale déjà fusionnée dedans. Une fois la résolution faite, la fusion repart d’elle-même.
+- `RG_33_07` Une tâche avec relecteur passe en revue et ouvre une demande de fusion ; le relecteur lit sa branche. Après son verdict favorable, la revue est validée (RG\_33\_12) et le superviseur du projet ou un admin fusionne ; la tâche passe à fait et les worktrees de la tâche et de ses revues sont nettoyés. Une tâche sans relecteur qui a commité demande sa fusion au DP (RG\_33\_14), pour que les tâches qui en dépendent partent d’une branche principale qui la contient.
+- `RG_33_08` Une fusion en conflit, ou dont la vérification du dépôt (`.stt/check`) échoue, est refusée et rien n’est poussé. Une tâche de résolution est proposée à la persona auteur : même branche, même worktree, la branche principale déjà fusionnée dedans. Une fois la résolution faite, la fusion repart après une nouvelle autorisation du DP (RG\_33\_14).
 - `RG_33_09` Le cockpit garde un clone de chaque dépôt pour l’explorateur, en lecture seule. Les identifiants du dépôt restent côté cockpit et runners.
 - `RG_33_10` Un projet archivé est en lecture seule : aucune exécution, fils et tâches figés. Il peut être restauré.
 - `RG_33_11` Toute tâche lancée appartient au projet où son plan a été validé, ou au projet du fil qui l’a demandée, et n’en change pas. Elle figure dans le kanban du projet, ouvert par l’onglet Tâches du projet ou par l’entrée Tâches de la navigation, avec sa branche, son worktree et sa demande de fusion.
 - `RG_33_12` Valider la revue d’une tâche fusionne sa branche quand le geste vient du superviseur du projet ou d’un admin ; venant d’un autre membre, la revue validée attend la fusion du superviseur.
 - `RG_33_13` Toute demande envoyée directement à une persona du projet, hors plan, crée une tâche dans le lot « Demandes directes » de ce projet : « en cours » à l’envoi, « terminée » à la réponse, « échec » ou « annulée » si l’exécution échoue ou est arrêtée. Tokens et temps machine de l’exécution y sont imputés ; la tâche n’a ni estimation ni branche, et son détail rouvre le fil d’origine. Les messages à la cheffe de projet n’en créent pas : elle répond par un plan.
+- `RG_33_14` Toute fusion dans la branche principale attend l’autorisation du DP, c’est-à-dire du superviseur du projet ou d’un admin : tâche sans relecteur, demande de la cheffe de projet, fusion qui repart après une résolution. Le DP est prévenu, et autorise depuis la fiche de la tâche ou la carte du fil. Ses gestes directs (valider et fusionner, fusionner, relancer la fusion) valent autorisation, après une confirmation qui nomme la branche et sa cible. L’attente est mesurée comme une décision (RG\_26\_09).
+- `RG_33_15` Le DP refuse une fusion demandée, avec une raison facultative : la branche reste en revue, la raison va dans le fil de la tâche et au journal d’audit. Il peut ensuite la fusionner, la renvoyer en reprise ou clore la tâche ; close sans fusion, la tâche porte « non fusionnée » et se fusionne encore depuis sa fiche.
 
 ## Suivi de la consommation
 
