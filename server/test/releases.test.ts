@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { type App, buildApp } from '../src/app.ts';
+import { PROTOCOL_VERSION } from '../src/protocol.ts';
 import { cmpVersion, TARGETS } from '../src/releases.ts';
 import { client, connectRunner, type FakeRunner, PWD, sleep } from './helpers.ts';
 
@@ -99,7 +100,7 @@ describe('lot S5 : releases des runners', () => {
     assert.equal((await pub({ version: '0.5.0', channel: 'stable' })).json.error, 'bad_signature');
     release('0.5.0', { drop: 'aarch64-pc-windows-msvc' });
     assert.match((await pub({ version: '0.5.0', channel: 'stable' })).json.message, /six binaires signés : aarch64-pc-windows-msvc manque/);
-    release('0.5.0', { protocol: 4 });
+    release('0.5.0', { protocol: PROTOCOL_VERSION + 1 });
     assert.equal((await pub({ version: '0.5.0', channel: 'stable' })).json.error, 'protocol');
     release('0.5.0');
     const r = await pub({ version: '0.5.0', channel: 'stable', notes: 'Premier runner signé.' });
@@ -115,7 +116,7 @@ describe('lot S5 : releases des runners', () => {
     const offer = await a.next((x) => x.type === 'update.offer');
     assert.deepEqual([offer.version, offer.drain, offer.probation_s, offer.drain_timeout_s], ['0.5.0', true, 600, 1800]);
     assert.equal(offer.manifest, files.get('/runner-v0.5.0/manifest.json'), 'manifeste tel que signé');
-    assert.deepEqual([(await m(A)).update.phase, (await m(A)).target, (await m(A)).protocol], ['offered', T, 3]);
+    assert.deepEqual([(await m(A)).update.phase, (await m(A)).target, (await m(A)).protocol], ['offered', T, PROTOCOL_VERSION]);
     // Pas de placement pendant la mise à jour : le message reste en file.
     const t = (await api('/api/v1/threads', { token: tok, body: { persona_id: 'camille' } })).json.thread;
     const msg = (await api(`/api/v1/threads/${t.id}/messages`, { token: tok, body: { text: 'Bonjour' } })).json;

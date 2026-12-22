@@ -188,6 +188,13 @@ class FakeRunner:
     def merge_result(self, req_id, status, head=None, conflicts=(), output=''):
         self.run(self.ws.send(json.dumps({'type': 'merge.result', 'req_id': req_id, 'status': status, 'head': head, 'conflicts': list(conflicts), 'output': output})))
 
+    def repo_init(self, t=10):
+        """Premier commit d'un nouveau projet demandé par le serveur (protocole 4)."""
+        return self.next(lambda m: m['type'] == 'repo.init', t)
+
+    def repo_init_result(self, req_id, status, head=None, output=''):
+        self.run(self.ws.send(json.dumps({'type': 'repo.init.result', 'req_id': req_id, 'status': status, 'head': head, 'output': output})))
+
     def lead(self, run_id, reply, plan=None):
         """Réponse de la cheffe de projet en sortie structurée native : `reply` montré dans le fil, `plan` enregistré proposé."""
         out = {'reply': reply, 'plan': plan}

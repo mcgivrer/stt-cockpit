@@ -154,6 +154,33 @@ describe('runner Rust <-> serveur', { skip: !existsSync(bin) }, () => {
     assert.ok(!/\x1b\[/.test(logs), 'pas de couleurs hors terminal');
   });
 
+  it('RG_33_16 : nouveau projet, le runner fait le premier commit du dépôt vide et crée la branche principale', async () => {
+    const vide = join_(dir, 'vide.git');
+    mkdirSync(vide);
+    execFileSync('git', ['init', '--quiet', '--bare'], { cwd: vide });
+    const r = await api('/api/v1/projects', {
+      token,
+      body: { id: 'neuf', name: 'Neuf', description: 'Un projet parti de rien.', repo_url: `file://${vide}`, personas: ['camille', 'lea'], repo_init: { stack: 'rust' } },
+    });
+    assert.equal(r.status, 201);
+    const p = await until(async () => {
+      const x = (await api('/api/v1/projects/neuf', { token })).json.project;
+      return x.repo_state === 'pret' || x.repo_state === 'echec' ? x : null;
+    }, 30_000);
+    assert.equal(p.repo_state, 'pret', p.repo_note);
+    const tree = execFileSync('git', ['--git-dir', vide, 'ls-tree', '-r', 'main'], { encoding: 'utf8' });
+    for (const f of ['README.md', 'AGENTS.md', 'CLAUDE.md', '.gitignore', '.stt/check', '.stt/check.cmd']) assert.ok(tree.includes(`\t${f}\n`), `${f} : ${tree}`);
+    assert.match(tree, /^100755 blob \w+\t\.stt\/check$/m);
+    assert.match(execFileSync('git', ['--git-dir', vide, 'show', 'main:README.md'], { encoding: 'utf8' }), /^# Neuf\n\nUn projet parti de rien\./);
+    assert.match(execFileSync('git', ['--git-dir', vide, 'log', '-1', '--format=%an %s', 'main'], { encoding: 'utf8' }), /^F Initialisation de Neuf par STT Cockpit/);
+    // Le dépôt est lisible par l'explorateur, et le premier sujet attend le superviseur.
+    assert.ok((await api('/api/v1/projects/neuf/repo/branches', { token })).json.branches.some((b: any) => b.name === 'main'));
+    assert.ok((await api('/api/v1/sujets?project=neuf', { token })).json.sujets.some((x: any) => x.title === 'Cadrer le projet'));
+    assert.match(logs, /→ initialisation [\w-]{8} : projet neuf · 6 fichier\(s\) · branche main/);
+    assert.match(logs, /← initialisation [\w-]{8} : initialized/);
+    assert.ok(!logs.includes('f@exemple.fr'), 'courriel de l’utilisateur masqué');
+  });
+
   it('un nouveau code d’enrôlement passe devant le jeton de machine d’un enrôlement précédent', async () => {
     // Configuration d'un runner enrôlé ailleurs (autre cockpit, base remise à zéro) : son jeton est inconnu ici.
     const other = mkdtempSync(join_(tmpdir(), 'stt-runner-ancien-'));

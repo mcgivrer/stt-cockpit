@@ -7,6 +7,7 @@ Décision du 2026-12-19 : étendre d'abord le serveur aux objets du prototype (p
 | S1 | Projets, équipe de personas, membres ; sujets, fil de cadrage avec la cheffe de projet ; fils rattachés à un projet ; fil de réunion | RG_33_01 à 04, RG_33_10, RG_36_01 à 06, RG_36_09, RG_36_10 | fait |
 | S2 | Plans (proposés par la cheffe de projet, validés), lots, tâches, kanban, dépendances ; demandes directes devenues tâches ; état « en réalisation » d'un sujet | RG_25_xx, RG_33_11, RG_33_13, RG_36_05 (réalisation), RG_36_07, RG_36_08, RG_36_10 (tâches ouvertes) | fait |
 | S2b | Sortie structurée native des harnesses pour les plans et rapports (protocole runner v2, `output_schema` par exécution) ; bloc JSON en repli | RG_25_02, RG_25_06 | fait |
+| Nouveau projet | Dépôt vide initialisé par un runner : premier commit (README, `.gitignore`, consignes des agents, `.stt/check`), état du dépôt, relance, sujet « Cadrer le projet » ; protocole runner v4 (`repo.init`) | RG_33_16 à 19, RG_03_24, RG_04_16 | fait |
 | S3 | Worktrees et branches par tâche, livrables commités, revue et fusion, tâches de résolution, clone en lecture seule pour l'explorateur ; protocole runner v2 (`workspace`, `merge.request`, `worktree.remove`) | RG_33_05 à 09, RG_33_12 | fait |
 | S4 | Notifications (assignation, plan à valider, plan validé, revue, fusion, échec, budget, machines hors ligne), lecture par compte, envoi en direct ; cartes de décision des personas et cartes du cockpit (revue prête, échec, livrable) dans les fils, réponse unique | RG_35_01 à 06 (côté serveur), RG_36_02 et RG_36_08 (notifications), RG_34_07 à 09, RG_26_12 | fait |
 | S5 | Releases des runners : publication signée par la CI, import dans le cockpit, canaux stable et canary, épinglage, politique de mise à jour, drain, mise à jour du runner par lui-même, période probatoire, retour arrière ; protocole runner v3 (`update.offer`, `update.rollback`, `update.status`) | RG_23_01 à 08, RG_15_xx | fait (chaîne vérifiée sous Linux ; workflow à lancer une première fois avec le secret) |
@@ -89,6 +90,25 @@ Lot livré par la PR #11, complétée à la demande du DP (2026-12-22) : toute f
   - `RG_10_30` : badge « non fusionnée » et « Fusionner » dans la fiche d'une tâche close sans fusion ; « Clore sans fusionner » le dit ;
   - `RG_10_31` : « Autoriser la fusion » et « Refuser la fusion » dans la fiche, badges « fusion à autoriser » et « fusion refusée » ;
   - `RG_10_32`, ajoutée par la spec : toute fusion lancée directement par le DP passe par une confirmation qui nomme la branche et sa cible.
+
+## Décisions prises pour le nouveau projet
+
+Demandé par le DP (2026-12-22) : initialiser un projet depuis le cockpit sans qu'un dépôt existe en amont. Choix du DP : un dépôt vide fourni (créé à la main sur la forge, sans README ni licence), que le cockpit initialise ; premier commit avec README et `.gitignore`, consignes des agents, vérification `.stt/check`, et un sujet « Cadrer le projet ».
+
+- **Création** : le formulaire propose « Dépôt existant » (par défaut) ou « Nouveau dépôt vide », avec une pile (Node.js et TypeScript, Java avec Maven ou Gradle, Rust, Python, autre). L'API prend `repo_init: {stack}`.
+- **Premier commit par un runner** (protocole 4, `repo.init`) : le serveur envoie les fichiers remplis ; le runner vérifie par `git ls-remote` que le dépôt n'a aucune référence, commite au nom du superviseur (`Initialisation de <projet> par STT Cockpit`), et pousse la branche principale sans `--force`. Les chemins de fichiers sont contrôlés des deux côtés (relatifs, sans `..` ni `.git`). `.stt/check` est exécutable dans l'index de git, même depuis un runner Windows.
+- **Gabarits** dans `pack/templates/projet/` : `LISEZMOI.md` (README), `AGENTS.md` (Codex, Mistral Vibe, Antigravity), `CLAUDE.md` (qui importe `AGENTS.md`), `.gitignore` commun et par pile, `.stt/check` et `.stt/check.cmd` par pile. Une vérification ne fait rien tant que le fichier de construction de la pile n'existe pas, pour que les premières fusions passent.
+- **Machine** : la moins chargée parmi celles qui ont git et parlent le protocole 4 ; un runner en protocole 3 travaille toujours, mais ne reçoit pas d'initialisation. Sans machine, le premier commit attend ; il est repris si la machine part en route.
+- **Avant le premier commit** : les tâches ne partent pas, l'explorateur n'a rien à lire (409 `repo_not_ready`), et les personas répondent sans copie du dépôt.
+- **Échec** : un dépôt qui avait déjà une référence n'est jamais touché ; le superviseur ou un admin relance, ou garde le dépôt tel quel (il a sa propre histoire, donc pas de sujet de cadrage). Les deux gestes vont au journal d'audit, comme le premier commit réussi.
+- **Démo du prototype** : la même création fait le premier commit dans le dépôt de démonstration et ouvre le sujet de cadrage.
+- **Nouvelles règles**, numérotées à la suite (à porter dans la spec) :
+  - `RG_33_16` : un projet peut partir d'un dépôt vide : le superviseur en donne l'adresse et la pile, et une machine du parc y fait le premier commit (README, `.gitignore` de la pile, `AGENTS.md`, `CLAUDE.md`, `.stt/check`) puis crée la branche principale. Un dépôt qui a déjà une référence n'est jamais modifié ;
+  - `RG_33_17` : tant que le premier commit n'est pas fait, le projet attend une machine qui sait le faire ; aucune tâche ne part, l'explorateur n'a rien à lire et les personas répondent sans copie du dépôt ;
+  - `RG_33_18` : si le premier commit échoue, le superviseur du projet ou un admin le relance, ou garde le dépôt tel quel ; la raison de l'échec est montrée et notifiée au superviseur ;
+  - `RG_33_19` : une fois le premier commit fait, le sujet « Cadrer le projet » est confié au superviseur, en priorité haute, à cadrer avec la cheffe de projet ;
+  - `RG_03_24` : la carte d'un projet dont le dépôt attend ou a manqué son premier commit le dit par un badge ;
+  - `RG_04_16` : l'écran du projet montre où en est le premier commit, et, après un échec, « Relancer le premier commit » et « Garder le dépôt tel quel ».
 
 ## Décisions prises pour les prompts versionnés
 

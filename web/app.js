@@ -521,7 +521,24 @@ function srvUser(x, i = 0) {
   });
 }
 function srvProject(x) {
-  return { id: x.id, name: x.name, desc: x.description || '', owner: x.supervisor_id, members: x.members || [], personas: x.personas || [], status: x.status, repo: x.repo_url, branch: x.main_branch, launch: x.launch_mode || 'auto', created: x.created_at };
+  return { id: x.id, name: x.name, desc: x.description || '', owner: x.supervisor_id, members: x.members || [], personas: x.personas || [], status: x.status, repo: x.repo_url, branch: x.main_branch, launch: x.launch_mode || 'auto', created: x.created_at,
+    repoState: x.repo_state || 'pret', repoNote: x.repo_note || '', repoStack: x.repo_stack || null };
+}
+/* Nouveau projet (RG_33_16 à RG_33_19) : piles des gabarits du premier commit, et états d'un dépôt qui l'attend. */
+const STACKS = [['node', 'Node.js et TypeScript'], ['java-maven', 'Java avec Maven'], ['java-gradle', 'Java avec Gradle'], ['rust', 'Rust'], ['python', 'Python'], ['autre', 'Autre pile']];
+const REPO_STATE = { 'a-initialiser': ['dépôt à initialiser', 'warn'], 'en-cours': ['initialisation du dépôt', 'info'], echec: ['initialisation en échec', 'bad'] };
+/** Démo : fichiers du premier commit, à l'image des gabarits du pack (pack/templates/projet). */
+function demoInitFiles(name, desc, branch, stack) {
+  const label = (STACKS.find(x => x[0] === stack) || STACKS[5])[1];
+  const ignore = { node: 'node_modules/\ndist/\ncoverage/\n', 'java-maven': 'target/\n*.class\n', 'java-gradle': '.gradle/\nbuild/\n*.class\n', rust: 'target/\n', python: '__pycache__/\n.venv/\n.pytest_cache/\n', autre: '' }[stack] || '';
+  const check = { node: 'npm ci\nnpm test', 'java-maven': 'mvn -B -q verify', 'java-gradle': 'gradle check', rust: 'cargo test', python: 'python3 -m pytest -q', autre: 'echo "Vérification à compléter."' }[stack];
+  return {
+    'README.md': `# ${name}\n\n${desc || 'Description à compléter.'}\n\n## Travail avec STT Cockpit\n\nLes consignes des agents sont dans AGENTS.md ; .stt/check est la vérification lancée avant chaque fusion dans ${branch}.\n`,
+    'AGENTS.md': `# Consignes des agents · ${name}\n\n## Travail\n\n- Chaque tâche se fait dans son worktree, sur sa branche persona/… : ne pousse jamais sur ${branch}.\n- Ne commite jamais de secret.\n\n## Livraison\n\n- Une autre persona relit ; la fusion attend l’autorisation du DP, et .stt/check doit passer.\n\n## Pile\n\n- ${label}.\n`,
+    'CLAUDE.md': `# ${name}\n\nLes consignes de ce dépôt sont dans AGENTS.md :\n\n@AGENTS.md\n`,
+    '.gitignore': `.env\n.env.*\n.DS_Store\n*.log\n${ignore}`,
+    '.stt/check': `#!/bin/sh\n# Vérification lancée par STT Cockpit avant chaque fusion.\nset -e\n${check}\n`,
+  };
 }
 /** Fiche du serveur (format du pack) à la forme du prototype ; `srv` garde la fiche telle quelle. `fresh` : sans l'objet déjà connu. */
 function srvPersona(x, fresh = false) {
@@ -3866,8 +3883,9 @@ const PRODUCT = { architecte: ['docs/adr', 'docs'], developpeuse: ['docs/notes',
   reviewer: ['docs/revues', 'docs'], 'experte-ui': ['docs/maquettes', 'feat'], 'expert-ux': ['docs/ux', 'docs'], 'cheffe-de-projet': ['docs/plans', 'docs'] };
 const WT_STATE = { propre: ['propre', 'good'], modifie: ['modifié', 'warn'], revue: ['en revue', 'warn'], fusionne: ['fusionné', 'off'] };
 function relTime(t) { const m = Math.round((Date.now() - t) / 60e3); if (m < 1) return 'à l’instant'; if (m < 60) return `il y a ${m} min`; const h = Math.round(m / 60); if (h < 24) return `il y a ${h} h`; return `il y a ${Math.round(h / 24)} j`; }
-function emptyRepo(name, desc, by) {
-  return { main: { 'README.md': `# ${name}\n\n${desc || ''}\n` }, branches: { main: { base: null, files: {}, deleted: [], commits: [{ sha: hex(4).slice(0, 7), msg: 'chore: amorce du dépôt', author: by, at: Date.now(), files: ['README.md'] }] } }, worktrees: [] };
+function emptyRepo(name, desc, by, files = null) {
+  const main = files || { 'README.md': `# ${name}\n\n${desc || ''}\n` };
+  return { main, branches: { main: { base: null, files: {}, deleted: [], commits: [{ sha: hex(4).slice(0, 7), msg: files ? `Initialisation de ${name} par STT Cockpit` : 'chore: amorce du dépôt', author: by, at: Date.now(), files: Object.keys(main) }] } }, worktrees: [] };
 }
 function branchFiles(repo, name) { const f = Object.assign({}, repo.main), b = repo.branches[name]; if (b && name !== 'main' && !b.merged) { Object.assign(f, b.files); (b.deleted || []).forEach(x => delete f[x]); } return f; }
 function fileState(repo, name, path) { const b = repo.branches[name]; if (name === 'main' || !b || b.merged || !(path in b.files)) return ''; return !(path in repo.main) ? 'A' : repo.main[path] === b.files[path] ? '' : 'M'; }
@@ -3946,7 +3964,7 @@ app.component('project-form', {
   props: { pr: Object }, emits: ['close'],
   setup(props, { emit }) {
     const me = me_(), isNew = !props.pr;
-    const f = reactive(props.pr ? clone(props.pr) : { id: '', name: '', desc: '', repo: '', branch: 'main', owner: me.role === 'superviseur' ? me.id : (store.users.find(u => u.role === 'superviseur' && u.status === 'actif')?.id || me.id), members: [me.id], personas: active().map(p => p.id), status: 'actif', launch: 'auto' });
+    const f = reactive(props.pr ? clone(props.pr) : { id: '', name: '', desc: '', repo: '', branch: 'main', owner: me.role === 'superviseur' ? me.id : (store.users.find(u => u.role === 'superviseur' && u.status === 'actif')?.id || me.id), members: [me.id], personas: active().map(p => p.id), status: 'actif', launch: 'auto', fresh: false, stack: 'node' });
     const err = reactive({}), idTouched = ref(!isNew), busy = ref(false);
     watch(() => f.name, n => { if (!idTouched.value) f.id = slug(n).slice(0, 40); });
     // Mode serveur : les comptes viennent de l'annuaire du serveur (actifs seulement).
@@ -3969,7 +3987,13 @@ app.component('project-form', {
       if (Object.keys(err).length) return;
       if (SRV.on) return srvSave(name);
       const out = { ...clone(f), name, repo: f.repo.trim() };
-      if (isNew) { store.projects.push({ ...out, created: Date.now() }); store.git[out.id] = emptyRepo(name, out.desc, me.name); setProject(out.id); toast(`Projet ${name} créé, dépôt initialisé.`, 'good'); }
+      if (isNew) {
+        const fresh = out.fresh, stack = out.stack; delete out.fresh; delete out.stack;
+        store.projects.push({ ...out, created: Date.now() }); store.git[out.id] = emptyRepo(name, out.desc, me.name, fresh ? demoInitFiles(name, out.desc, out.branch, stack) : null); setProject(out.id);
+        // RG_33_19 : un projet parti d'un dépôt vide commence par son cadrage.
+        if (fresh) createSujet({ project: out.id, titre: 'Cadrer le projet', desc: `Projet neuf : définir avec ${lead(out.id)?.prenom || 'la cheffe de projet'} le but, l’architecture, la pile et le squelette du code, puis le plan de démarrage.`, prio: 'haute', assignee: out.owner }, me);
+        toast(fresh ? `Projet ${name} créé : premier commit fait, le sujet « Cadrer le projet » t’attend sur l’accueil.` : `Projet ${name} créé, dépôt initialisé.`, 'good');
+      }
       else { Object.assign(props.pr, out); toast('Projet mis à jour.', 'good'); }
       emit('close');
     }
@@ -3977,6 +4001,7 @@ app.component('project-form', {
     async function srvSave(name) {
       const body = { name, description: f.desc.trim(), repo_url: f.repo.trim(), main_branch: f.branch, members: f.members, personas: f.personas, launch_mode: f.launch === 'pilote' ? 'pilote' : 'auto' };
       if (me.role === 'admin') body.supervisor_id = f.owner;
+      if (isNew && f.fresh) body.repo_init = { stack: f.stack };
       busy.value = true;
       try {
         const r = isNew ? await SRVX.api('/projects', { body: { id: f.id, ...body } }) : await SRVX.api(`/projects/${props.pr.id}`, { method: 'PATCH', body });
@@ -3984,9 +4009,11 @@ app.component('project-form', {
         await srvLoadProject(r.project.id).catch(() => {});
         if (isNew) {
           setProject(r.project.id);
-          toast(`Projet ${name} créé.`, 'good');
-          // Le serveur lit le dépôt pour l'explorateur et les revues : on vérifie tout de suite qu'il le joint.
-          SRVX.api(`/projects/${r.project.id}/repo/branches`).catch(e => toast(`Dépôt injoignable depuis le serveur : ${e.message}`, 'warn'));
+          if (r.project.repo_state === 'pret') {
+            toast(`Projet ${name} créé.`, 'good');
+            // Le serveur lit le dépôt pour l'explorateur et les revues : on vérifie tout de suite qu'il le joint.
+            SRVX.api(`/projects/${r.project.id}/repo/branches`).catch(e => toast(`Dépôt injoignable depuis le serveur : ${e.message}`, 'warn'));
+          } else toast(r.project.repo_state === 'en-cours' ? `Projet ${name} créé : ${r.project.repo_note.replace(/\.$/, '')}.` : `Projet ${name} créé : le premier commit attend une machine du parc.`, 'good');
         } else {
           if (props.pr.repo !== body.repo_url) srvRepoReset(props.pr.id);
           toast('Projet mis à jour.', 'good');
@@ -3994,21 +4021,28 @@ app.component('project-form', {
         emit('close');
       } catch (e) {
         const m = e.message || '';
-        const field = e.code === 'exists' || /Identifiant/.test(m) ? 'id' : /Dépôt/.test(m) ? 'repo' : /Branche/.test(m) ? 'branch' : /Nom/.test(m) ? 'name' : /Description/.test(m) ? 'desc' : /superviseur/i.test(m) ? 'owner' : 'form';
+        const field = e.code === 'exists' || /Identifiant/.test(m) ? 'id' : /Dépôt/.test(m) ? 'repo' : /Branche/.test(m) ? 'branch' : /Pile/.test(m) ? 'stack' : /Nom/.test(m) ? 'name' : /Description/.test(m) ? 'desc' : /superviseur/i.test(m) ? 'owner' : 'form';
         err[field] = m;
       } finally {
         busy.value = false;
       }
     }
     const dirs = computed(() => (SRV.on ? srvProjectDirs(f.id || '<identifiant>') : []));
-    return { f, err, isNew, idTouched, owners, users, toggle, save, me, active, P, busy, SRV, dirs };
+    return { f, err, isNew, idTouched, owners, users, toggle, save, me, active, P, busy, SRV, dirs, STACKS };
   },
   template: `<modal-box :title="isNew ? 'Nouveau projet' : 'Gérer ' + pr.name" wide @close="$emit('close')">
     <div class="form-grid" style="padding:0">
       <div><label class="label" for="pf-name">Nom</label><input id="pf-name" class="input" :class="{bad: err.name}" v-model="f.name" maxlength="60"><div v-if="err.name" class="err">{{ err.name }}</div></div>
       <div><label class="label" for="pf-id">Identifiant</label><input id="pf-id" class="input mono" :class="{bad: err.id}" v-model="f.id" :disabled="!isNew" @input="idTouched=true"><div v-if="err.id" class="err">{{ err.id }}</div><div v-else class="help">Sert de préfixe aux fils et aux worktrees ; ne change plus après la création.</div></div>
       <div class="span2"><label class="label" for="pf-desc">Description</label><input id="pf-desc" class="input" :class="{bad: err.desc}" v-model="f.desc" maxlength="200"><div v-if="err.desc" class="err">{{ err.desc }}</div></div>
-      <div><label class="label" for="pf-repo">Dépôt git</label><input id="pf-repo" class="input mono" :class="{bad: err.repo}" v-model="f.repo" placeholder="https://git.exemple.fr/equipe/projet.git"><div v-if="err.repo" class="err">{{ err.repo }}</div><div v-else class="help">{{ SRV.on ? 'Tous les livrables y sont stockés. Le serveur du cockpit et les runners doivent pouvoir le cloner, et les runners y pousser.' : 'Tous les livrables y sont stockés : code, docs, maquettes.' }}</div></div>
+      <div v-if="isNew" class="span2"><span class="label" id="pf-src-l">Dépôt</span>
+        <div class="seg" role="radiogroup" aria-labelledby="pf-src-l">
+          <button type="button" role="radio" :aria-checked="!f.fresh" :class="{on: !f.fresh}" @click="f.fresh = false">Dépôt existant</button>
+          <button type="button" role="radio" :aria-checked="f.fresh" :class="{on: f.fresh}" @click="f.fresh = true">Nouveau dépôt vide</button></div>
+        <div class="help">{{ f.fresh ? 'Crée sur ta forge (GitHub, GitLab, Gitea…) un dépôt vide, sans README ni licence, et colle son adresse. Une machine du parc y fait le premier commit : README, .gitignore de la pile, consignes des agents (AGENTS.md, CLAUDE.md) et vérification .stt/check. Le sujet « Cadrer le projet » t’attend ensuite sur l’accueil.' : 'Le dépôt a déjà sa branche principale : les tâches partent de là.' }}</div></div>
+      <div><label class="label" for="pf-repo">{{ isNew && f.fresh ? 'Adresse du dépôt vide' : 'Dépôt git' }}</label><input id="pf-repo" class="input mono" :class="{bad: err.repo}" v-model="f.repo" placeholder="https://git.exemple.fr/equipe/projet.git"><div v-if="err.repo" class="err">{{ err.repo }}</div><div v-else class="help">{{ SRV.on ? 'Tous les livrables y sont stockés. Le serveur du cockpit et les runners doivent pouvoir le cloner, et les runners y pousser.' : 'Tous les livrables y sont stockés : code, docs, maquettes.' }}</div></div>
+      <div v-if="isNew && f.fresh"><label class="label" for="pf-stack">Pile</label><select id="pf-stack" class="input" :class="{bad: err.stack}" v-model="f.stack"><option v-for="[k, l] in STACKS" :key="k" :value="k">{{ l }}</option></select>
+        <div v-if="err.stack" class="err">{{ err.stack }}</div><div v-else class="help">Choisit le .gitignore et la vérification lancée avant chaque fusion.</div></div>
       <div><label class="label" for="pf-br">Branche principale</label><input id="pf-br" class="input mono" :class="{bad: err.branch}" v-model="f.branch"><div v-if="err.branch" class="err">{{ err.branch }}</div></div>
       <div v-if="SRV.on" class="span2"><span class="label" id="pf-launch-l">Lancement des tâches</span>
         <div class="seg" role="radiogroup" aria-labelledby="pf-launch-l">
@@ -4072,7 +4106,7 @@ app.component('projects-view', {
       store.sujets = (store.sujets || []).filter(x => x.project !== p.id);
       toast(`${p.name} supprimé définitivement.`, 'warn'); del.value = null; delTxt.value = '';
     }
-    return { tab, q, form, dialog, del, delTxt, menu, me, vis, list, canCreate, scope, user, open, archive, restore, remove, projStats, canManage, P, SVG, copy };
+    return { tab, q, form, dialog, del, delTxt, menu, me, vis, list, canCreate, scope, user, open, archive, restore, remove, projStats, canManage, P, SVG, copy, REPO_STATE };
   },
   template: `<div @click="menu=null">
   <div class="between"><div><h1 class="h1">Projets</h1><p class="sub">{{ scope }} Chaque activité de l’équipe se passe dans un projet, et ses livrables vont dans son dépôt git.</p></div>
@@ -4091,6 +4125,7 @@ app.component('projects-view', {
       <div class="row" style="gap:4px"><span class="muted" style="font-size:12px;margin-right:4px">Membres</span><user-av v-for="id in p.members.filter(x => user(x))" :key="id" :u="user(id)" sm :title="user(id).name"/></div>
       <div class="row" style="gap:2px"><span class="muted" style="font-size:12px;margin-right:6px">Personas</span><p-icon v-for="id in p.personas.filter(x => P(x))" :key="id" :p="P(id)" :size="24"/></div>
       <button class="repo mono" type="button" :title="'Copier ' + p.repo" @click="copy(p.repo)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg>{{ p.repo }} <span class="muted">· {{ p.branch }}</span></button>
+      <span v-if="REPO_STATE[p.repoState]" class="badge" :class="REPO_STATE[p.repoState][1]" style="align-self:flex-start" :title="p.repoNote">{{ REPO_STATE[p.repoState][0] }}</span>
       <div class="pstats"><span><b>{{ projStats(p).open }}</b> tâches ouvertes</span><span><b>{{ projStats(p).wts }}</b> worktrees</span><span><b>{{ projStats(p).brs }}</b> branches de travail</span></div>
       <div class="bar"><i :style="{width: (projStats(p).total ? projStats(p).done/projStats(p).total*100 : 0) + '%'}"></i></div>
       <div class="row" style="gap:6px;margin-top:auto">
@@ -4272,9 +4307,21 @@ app.component('srv-project-view', {
     const wts = computed(() => srvWorktrees(pid).map(t => ({ t, last: (R.value?.branches || []).find(b => b.name === t.branch) || null })));
     const merged = computed(() => new Set(Object.values(SRV.tasks).filter(t => t.project_id === pid && t.merge_state === 'fusionnee').map(t => t.branch)));
     const team = computed(() => (pr.value?.personas || []).map(P).filter(Boolean));
+    // RG_33_17 : tant que le dépôt attend son premier commit, rien à lire ; dès qu'il est prêt, on le lit.
+    const ready = computed(() => (pr.value?.repoState || 'pret') === 'pret');
+    watch(ready, r => { if (r) { srvRepoReset(pid); srvRepo(pid); load(); } });
+    const initBusy = ref(false);
+    async function repoInit(action) {
+      initBusy.value = true;
+      try {
+        const r = await SRVX.api(`/projects/${pid}/repo/init`, { body: { action } });
+        srvUpsert(store.projects, srvProject(r.project));
+        toast(action === 'keep' ? 'Dépôt gardé tel quel : les tâches peuvent partir.' : r.project.repo_state === 'en-cours' ? 'Premier commit relancé.' : 'Premier commit relancé : il attend une machine du parc.', 'good');
+      } catch (e) { toast(e.message, 'bad'); } finally { initBusy.value = false; }
+    }
     // Ce que chaque onglet lit du dépôt, à son ouverture.
     function load() {
-      if (!pid) return;
+      if (!pid || !ready.value) return;
       const r = srvRepo(pid);
       if (tab.value === 'apercu') {
         if (r.recent === null) { r.recent = undefined; srvRepoGet(pid, 'commits?limit=8', o => { r.recent = o ? o.commits : null; }); }
@@ -4314,13 +4361,18 @@ app.component('srv-project-view', {
     function openTask(t) { store.ui.openTask = t.id; tab.value = 'taches'; }
     const short = b => b.split('/').slice(2).join('/') || b;
     return { SRV, srvProjectDirs, srvProjectDir, pr, tab, form, showDiff, R, ex, main, user, stats, wts, merged, team, refresh, tree, toggleDir, content, state, fileDiff, diffObj, commits, setBranch, explore, openTask, short,
-      relTime, P, SVG, copy, canManage, SRV_MERGE, SRV_TASK, ST_LABEL, srvMachineName };
+      relTime, P, SVG, copy, canManage, SRV_MERGE, SRV_TASK, ST_LABEL, srvMachineName, ready, repoInit, initBusy, REPO_STATE, STACKS };
   },
   template: `<div v-if="pr">
   <div class="between"><div style="min-width:0"><h1 class="h1">{{ pr.name }} <span v-if="pr.status==='archive'" class="badge off" style="vertical-align:middle">archivé · lecture seule</span></h1><p class="sub">{{ pr.desc || 'Pas de description.' }}</p></div>
     <div class="row"><button class="btn" @click="copy('git clone ' + pr.repo)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg>Copier git clone</button><button v-if="canManage(pr) && pr.status==='actif'" class="btn" @click="form=true">Gérer</button></div></div>
   <div class="seg" role="tablist" style="margin-top:14px"><button v-for="[k,l] in [['apercu','Vue d’ensemble'],['taches','Tâches · ' + stats.open],['worktrees','Worktrees · ' + stats.wts],['explorer','Explorer le dépôt']]" :key="k" role="tab" :aria-selected="tab===k" :class="{on: tab===k}" @click="tab=k">{{ l }}</button></div>
-  <div v-if="R && R.err && tab!=='taches'" class="card pad srv-fb warn" role="alert" style="margin-top:14px"><b>Dépôt injoignable depuis le serveur</b><p class="t2" style="margin:4px 0 8px">{{ R.err }}</p><button class="btn sm" @click="refresh">Réessayer</button></div>
+  <div v-if="!ready" class="card pad srv-fb repo-init" :class="pr.repoState === 'echec' ? 'bad' : 'warn'" role="status" style="margin-top:14px">
+    <div class="row nw" style="gap:8px"><span class="badge" :class="REPO_STATE[pr.repoState][1]">{{ REPO_STATE[pr.repoState][0] }}</span><b>{{ pr.repoState === 'echec' ? 'Le premier commit n’a pas pu se faire' : pr.repoState === 'en-cours' ? 'Premier commit en cours' : 'Le premier commit attend une machine' }}</b></div>
+    <p class="t2" style="margin:6px 0 4px">{{ pr.repoNote }}</p>
+    <p class="help" style="margin:0 0 8px">{{ pr.repoState === 'echec' ? 'Vérifie que le dépôt est vide et que les machines du parc peuvent y pousser, puis relance. Si le dépôt a déjà sa branche principale, garde-le tel quel.' : 'Une machine du parc avec git (runner à jour) pousse README, .gitignore (' + ((STACKS.find(x => x[0] === pr.repoStack) || STACKS[5])[1]) + '), consignes des agents et .stt/check, puis crée ' + pr.branch + '. Les tâches attendent ce premier commit ; les personas répondent déjà, sans copie du dépôt.' }}</p>
+    <div v-if="pr.repoState === 'echec' && canManage(pr)" class="row" style="gap:6px"><button class="btn sm primary" :disabled="initBusy" @click="repoInit('retry')">Relancer le premier commit</button><button class="btn sm" :disabled="initBusy" @click="repoInit('keep')">Garder le dépôt tel quel</button></div></div>
+  <div v-else-if="R && R.err && tab!=='taches'" class="card pad srv-fb warn" role="alert" style="margin-top:14px"><b>Dépôt injoignable depuis le serveur</b><p class="t2" style="margin:4px 0 8px">{{ R.err }}</p><button class="btn sm" @click="refresh">Réessayer</button></div>
 
   <tasks-view v-if="tab==='taches'" :proj="pr.id" embedded :key="'tv-' + pr.id"/>
   <template v-else-if="tab==='apercu'">
@@ -4347,6 +4399,7 @@ app.component('srv-project-view', {
           <div class="row" style="gap:6px;margin-top:8px"><span v-for="id in pr.members.filter(x => x!==pr.owner && user(x))" :key="id" class="chip"><user-av :u="user(id)" sm/>{{ user(id)?.name }}</span></div>
           <div class="row" style="gap:4px;margin-top:10px"><span v-for="p in team" :key="p.id" class="chip"><p-icon :p="p" :size="20"/>{{ p.prenom }}</span></div></section>
         <section class="card pad"><h2 class="h2">Derniers commits</h2>
+          <p v-if="!ready" class="help">Aucun pour l’instant : le dépôt attend son premier commit.</p>
           <p v-if="R && R.recent === undefined" class="help">Lecture du dépôt…</p>
           <div v-for="c in (R && R.recent) || []" :key="c.sha" class="commit"><span class="mono sha">{{ c.sha.slice(0, 7) }}</span><span class="grow" style="min-width:0"><span class="cm">{{ c.subject }}</span><span class="help" style="margin:0;display:block">{{ c.author }} · {{ relTime(c.at) }}<template v-if="c.branch"> · <span class="mono">{{ c.branch }}</span></template></span></span></div>
           <p v-if="R && R.recent && !R.recent.length" class="help">Aucun commit.</p></section>
@@ -4354,6 +4407,7 @@ app.component('srv-project-view', {
     </div>
   </template>
 
+  <p v-else-if="!ready" class="help" style="margin-top:16px">Le dépôt attend son premier commit : ni worktree ni fichier à explorer pour l’instant.</p>
   <section v-else-if="tab==='worktrees'" class="card" style="margin-top:16px">
     <div class="card-h"><h3>Worktrees des personas</h3><span class="help" style="margin:0">Un worktree par tâche, sur la machine où elle s’exécute ; le cockpit le retire après la fusion.</span></div>
     <div class="scroll"><table class="t stack">
@@ -5348,7 +5402,7 @@ const AUDIT_ACTIONS = {
   'reglages.sso_teste': ['Connexion SSO testée', ''],
   'machine.code_enrolement': ['Code d’enrôlement', ''], 'machine.modifiee': ['Machine modifiée', 'warn'], 'machine.revoquee': ['Machine révoquée', 'bad'],
   'machine.canal': ['Canal de la machine', 'warn'], 'machine.mise_a_jour': ['Mise à jour lancée', ''], 'machine.retour_arriere': ['Retour arrière', 'bad'],
-  'projet.cree': ['Projet créé', 'good'], 'projet.modifie': ['Projet modifié', 'warn'], 'projet.archive': ['Projet archivé', 'bad'],
+  'projet.cree': ['Projet créé', 'good'], 'projet.depot-initialise': ['Dépôt initialisé', 'good'], 'projet.depot-relance': ['Premier commit relancé', 'warn'], 'projet.depot-garde': ['Dépôt gardé tel quel', 'warn'], 'projet.modifie': ['Projet modifié', 'warn'], 'projet.archive': ['Projet archivé', 'bad'],
   'projet.restaure': ['Projet restauré', 'good'], 'projet.supprime': ['Projet supprimé', 'bad'],
   'release.publiee': ['Version publiée', 'good'], 'release.promue': ['Version promue', 'good'], 'release.retiree': ['Version retirée', 'bad'],
   'release.politique': ['Politique de mise à jour', 'warn'], 'release.deploiement': ['Déploiement lancé', ''],

@@ -50,8 +50,9 @@ try:
         f = ctx_page('fred', permissions=['clipboard-read', 'clipboard-write'])
         login(f, 'fred@exemple.fr', PWD, 'audit')
         rows = f.locator('table.audit-t tbody tr')
-        check(f.locator('nav a[href="#audit"]', has_text='Journal d’audit').count() == 1, 'menu Configuration : Journal d’audit')
-        check(f.locator('.rgcode').inner_text() == 'RG_38', 'code de l’écran 23 dans le coin : RG_38')
+        # le menu et l'écran arrivent après la reprise de la session : on les attend, au lieu d'un délai fixe
+        check(until(lambda: f.locator('nav a[href="#audit"]', has_text='Journal d’audit').count() == 1), 'menu Configuration : Journal d’audit')
+        check(until(lambda: f.locator('.rgcode').inner_text() == 'RG_38'), 'code de l’écran 23 dans le coin : RG_38')
         check(until(lambda: rows.count() == 50), 'les 50 entrées les plus récentes')
         check(f.get_by_role('button', name='Entrées plus anciennes').count() == 1, 'des entrées plus anciennes à charger')
         f.get_by_role('button', name='Entrées plus anciennes').click()

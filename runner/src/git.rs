@@ -8,7 +8,7 @@
 //! Disposition : `<dossier du runner>/<projet>/repo.git` (clone nu), `…/wt/<clé>` (worktrees), `…/fusion` (worktree
 //! détaché des fusions). Le dossier du runner est `~/.stt-cockpit/runners/<nom du runner>` par défaut (`config.rs`).
 
-use crate::protocol::{GitResult, MergeRequest, Person, Workspace};
+use crate::protocol::{GitResult, InitFile, MergeRequest, Person, RepoInit, Workspace};
 use anyhow::{anyhow, bail, Context, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -417,6 +417,83 @@ async fn merge_inner(root: &Path, m: &MergeRequest) -> Result<MergeOutcome> {
     unreachable!("la boucle rend toujours un résultat")
 }
 
+// ---- nouveau projet ---------------------------------------------------------------------------------------------------------
+
+pub struct InitOutcome {
+    pub status: &'static str,
+    pub head: Option<String>,
+    pub output: String,
+}
+
+/// Premier commit d'un nouveau projet (RG_33_16) : le dépôt distant doit être vide, rien n'y est jamais écrasé.
+pub async fn init(root: &Path, r: &RepoInit) -> InitOutcome {
+    match init_inner(root, r).await {
+        Ok(o) => o,
+        Err(e) => InitOutcome { status: "error", head: None, output: format!("{e:#}") },
+    }
+}
+
+/// Chemin d'un fichier fourni par le serveur : relatif, sans `..`, hors de `.git`, en caractères simples.
+fn init_path(p: &str) -> Result<PathBuf> {
+    let ok = !p.is_empty()
+        && p.len() <= 200
+        && !p.starts_with('/')
+        && p.split('/').all(|c| !c.is_empty() && c != "." && c != ".." && !c.eq_ignore_ascii_case(".git") && !c.starts_with('-') && c.chars().all(|ch| ch.is_ascii_alphanumeric() || "-_.".contains(ch)));
+    if !ok {
+        bail!("chemin de fichier refusé : {p:?}");
+    }
+    Ok(p.split('/').collect())
+}
+
+async fn init_inner(root: &Path, r: &RepoInit) -> Result<InitOutcome> {
+    branch_name(&r.main_branch).await?;
+    if r.repo_url.starts_with('-') {
+        bail!("adresse de dépôt invalide");
+    }
+    if r.files.is_empty() || r.files.len() > 64 {
+        bail!("1 à 64 fichiers attendus");
+    }
+    let files: Vec<(PathBuf, &InitFile)> = r.files.iter().map(|f| init_path(&f.path).map(|p| (p, f))).collect::<Result<_>>()?;
+    let pdir = project_dir(root, &r.project_id)?;
+    std::fs::create_dir_all(&pdir)?;
+    // Le dépôt distant doit être vide : la moindre référence (branche, étiquette) arrête tout.
+    let refs = git(&pdir, &["ls-remote", "--", &r.repo_url]).await.context("lecture du dépôt distant")?;
+    if !refs.trim().is_empty() {
+        let names: Vec<&str> = refs.lines().filter_map(|l| l.split_whitespace().nth(1)).take(10).collect();
+        return Ok(InitOutcome { status: "not_empty", head: None, output: format!("le dépôt contient déjà : {}", names.join(", ")) });
+    }
+    let dir = pdir.join("init");
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    std::fs::create_dir_all(&dir)?;
+    let result = async {
+        git(&dir, &["init", "--quiet"]).await?;
+        git(&dir, &["symbolic-ref", "HEAD", &format!("refs/heads/{}", r.main_branch)]).await?;
+        for (path, f) in &files {
+            let full = dir.join(path);
+            if let Some(parent) = full.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&full, &f.content)?;
+            // L'index porte le bit exécutable, même sur un disque qui ne le connaît pas (Windows).
+            let args: &[&str] = if f.executable { &["add", "--chmod=+x", "--"] } else { &["add", "--"] };
+            let mut all = args.to_vec();
+            all.push(&f.path);
+            git(&dir, &all).await?;
+        }
+        git_as(&dir, &r.author, &["commit", "--quiet", "-m", &r.message]).await?;
+        git(&dir, &["remote", "add", "origin", &r.repo_url]).await?;
+        // Sans --force : si quelqu'un a poussé entre-temps, la poussée échoue et rien n'est écrasé.
+        git(&dir, &["push", "--quiet", "origin", &format!("HEAD:refs/heads/{}", r.main_branch)]).await.context("poussée de la branche principale")?;
+        git(&dir, &["rev-parse", "HEAD"]).await
+    }
+    .await;
+    let _ = std::fs::remove_dir_all(&dir);
+    let head = result?;
+    Ok(InitOutcome { status: "initialized", head: Some(head), output: String::new() })
+}
+
 /// Vérification du dépôt avant de pousser : `.stt/check` (script sh) ou `.stt/check.cmd` sous Windows.
 /// `Ok(None)` : rien à vérifier ou vérification réussie ; `Ok(Some(sortie))` : échec.
 async fn check(dir: &Path) -> Result<Option<String>> {
@@ -596,5 +673,89 @@ mod tests {
         bad.key = "ok".into();
         bad.project_id = "../etc".into();
         assert!(prepare(&root, &bad).await.is_err());
+    }
+
+    // ---- nouveau projet (RG_33_16) ----
+
+    fn empty_origin(base: &Path) -> String {
+        let o = base.join("vide.git");
+        std::fs::create_dir_all(&o).unwrap();
+        sh(&o, &["init", "--quiet", "--bare"]);
+        o.to_string_lossy().into_owned()
+    }
+
+    fn ireq(url: &str, files: &[(&str, &str, bool)]) -> RepoInit {
+        RepoInit {
+            req_id: "i".into(),
+            project_id: "nouveau".into(),
+            repo_url: url.into(),
+            main_branch: "main".into(),
+            message: "Initialisation du projet par STT Cockpit".into(),
+            author: Person { name: "Sup".into(), email: "sup@exemple.fr".into() },
+            files: files.iter().map(|(p, c, x)| InitFile { path: (*p).into(), content: (*c).into(), executable: *x }).collect(),
+        }
+    }
+
+    fn refs(origin: &str) -> String {
+        let o = std::process::Command::new("git").args(["ls-remote", origin]).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    }
+
+    #[tokio::test]
+    async fn init_commits_files_and_creates_main() {
+        let base = tempfile::tempdir().unwrap();
+        let url = empty_origin(base.path());
+        let root = base.path().join("runner");
+        let r = ireq(&url, &[("README.md", "# Nouveau\n", false), (".gitignore", "target/\n", false), (".stt/check", "#!/bin/sh\nexit 0\n", true), ("docs/a/b.md", "b\n", false)]);
+        let o = init(&root, &r).await;
+        assert_eq!((o.status, o.output.as_str()), ("initialized", ""));
+        assert_eq!(show(&url, "main:README.md"), "# Nouveau\n");
+        assert_eq!(show(&url, "main:docs/a/b.md"), "b\n");
+        let tree = std::process::Command::new("git").args(["--git-dir", &url, "ls-tree", "main", ".stt/check", "README.md"]).output().unwrap();
+        let tree = String::from_utf8_lossy(&tree.stdout);
+        assert!(tree.contains("100755 blob") && tree.contains(".stt/check"), "{tree}");
+        assert!(tree.contains("100644 blob") && tree.contains("README.md"), "{tree}");
+        let log = std::process::Command::new("git").args(["--git-dir", &url, "log", "-1", "--format=%an <%ae> %s", "main"]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&log.stdout).trim(), "Sup <sup@exemple.fr> Initialisation du projet par STT Cockpit");
+        assert_eq!(o.head.as_deref().map(str::len), Some(40));
+        assert!(!root.join("nouveau").join("init").exists(), "dossier de travail nettoyé");
+        // Le projet est désormais utilisable : une tâche part de la branche principale.
+        let mut w = ws(&url, "t-t1", "branch", Some("persona/lea/t1"));
+        w.project_id = "nouveau".into();
+        let (wt, _) = prepare(&root, &w).await.unwrap();
+        assert!(wt.join(".stt/check").exists());
+        // Une seconde initialisation trouve le dépôt occupé et n'y touche pas.
+        let again = init(&root, &ireq(&url, &[("README.md", "écrasé\n", false)])).await;
+        assert_eq!(again.status, "not_empty");
+        assert!(again.output.contains("refs/heads/main"), "{}", again.output);
+        assert_eq!(show(&url, "main:README.md"), "# Nouveau\n");
+    }
+
+    #[tokio::test]
+    async fn init_never_touches_a_repo_with_history() {
+        let base = tempfile::tempdir().unwrap();
+        let url = origin(base.path());
+        let before = refs(&url);
+        let o = init(&base.path().join("runner"), &ireq(&url, &[("README.md", "x\n", false)])).await;
+        assert_eq!(o.status, "not_empty");
+        assert_eq!(refs(&url), before);
+        assert_eq!(show(&url, "main:LISEZMOI.md"), "ligne 1\n");
+    }
+
+    #[tokio::test]
+    async fn init_refuses_unsafe_paths_before_touching_the_remote() {
+        let base = tempfile::tempdir().unwrap();
+        let url = empty_origin(base.path());
+        let root = base.path().join("runner");
+        for bad in ["../hors.md", ".git/config", "/etc/passwd", "a//b.md", "docs/../x", "-x", "doc s.md", ".GIT/hooks/pre-commit"] {
+            let o = init(&root, &ireq(&url, &[("README.md", "x\n", false), (bad, "y\n", false)])).await;
+            assert_eq!(o.status, "error", "{bad}");
+            assert!(o.output.contains("chemin de fichier refusé"), "{bad} : {}", o.output);
+        }
+        assert!(init(&root, &ireq(&url, &[])).await.output.contains("1 à 64 fichiers"));
+        let mut bad = ireq(&url, &[("README.md", "x\n", false)]);
+        bad.main_branch = "-main".into();
+        assert_eq!(init(&root, &bad).await.status, "error");
+        assert!(refs(&url).trim().is_empty(), "le dépôt distant est resté vide");
     }
 }
