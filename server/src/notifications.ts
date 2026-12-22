@@ -14,12 +14,14 @@ export type Level = 'info' | 'good' | 'warn' | 'bad';
 
 /** Où mène la notification (RG_35_03) : l'écran, l'onglet, et l'objet à ouvrir. */
 export interface Link {
-  screen: 'accueil' | 'equipe' | 'taches' | 'projet' | 'consommation' | 'machines' | 'acces' | 'releases';
+  screen: 'accueil' | 'equipe' | 'taches' | 'projet' | 'consommation' | 'machines' | 'acces' | 'releases' | 'prompts';
   tab?: string;
   thread_id?: string;
   task_id?: string;
   plan_id?: string;
   sujet_id?: string;
+  /** Proposition de prompt à valider (RG_30_18). */
+  prompt_id?: string;
   machine_uuid?: string;
   persona_id?: string;
 }

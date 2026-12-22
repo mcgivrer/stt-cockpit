@@ -22,6 +22,8 @@ export interface Persona {
   allowed_commands?: string[];
   placement: { labels?: string[]; machine?: string };
   prompt: string;
+  /** Prompt de rôle propre à la persona, à la place du fichier `prompt` du pack (version validée par un admin). */
+  prompt_text?: string;
   review_by?: string | null;
   consignes?: string;
   budget: { tokens_per_day: number; usd_equiv_per_day: number; usd_equiv_per_task: number };
@@ -36,7 +38,9 @@ const effIdx = (e: string): number => EFFORTS.indexOf(e as Effort);
 /** Casse et accents ignorés : @Léa, @lea et @LEA désignent la même persona. */
 export const normHandle = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 /** Ce qui change ce que le CLI reçoit : une nouvelle version, donc une nouvelle session au message suivant (RG_30_14). */
-const PROMPT_FIELDS = ['name', 'role', 'prompt', 'consignes', 'provider', 'model'] as const;
+const PROMPT_FIELDS = ['name', 'role', 'prompt', 'prompt_text', 'consignes', 'provider', 'model'] as const;
+/** Ce qui fait le texte du prompt de la persona : une version de prompt est notée quand l'un d'eux change. */
+const TEXT_FIELDS = ['prompt', 'prompt_text', 'consignes'] as const;
 export const opensNewVersion = (cur: Persona, next: Persona): boolean => PROMPT_FIELDS.some((k) => (cur[k] ?? null) !== (next[k] ?? null));
 /** Le rôle de chef de projet (RG_30_13), au masculin comme au féminin. */
 export const isLeadRole = (role: string): boolean => ['cheffe de projet', 'chef de projet'].includes(normHandle(role ?? ''));
@@ -46,11 +50,27 @@ const canon = (v: unknown): string =>
 
 export interface ImportRow { id: string; name: string; kind: 'ajout' | 'modification' | 'erreur'; errors: string[] }
 
+/** Une version de prompt : règles communes, ou prompt de rôle et consignes d'une persona, tels que le CLI les reçoit. */
+export interface PromptVersion {
+  version: number;
+  text: string;
+  role_path: string | null;
+  role_override: boolean;
+  consignes: string | null;
+  note: string | null;
+  by_user: string | null;
+  proposal_id: string | null;
+  created_at: number;
+}
+/** Pourquoi une version existe, et qui l'a faite (journal des versions de prompt). */
+export interface VersionNote { note: string; by?: string | null; proposal_id?: string | null }
+
 export class Personas {
   db: Db;
   packDir: string;
   validate: ValidateFunction;
-  commonPrompt: string;
+  /** Règles communes du pack : la version 0, tant qu'aucune version n'a été validée dans le cockpit. */
+  packCommon: string;
 
   /** Fiches du pack : la configuration par défaut (RG_30_01), et les modèles de rôle de l'éditeur (RG_30_04). */
   defaults: Persona[];
@@ -62,11 +82,53 @@ export class Personas {
     addFormats(ajv);
     const schema = JSON.parse(readFileSync(join(packDir, 'schemas', 'persona.schema.json'), 'utf8'));
     this.validate = ajv.compile(schema);
-    this.commonPrompt = this.readPrompt('prompts/_commun.md');
+    this.packCommon = this.readPrompt('prompts/_commun.md');
     this.defaults = readdirSync(join(packDir, 'personas'))
       .filter((x) => x.endsWith('.yaml'))
       .sort()
       .map((f) => YAML.parse(readFileSync(join(packDir, 'personas', f), 'utf8')) as Persona);
+  }
+
+  /** Règles communes en service : la dernière version validée, sinon celles du pack (version 0). */
+  common(): { version: number; text: string } {
+    const r = this.db.prepare("SELECT version, text FROM prompt_versions WHERE scope = 'commun' ORDER BY version DESC LIMIT 1").get() as { version: number; text: string } | undefined;
+    return r ?? { version: 0, text: this.packCommon };
+  }
+
+  /** Prompt de rôle d'une fiche : le sien s'il en a un, sinon le fichier du pack. */
+  roleText(p: Pick<Persona, 'prompt' | 'prompt_text'>): string {
+    return p.prompt_text ?? this.readPrompt(p.prompt);
+  }
+
+  /** Versions des règles communes, de la plus récente à la version du pack. */
+  commonVersions(): PromptVersion[] {
+    const rows = (this.db.prepare("SELECT * FROM prompt_versions WHERE scope = 'commun' ORDER BY version DESC").all() as unknown as Array<Omit<PromptVersion, 'role_override'> & { role_override: number }>).map((r) => ({ ...r, role_override: !!r.role_override }));
+    return [...rows, { version: 0, text: this.packCommon, role_path: null, role_override: false, consignes: null, note: 'règles du pack', by_user: null, proposal_id: null, created_at: 0 }];
+  }
+
+  /** Nouvelle version des règles communes ; toutes les personas ouvrent une nouvelle session au message suivant. */
+  setCommon(text: string, why: VersionNote): number {
+    const version = this.common().version + 1;
+    this.db
+      .prepare('INSERT INTO prompt_versions (scope, version, text, note, by_user, proposal_id, created_at) VALUES (?,?,?,?,?,?,?)')
+      .run('commun', version, text, why.note, why.by ?? null, why.proposal_id ?? null, now());
+    // RG_30_14 : un changement de prompt ouvre une nouvelle session ; les règles communes valent pour toute l'équipe.
+    this.db.exec('DELETE FROM persona_sessions');
+    return version;
+  }
+
+  /** Versions du prompt d'une persona, de la plus récente à la plus ancienne ; la version en service est toujours notée. */
+  promptVersions(id: string): PromptVersion[] {
+    const cur = this.get(id);
+    if (cur) this.noteVersion(cur, { note: 'version en service avant le suivi des versions' }, true);
+    return (this.db.prepare('SELECT * FROM prompt_versions WHERE scope = ? ORDER BY version DESC').all(`persona:${id}`) as unknown as Array<Omit<PromptVersion, 'role_override'> & { role_override: number }>).map((r) => ({ ...r, role_override: !!r.role_override }));
+  }
+
+  /** Note la version de prompt d'une fiche ; `ifMissing` : seulement si cette version n'est pas encore notée. */
+  private noteVersion(p: Persona, why: VersionNote, ifMissing = false): void {
+    this.db
+      .prepare(`INSERT OR ${ifMissing ? 'IGNORE' : 'REPLACE'} INTO prompt_versions (scope, version, role_path, role_override, text, consignes, note, by_user, proposal_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+      .run(`persona:${p.id}`, p.version, p.prompt, p.prompt_text ? 1 : 0, this.roleText(p), p.consignes ?? null, why.note, why.by ?? null, why.proposal_id ?? null, now());
   }
 
   private readPrompt(rel: string): string {
@@ -149,26 +211,32 @@ export class Personas {
    * Enregistre une fiche nouvelle ou modifiée : version suivante si ce que reçoit le CLI change, fiche remplacée gardée
    * dans l'historique. `next` doit déjà être validée.
    */
-  commit(next: Persona, userId: string | null, status?: 'active' | 'archived'): Persona {
+  commit(next: Persona, userId: string | null, status?: 'active' | 'archived', why?: VersionNote): Persona {
     const cur = this.get(next.id);
     const out = { ...next } as Persona;
     delete (out as { status?: string }).status;
+    if (!out.prompt_text) delete out.prompt_text;
     if (!cur) {
       out.version = 1;
       this.save(out, status ?? 'active');
+      this.noteVersion(out, why ?? { note: 'création de la persona', by: userId });
       return out;
     }
     const { status: curStatus, ...curData } = cur;
     out.version = opensNewVersion(curData as Persona, out) ? cur.version + 1 : cur.version;
     if (canon(curData) === canon(out) && (status ?? curStatus) === curStatus) return out;
+    // Prompt changé : la version remplacée est notée si elle ne l'était pas (fiches d'avant le suivi), puis la nouvelle.
+    const textChanged = TEXT_FIELDS.some((k) => (curData[k] ?? null) !== (out[k] ?? null));
+    if (textChanged) this.noteVersion(curData as Persona, { note: 'version en service avant le suivi des versions' }, true);
     this.db.prepare('INSERT INTO persona_history (persona_id, version, data, replaced_at, replaced_by) VALUES (?,?,?,?,?)').run(cur.id, cur.version, json(curData), now(), userId);
     this.save(out, status ?? (curStatus as 'active' | 'archived'));
+    if (textChanged) this.noteVersion(out, why ?? { note: 'fiche modifiée', by: userId });
     return out;
   }
 
   /** Ce que l'éditeur propose : modèles de rôle (fiches du pack), prompts, réserve de prénoms (RG_30_04, RG_30_07). */
   catalog(): { templates: Persona[]; prompts: Record<string, string>; prenoms: string[] } {
-    const prompts: Record<string, string> = { _commun: this.commonPrompt };
+    const prompts: Record<string, string> = { _commun: this.common().text };
     for (const f of readdirSync(join(this.packDir, 'prompts')).filter((x) => x.endsWith('.md') && x !== '_commun.md')) prompts[`prompts/${f}`] = this.readPrompt(`prompts/${f}`);
     let prenoms: string[] = [];
     try {
@@ -303,7 +371,7 @@ export class Personas {
    * Le runner l'applique selon le CLI.
    */
   systemPrompt(p: Persona): string {
-    let role = this.readPrompt(p.prompt);
+    let role = this.roleText(p);
     if (role) role = /^# .*$/m.test(role) ? role.replace(/^# .*$/m, `# ${p.name}, ${p.role}`) : `# ${p.name}, ${p.role}\n\n${role}`;
     if (p.consignes?.trim()) role += `\n\n## Consignes propres\n\n${p.consignes.trim()}\n`;
     return [this.teamPrompt(p), role].filter(Boolean).join('\n\n---\n\n');
@@ -315,7 +383,7 @@ export class Personas {
     if (!team.some((x) => x.id === p.id)) team.push({ ...p, status: 'active' });
     const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
     const table = ['| Nom | id | Rôle |', '| --- | --- | --- |', ...team.map((x) => `| ${x.name} | ${x.id} | ${cap(x.role)} |`)].join('\n');
-    return this.commonPrompt.replace(/(^## L.équipe\s*\n\n)(\|[^\n]*\n)+/m, `$1${table}\n`);
+    return this.common().text.replace(/(^## L.équipe\s*\n\n)(\|[^\n]*\n)+/m, `$1${table}\n`);
   }
 }
 
