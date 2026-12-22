@@ -24,6 +24,7 @@ import { Prompts } from './prompts.ts';
 import { Work } from './plans.ts';
 import { type Project, Problem, Projects, Sujets } from './projects.ts';
 import { Repos } from './repos.ts';
+import { RepoInits } from './repoinit.ts';
 import { enrollmentCode, fingerprintOf, type LanInfo, listenLan, showFingerprint } from './lan.ts';
 import { PROTOCOL_MIN, PROTOCOL_VERSION, type RunnerToServer } from './protocol.ts';
 import { Releases } from './releases.ts';
@@ -86,15 +87,22 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   runs.projects = projects;
   const sujets = new Sujets(db, hub, projects, runs);
   const work = new Work(db, hub, projects, sujets, runs, personas, config.packDir).install();
+  // RG_33_16 à RG_33_19 : nouveau projet, premier commit du dépôt vide confié à un runner.
+  const repoInits = new RepoInits(db, hub, projects, sujets, config.packDir);
   // RG_33_09 : clones en lecture seule pour l'explorateur ; base en mémoire (tests) : dossier temporaire supprimé à l'arrêt.
   const reposDir = config.dataDir === ':memory:' ? mkdtempSync(join(tmpdir(), 'stt-repos-')) : join(config.dataDir, 'repos');
   const repos = new Repos(reposDir);
   work.repos = repos;
+  repoInits.onReady = (p) => {
+    void repos.refresh(p).catch(() => undefined);
+    work.dispatch();
+  };
   // Lot S4 : notifications (RG_35), présence des machines (RG_35_05), cartes des fils (RG_34_07, RG_34_08).
   const notifications = new Notifications(db, hub, projects, personas);
   runs.notes = notifications;
   work.notes = notifications;
   sujets.notes = notifications;
+  repoInits.notes = notifications;
   const presence = new Presence(notifications, machines, hub, config.heartbeatSeconds);
   const cards = new Cards(db, hub, runs, projects);
   // RG_30_18 à RG_30_21 : prompts versionnés, proposés par la cheffe de projet, validés par un admin.
@@ -118,6 +126,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   audit.attach(fastify);
   work.audit = audit;
   prompts.audit = audit;
+  repoInits.audit = audit;
 
   // CORS : les webviews Tauri n'ont pas la même origine que le serveur. Les jetons voyagent dans l'en-tête Authorization,
   // jamais dans des cookies, donc aucun risque de requête forgée depuis un autre site.
@@ -816,7 +825,20 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
       target: (_q, res) => (res?.project ? projectTarget(res.project.id, res.project.name) : null),
       after: (_q, res) => (res?.project ? projectOf(projects.get(res.project.id)) : null),
     }),
-    async (req, reply) => reply.code(201).send({ project: projects.create(req.user!, (req.body ?? {}) as never) }),
+    async (req, reply) => {
+      const p = projects.create(req.user!, (req.body ?? {}) as never);
+      repoInits.request(p); // nouveau dépôt : le premier commit part tout de suite si une machine le peut
+      return reply.code(201).send({ project: projects.get(p.id) });
+    },
+  );
+  // RG_33_18 : après un échec du premier commit, relancer, ou garder le dépôt tel quel s'il n'était pas vide.
+  fastify.post<{ Params: { id: string }; Body: { action?: string } }>(
+    '/api/v1/projects/:id/repo/init',
+    audit.route(user, {
+      action: (req) => ((req.body as { action?: string } | undefined)?.action === 'keep' ? 'projet.depot-garde' : 'projet.depot-relance'),
+      target: (req) => projectTarget(prid(req)),
+    }),
+    async (req) => ({ project: repoInits.act(req.user!, req.params.id, req.body?.action) }),
   );
   fastify.get<{ Params: { id: string } }>('/api/v1/projects/:id', { preHandler: user }, async (req, reply) => {
     const p = projects.get(req.params.id);
@@ -917,6 +939,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
   const visible = (id: string, u: { id: string; role: string }) => {
     const p = projects.get(id);
     if (!p || !projects.canSee(p, u as never)) throw new Problem(404, 'not_found', 'Projet introuvable.');
+    if (p.repo_state !== 'pret') throw new Problem(409, 'repo_not_ready', 'Le dépôt attend son premier commit : rien à explorer pour l’instant.');
     return p;
   };
   fastify.get<{ Params: { id: string } }>('/api/v1/projects/:id/repo/branches', { preHandler: user }, async (req) => ({ branches: await repos.branches(visible(req.params.id, req.user!)) }));
@@ -1249,6 +1272,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
         presence.back(uuid);
         runs.drainQueue();
         work.drainMerges();
+        repoInits.drain();
         return;
       }
       const conn = hub.runners.get(uuid);
@@ -1260,6 +1284,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
       } else if (msg.type === 'run.event') runs.onEvent(uuid, msg);
       else if (msg.type === 'run.ended') runs.onEnded(uuid, msg);
       else if (msg.type === 'merge.result') work.onMergeResult(uuid, msg);
+      else if (msg.type === 'repo.init.result') repoInits.onResult(uuid, msg);
       else if (msg.type === 'update.status') releases.onStatus(uuid, msg);
     });
 
@@ -1272,6 +1297,7 @@ export async function buildApp(overrides: Partial<Config> = {}): Promise<App> {
         hub.runners.delete(uuid);
         runs.onRunnerGone(uuid, conn.running);
         presence.gone(uuid);
+        repoInits.drain(); // un premier commit en route sur cette machine attend une autre machine
       }
     };
     socket.on('close', gone);

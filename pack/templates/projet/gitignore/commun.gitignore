@@ -1,0 +1,14 @@
+# Secrets et réglages locaux : jamais dans le dépôt.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Systèmes et éditeurs
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.log

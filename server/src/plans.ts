@@ -533,7 +533,8 @@ export class Work {
   private workspaceFor(run: RunRow, persona: Persona): Workspace | null {
     const thread = this.runs.threadOf(run.thread_id);
     const p = thread?.project_id ? this.projects.get(thread.project_id) : null;
-    if (!thread || !p) return null;
+    // RG_33_17 : tant que le dépôt n'a pas son premier commit, les personas travaillent sans copie du dépôt.
+    if (!thread || !p || p.repo_state !== 'pret') return null;
     const base: Workspace = {
       project_id: p.id,
       repo_url: p.repo_url,
@@ -1019,7 +1020,8 @@ export class Work {
       if (busy.has(t.assignee)) continue;
       const p = this.projects.get(t.project_id);
       const persona = this.personas.get(t.assignee);
-      if (!p || p.status === 'archive' || !persona || persona.status !== 'active') continue;
+      // RG_33_17 : un dépôt pas encore initialisé n'a pas de branche principale d'où partir.
+      if (!p || p.status === 'archive' || p.repo_state !== 'pret' || !persona || persona.status !== 'active') continue;
       this.start(t, p, persona);
       busy.add(t.assignee);
     }

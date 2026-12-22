@@ -468,6 +468,24 @@ Les tâches se déplacent d'une colonne à l'autre, à la souris, et la cheffe d
 
 - **Vérification** : `server/test/prompts.test.ts` (6 tests), `e2e/interface/prompts_versions.py` (25 contrôles) · décisions [prompts versionnés](lots-serveur.md#décisions-prises-pour-les-prompts-versionnés)
 
+### Nouveau projet sans dépôt existant
+
+Un projet part d'un dépôt vide : le superviseur en donne l'adresse et la pile, une machine du parc y fait le premier commit et crée la branche principale, puis le sujet « Cadrer le projet » l'attend sur l'accueil.
+
+- **Premier commit** : README, `.gitignore` de la pile, consignes des agents (`AGENTS.md`, `CLAUDE.md`), `.stt/check` et `.stt/check.cmd`, à partir des gabarits de `pack/templates/projet`. Un dépôt qui a déjà une référence n'est jamais touché.
+- **En attendant** : bandeau sur l'écran du projet, badge sur sa carte ; les tâches attendent, les personas répondent sans copie du dépôt. Après un échec : relancer, ou garder le dépôt tel quel.
+- **Runner** : protocole 4 (`repo.init`) ; un runner plus ancien travaille toujours, sans initialiser de dépôt.
+
+![Formulaire : nouveau dépôt vide et sa pile](avancement/nouveau-projet-formulaire.webp)
+
+![Le premier commit attend une machine](avancement/nouveau-projet-attente.webp)
+
+![Dépôt initialisé : les fichiers du premier commit dans l'explorateur](avancement/nouveau-projet-initialise.webp)
+
+![Dépôt déjà rempli : rien n'est écrit, relancer ou garder tel quel](avancement/nouveau-projet-echec.webp)
+
+- **Vérification** : `server/test/nouveau-projet.test.ts` (4 tests), le vrai runner sur un vrai dépôt vide (`runner-rust.test.ts`), 3 tests du runner sur de vrais dépôts temporaires, `e2e/interface/nouveau_projet.py` · décisions [nouveau projet](lots-serveur.md#décisions-prises-pour-le-nouveau-projet)
+
 ### Prototype hors serveur et application installable
 
 La démo du prototype (ouverte sans serveur : fichier, artefact claude.ai, application installable) montre aussi les fusions autorisées et les prompts versionnés, avec des données fictives tenues dans le navigateur.

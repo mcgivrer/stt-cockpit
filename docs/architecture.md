@@ -26,6 +26,7 @@ Le runner tient un clone nu de chaque projet (`~/.stt-cockpit/runners/<nom du ru
 
 - **Mode `branch`** : tâche de plan d'une persona qui écrit. Branche `persona/<persona>/<tâche>-<titre>` créée depuis la branche principale (RG_33_05). Après l'exécution, le runner annule ce qui sort du périmètre `paths` de la persona, commite (auteur : la persona, co-auteur : le compte qui a lancé la tâche, RG_33_06) et pousse.
 - **Mode `read`** : copie détachée, sans commit. Une revue lit la branche de la tâche relue ; les autres exécutions (fils privés, cadrage, réunion, persona en lecture seule) lisent la branche principale, dans un worktree propre au fil.
+- **Nouveau projet** (v4) : `repo.init` part vers la machine la moins chargée qui a git. Le runner vérifie que le dépôt distant n'a aucune référence, commite les fichiers reçus (gabarits de `pack/templates/projet`) et pousse la branche principale, sans forcer (RG_33_16).
 - **Fusion** : `merge.request` part vers la machine du worktree (ou une autre qui a git). Le runner fusionne sans avance rapide dans un worktree détaché, lance `.stt/check` (script du dépôt, s'il existe), puis pousse la branche principale. Conflit ou vérification en échec : rien n'est poussé, et le serveur crée une tâche de résolution pour la persona auteur, sur la même branche, la branche principale déjà fusionnée dans le worktree (RG_33_08). Après la fusion, `worktree.remove` nettoie le worktree de la tâche et ceux de ses revues.
 - **Revue** (RG_33_07, RG_33_12) : la tâche relue reste « en revue » avec une demande de fusion ouverte. Le verdict du relecteur l'approuve ; un membre valide alors la revue, et le superviseur ou un admin fusionne (directement si c'est lui qui valide). Une tâche sans relecteur qui a commité est fusionnée d'office.
 - **Explorateur** (RG_33_09) : le serveur garde un clone miroir de chaque dépôt (`<données>/repos/<projet>.git`), mis à jour au plus toutes les 30 s et après chaque fusion. Il sert l'arbre, les fichiers et le diff des branches de tâches. Les identifiants du dépôt sont ceux du compte qui fait tourner le serveur, et ceux de chaque machine pour les runners.
@@ -35,14 +36,14 @@ Le runner tient un clone nu de chaque projet (`~/.stt-cockpit/runners/<nom du ru
 
 Le serveur passe un schéma de sortie aux exécutions qui en attendent une : `{reply, plan}` pour la cheffe de projet dans un fil de projet, le rapport de fin de tâche pour une tâche. Claude Code (`--json-schema`) et Codex (`--output-schema`, mode strict) le suivent nativement ; pour Vibe et Antigravity, le serveur lit le dernier bloc ```json de la réponse. L'objet est toujours revalidé par les schémas du pack. Le fil n'affiche pas l'objet brut : la réponse de la cheffe de projet, ou le résumé du rapport.
 
-## Protocole v3 (WebSocket `/ws/runner`, JSON)
+## Protocole v4 (WebSocket `/ws/runner`, JSON)
 
 | Sens | Messages |
 |---|---|
-| runner → serveur | `hello` (avec la version de `git` ; depuis v3 la cible `target`, la version gardée `prev_version`, `updates` et le dossier du runner `workdir`), `heartbeat`, `run.event`, `run.ended` (avec `structured` et `git`), `merge.result`, `update.status` (v3 : `draining`, `downloading`, `installing`, `probation`, `done`, `failed`, `rolled_back`) |
-| serveur → runner | `welcome`, `reject`, `run.start` (avec `output_schema` et `workspace`), `run.cancel`, `merge.request`, `worktree.remove`, `update.offer` et `update.rollback` (v3, avec le drain et son délai) |
+| runner → serveur | `hello` (avec la version de `git` ; depuis v3 la cible `target`, la version gardée `prev_version`, `updates` et le dossier du runner `workdir`), `heartbeat`, `run.event`, `run.ended` (avec `structured` et `git`), `merge.result`, `update.status` (v3 : `draining`, `downloading`, `installing`, `probation`, `done`, `failed`, `rolled_back`), `repo.init.result` (v4 : `initialized`, `not_empty`, `error`) |
+| serveur → runner | `welcome`, `reject`, `run.start` (avec `output_schema` et `workspace`), `run.cancel`, `merge.request`, `worktree.remove`, `update.offer` et `update.rollback` (v3, avec le drain et son délai), `repo.init` (v4 : premier commit d'un nouveau projet, fichiers fournis) |
 
-Authentification : en-tête `Authorization: Bearer <jeton>` à l'ouverture. En `wss://` vers un serveur au certificat auto-signé, le runner n'accepte que l'empreinte enregistrée (`server_fingerprint`). Premier message : `hello` (10 s maximum). Le serveur accepte le protocole courant et le précédent (RG_22_06) : un runner v2 travaille, mais ne se met pas à jour seul. Un runner d'une autre version est rejeté, avec la consigne de mettre à jour le runner ou le serveur.
+Authentification : en-tête `Authorization: Bearer <jeton>` à l'ouverture. En `wss://` vers un serveur au certificat auto-signé, le runner n'accepte que l'empreinte enregistrée (`server_fingerprint`). Premier message : `hello` (10 s maximum). Le serveur accepte les protocoles 2 à 4 (RG_22_06) : un runner v2 travaille, mais ne se met pas à jour seul ; un runner v3 se met à jour, mais n'initialise pas de dépôt. Un runner d'une autre version est rejeté, avec la consigne de mettre à jour le runner ou le serveur.
 
 Mise à jour des runners (lot S5) : manifeste signé ed25519, drain, bascule avec `runner.prev`, relance, période probatoire et retour arrière ; voir [runner-releases.md](runner-releases.md).
 

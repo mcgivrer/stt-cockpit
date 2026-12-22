@@ -1,0 +1,6 @@
+
+# Java (Gradle)
+.gradle/
+build/
+*.class
+!gradle/wrapper/gradle-wrapper.jar

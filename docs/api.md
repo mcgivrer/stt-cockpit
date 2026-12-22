@@ -98,7 +98,8 @@ Admins seulement. Mode d'emploi : [runner-releases.md](runner-releases.md).
 | Méthode | Chemin | Droits | Usage |
 |---|---|---|---|
 | GET | `/projects` | connecté | projets visibles (RG_33_02) |
-| POST | `/projects` | superviseur, admin | `{id, name, description?, repo_url, main_branch?, members?, personas?, supervisor_id? (admin)}` ; `description` : 200 caractères au plus |
+| POST | `/projects` | superviseur, admin | `{id, name, description?, repo_url, main_branch?, members?, personas?, supervisor_id? (admin), repo_init?}` ; `description` : 200 caractères au plus. `repo_init: {stack}` (`node`, `java-maven`, `java-gradle`, `rust`, `python`, `autre`) : le dépôt est vide, une machine y fera le premier commit (RG_33_16) ; le projet porte alors `repo_state` (`a-initialiser`, `en-cours`, `echec`, puis `pret`), `repo_stack` et `repo_note` |
+| POST | `/projects/:id/repo/init` | superviseur du projet, admin | après un échec du premier commit : `{action: "retry"}` le relance, `{action: "keep"}` garde le dépôt tel quel (RG_33_18) ; 409 si rien n'a échoué |
 | GET | `/projects/:id` | qui voit le projet | projet, `people` (noms des membres), `team` (fiches), `lead` |
 | PATCH | `/projects/:id` | superviseur du projet, admin | champs, `members`, `personas`, `status: archive \| actif`, `launch_mode: auto \| pilote` (lancement des tâches) ; `supervisor_id` : admin |
 | DELETE | `/projects/:id` | admin, projet archivé | retire le projet du cockpit, sans toucher au dépôt |
@@ -144,7 +145,7 @@ Lecture seule, depuis le clone du cockpit (mis à jour au plus toutes les 30 s).
 
 | Méthode | Chemin | Droits | Usage |
 |---|---|---|---|
-| GET | `/projects/:id/repo/branches` | qui voit le projet | branches, du plus récent commit au plus ancien |
+| GET | `/projects/:id/repo/branches` | qui voit le projet | branches, du plus récent commit au plus ancien ; 409 `repo_not_ready` tant que le dépôt attend son premier commit, comme les autres routes `/repo/` |
 | GET | `/projects/:id/repo/tree` | idem | `?ref=` (défaut : branche principale) `&path=` : entrées `dir`, `file`, `link`, `submodule` |
 | GET | `/projects/:id/repo/file` | idem | `?ref=&path=` : contenu (1 Mo au plus, `truncated`), `binary` sans contenu |
 | GET | `/projects/:id/repo/commits` | idem | `?ref=&ahead=1&since=<ms>&limit=` (500 au plus, 30 par défaut) : `sha`, `branch` (sans `ref` : toutes les branches, et la branche par laquelle le commit est atteint), `author`, `at`, `subject`, `files` ; `ahead=1` : seulement les commits de la branche absents de la principale |

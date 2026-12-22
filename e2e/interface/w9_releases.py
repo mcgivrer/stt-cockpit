@@ -17,7 +17,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from outils import REPO, Verif, until
+from outils import PROTOCOL, REPO, Verif, until
 
 PWD = 'Orbite-lune-42-Cockpit'
 OLD, NEW, BAD, RC = '0.8.0', '0.9.0', '0.9.1', '1.0.0-rc.1'
@@ -88,8 +88,8 @@ try:
                               env={**os.environ, 'NO_PROXY': '127.0.0.1,localhost', 'no_proxy': '127.0.0.1,localhost', 'HOME': str(run_dir)}, stdout=log, stderr=subprocess.STDOUT)
     machine = lambda: next((m for m in api('/machines', adm)['machines'] if m['name'] == 'atelier'), None)
     m = until(lambda: (x := machine()) and x['online'] and x, 30)
-    check(m and m['version'] == OLD and m['target'] == LINUX and m['protocol'] == 3 and m['updates'],
-          f"runner {OLD} enrôlé : cible {LINUX} (compilé en glibc, il annonce la cible publiée), protocole 3, mises à jour possibles")
+    check(m and m['version'] == OLD and m['target'] == LINUX and m['protocol'] == PROTOCOL and m['updates'],
+          f"runner {OLD} enrôlé : cible {LINUX} (compilé en glibc, il annonce la cible publiée), protocole {PROTOCOL}, mises à jour possibles")
     uuid = m['uuid']
 
     with sync_playwright() as pw:

@@ -521,6 +521,13 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX prompt_proposals_status ON prompt_proposals(status, created_at);
   `,
+  // 23 : nouveau projet sans dépôt existant (RG_33_16 à RG_33_19). Le dépôt vide fourni reçoit son premier commit d'un
+  // runner ; état du dépôt (pret, a-initialiser, en-cours, echec), pile choisie pour les gabarits, dernière note.
+  `
+  ALTER TABLE projects ADD COLUMN repo_state TEXT NOT NULL DEFAULT 'pret' CHECK (repo_state IN ('pret','a-initialiser','en-cours','echec'));
+  ALTER TABLE projects ADD COLUMN repo_stack TEXT;
+  ALTER TABLE projects ADD COLUMN repo_note TEXT;
+  `,
 ];
 
 export function openDb(file: string, migrations: string[] = MIGRATIONS): Db {

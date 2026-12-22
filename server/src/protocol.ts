@@ -1,9 +1,10 @@
 // Protocole entre le serveur et les runners (WebSocket /ws/runner, JSON, une trame par message).
-// Version 3 (v2 : sortie structurée, worktrees, fusion ; v3 : mises à jour signées). Toute évolution incrémente
+// Version 4 (v2 : sortie structurée, worktrees, fusion ; v3 : mises à jour signées ; v4 : initialisation du dépôt
+// vide d'un nouveau projet). Toute évolution incrémente
 // PROTOCOL_VERSION ; pendant une transition, le serveur accepte aussi la version précédente (RG_22_06, RG_37_13) et
 // ne lui envoie que ce qu'elle connaît. Miroir : runner/src/protocol.rs.
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 /** Plus ancienne version acceptée : un runner en v2 travaille, mais ne se met pas à jour seul. */
 export const PROTOCOL_MIN = 2;
 
@@ -123,7 +124,17 @@ export type RunnerToServer =
       head: string | null;
       conflicts: string[];
       output: string;
-    };
+    }
+  | RepoInitResult;
+
+/** v4 : résultat du premier commit d'un nouveau projet ; not_empty : le dépôt avait déjà une référence, rien n'est écrit. */
+export interface RepoInitResult {
+  type: 'repo.init.result';
+  req_id: string;
+  status: 'initialized' | 'not_empty' | 'error';
+  head: string | null;
+  output: string;
+}
 
 // serveur -> runner
 export interface RunStart {
@@ -155,12 +166,33 @@ export interface MergeRequest {
   check: boolean;
 }
 
+/** v4 : premier commit d'un nouveau projet dans son dépôt distant vide (RG_33_16). */
+export interface RepoInit {
+  type: 'repo.init';
+  req_id: string;
+  project_id: string;
+  repo_url: string;
+  main_branch: string;
+  message: string;
+  author: Person;
+  files: InitFile[];
+}
+
+export interface InitFile {
+  /** Chemin relatif, séparateur « / ». */
+  path: string;
+  content: string;
+  /** Rendu exécutable dans l'index de git (`.stt/check`). */
+  executable: boolean;
+}
+
 export type ServerToRunner =
   | { type: 'welcome'; machine_uuid: string; machine_token: string | null; heartbeat_s: number }
   | { type: 'reject'; reason: string }
   | RunStart
   | { type: 'run.cancel'; run_id: string }
   | MergeRequest
+  | RepoInit
   | { type: 'worktree.remove'; project_id: string; key: string }
   // v3 : version à installer, avec le manifeste signé de sa release ; retour à la version gardée en `.prev`.
   | { type: 'update.offer'; version: string; manifest: string; signature: string; drain: boolean; drain_timeout_s: number; probation_s: number }

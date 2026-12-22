@@ -597,6 +597,16 @@ async fn session(cfg: &mut Config, cfg_path: &Path, ctl: &Arc<UpdateCtl>) -> Res
                             let _ = out.send(ToServer::MergeResult { req_id: m.req_id, status: o.status.into(), head: o.head, conflicts: o.conflicts, output: o.output });
                         });
                     }
+                    Ok(FromServer::RepoInit(r)) => {
+                        journal::repo_init_request(&r);
+                        let (out, root, locks) = (out_tx.clone(), repos.clone(), locks.clone());
+                        tokio::spawn(async move {
+                            let lock = locks.of(&r.project_id);
+                            let o = { let _g = lock.lock().await; git::init(&root, &r).await };
+                            journal::repo_init_result(&r.req_id, o.status, &o.output, &journal::Redactor::new().person(Some(&r.author)));
+                            let _ = out.send(ToServer::RepoInitResult { req_id: r.req_id, status: o.status.into(), head: o.head, output: o.output });
+                        });
+                    }
                     Ok(FromServer::WorktreeRemove { project_id, key }) => {
                         let (root, locks) = (repos.clone(), locks.clone());
                         tokio::spawn(async move {

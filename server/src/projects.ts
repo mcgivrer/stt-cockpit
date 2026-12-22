@@ -32,6 +32,12 @@ export interface Project {
   status: 'actif' | 'archive';
   /** Lancement des tâches : automatique dès que leurs dépendances sont terminées, ou piloté par la cheffe de projet et les humains. */
   launch_mode: LaunchMode;
+  /** RG_33_16 : dépôt prêt, ou dépôt vide qui attend (puis reçoit) le premier commit du cockpit. */
+  repo_state: 'pret' | 'a-initialiser' | 'en-cours' | 'echec';
+  /** Pile choisie à la création d'un nouveau dépôt (gabarits du premier commit). */
+  repo_stack: string | null;
+  /** Dernière étape ou raison d'un échec de l'initialisation. */
+  repo_note: string | null;
   members: string[];
   personas: string[];
   created_at: number;
@@ -45,6 +51,8 @@ const PROJECT_ID = /^[a-z0-9][a-z0-9-]{1,47}$/; // RG_33_01 : minuscules, chiffr
 const REPO = /^(https:\/\/[^\s]+|ssh:\/\/[^\s]+|[\w.-]+@[\w.-]+:[^\s]+)$/; // https ou ssh (ssh:// ou git@hôte:chemin)
 const FILE_REPO = /^file:\/\/\/[^\s]+$/; // dépôt local : tests, ou serveur et runners sur la même machine
 const BRANCH = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,100}$/;
+/** Piles des gabarits d'un nouveau dépôt (détail dans repoinit.ts). */
+const STACK_IDS = ['node', 'java-maven', 'java-gradle', 'rust', 'python', 'autre'];
 
 const norm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 /** La cheffe de projet est la persona dont le rôle est « cheffe de projet » (ou « chef de projet »). */
@@ -149,16 +157,38 @@ export class Projects {
     return p;
   }
 
-  create(u: User, body: Partial<Project>): Project {
+  /**
+   * `repo_init: { stack }` (RG_33_16) : le dépôt fourni est vide ; un runner y fera le premier commit des gabarits de cette
+   * pile. Sans lui, le dépôt existe déjà avec sa branche principale.
+   */
+  create(u: User, body: Partial<Project> & { repo_init?: { stack?: unknown } | null }): Project {
     if (u.role !== 'superviseur' && u.role !== 'admin') throw new Problem(403, 'forbidden', 'Seuls un superviseur ou un admin créent un projet.');
     const supervisor = u.role === 'admin' && body.supervisor_id ? body.supervisor_id : u.id;
-    const data = { ...body, supervisor_id: supervisor, main_branch: body.main_branch ?? 'main' };
+    const { repo_init, repo_state: _s, repo_stack: _k, repo_note: _n, ...rest } = body;
+    const data = { ...rest, supervisor_id: supervisor, main_branch: rest.main_branch ?? 'main' };
     this.check(data, true);
+    if (!data.repo_url) throw new Problem(400, 'invalid', 'Dépôt requis : adresse https ou ssh.');
+    const stack = repo_init ? repo_init.stack ?? 'autre' : null;
+    if (repo_init && !STACK_IDS.includes(String(stack))) throw new Problem(400, 'invalid', `Pile inconnue : ${STACK_IDS.join(', ')}.`);
     if (this.get(data.id!)) throw new Problem(409, 'exists', 'Un projet porte déjà cet identifiant.');
     const t = now();
     this.db
-      .prepare('INSERT INTO projects (id, name, description, repo_url, main_branch, supervisor_id, status, launch_mode, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
-      .run(data.id!, String(data.name).trim(), String(data.description ?? '').trim(), data.repo_url!, data.main_branch, supervisor, 'actif', data.launch_mode ?? 'auto', t, t);
+      .prepare('INSERT INTO projects (id, name, description, repo_url, main_branch, supervisor_id, status, launch_mode, repo_state, repo_stack, repo_note, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(
+        data.id!,
+        String(data.name).trim(),
+        String(data.description ?? '').trim(),
+        data.repo_url!,
+        data.main_branch,
+        supervisor,
+        'actif',
+        data.launch_mode ?? 'auto',
+        repo_init ? 'a-initialiser' : 'pret',
+        stack === null ? null : String(stack),
+        repo_init ? 'En attente d’une machine pour le premier commit.' : null,
+        t,
+        t,
+      );
     this.writeLinks(data.id!, data.members ?? [], data.personas ?? []);
     return this.announce(this.get(data.id!)!);
   }

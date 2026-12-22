@@ -12,7 +12,7 @@
 //! Le prompt système (fiche de la persona) n'est pas journalisé, ni le flux de l'exécution : seulement la demande et la
 //! réponse finale, abrégées au-delà de `journal_max` caractères (début et fin gardés).
 
-use crate::protocol::{GitResult, MergeRequest, Person, RunStart, ToServer};
+use crate::protocol::{GitResult, MergeRequest, Person, RepoInit, RunStart, ToServer};
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -186,6 +186,16 @@ pub fn response(m: &ToServer, red: &Redactor, max: usize) {
 /// Demande de fusion et son résultat.
 pub fn merge_request(m: &MergeRequest) {
     tracing::info!(target: "journal", "→ fusion {} : projet {} · {} dans {}{}", short(&m.req_id), m.project_id, m.branch, m.main_branch, if m.check { " · avec vérification" } else { "" });
+}
+
+/// Initialisation du dépôt vide d'un nouveau projet, et son résultat (v4).
+pub fn repo_init_request(r: &RepoInit) {
+    tracing::info!(target: "journal", "→ initialisation {} : projet {} · {} fichier(s) · branche {}", short(&r.req_id), r.project_id, r.files.len(), r.main_branch);
+}
+
+pub fn repo_init_result(req_id: &str, status: &str, output: &str, red: &Redactor) {
+    let out = if output.trim().is_empty() || status == "initialized" { String::new() } else { block(&red.redact(&abridge(output, 2000))) };
+    tracing::info!(target: "journal", "← initialisation {} : {status}{out}", short(req_id));
 }
 
 pub fn merge_result(req_id: &str, status: &str, conflicts: &[String], output: &str, red: &Redactor) {

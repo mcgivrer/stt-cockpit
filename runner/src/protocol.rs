@@ -1,9 +1,10 @@
-//! Protocole serveur <-> runner, version 3 (v2 : sortie structurée, worktrees, fusion ; v3 : mises à jour signées).
+//! Protocole serveur <-> runner, version 4 (v2 : sortie structurée, worktrees, fusion ; v3 : mises à jour signées ;
+//! v4 : initialisation du dépôt vide d'un nouveau projet).
 //! Miroir de `server/src/protocol.ts` : toute évolution se fait des deux côtés.
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Usage {
@@ -110,6 +111,29 @@ fn yes() -> bool {
     true
 }
 
+/// v4 : premier commit d'un nouveau projet dans un dépôt distant vide (RG_33_16) : les fichiers viennent du serveur,
+/// la branche principale est créée et poussée. Un dépôt qui a déjà une référence n'est jamais touché.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RepoInit {
+    pub req_id: String,
+    pub project_id: String,
+    pub repo_url: String,
+    pub main_branch: String,
+    pub message: String,
+    pub author: Person,
+    pub files: Vec<InitFile>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct InitFile {
+    /// Chemin relatif, séparateur `/`.
+    pub path: String,
+    pub content: String,
+    /// Script à rendre exécutable (`.stt/check`), y compris sous Windows grâce à l'index de git.
+    #[serde(default)]
+    pub executable: bool,
+}
+
 /// runner -> serveur
 #[derive(Debug, Serialize)]
 #[serde(tag = "type")]
@@ -178,6 +202,16 @@ pub enum ToServer {
         /// Fin de la sortie de la vérification ou de l'erreur.
         output: String,
     },
+    /// v4 : résultat d'une initialisation de dépôt.
+    #[serde(rename = "repo.init.result")]
+    RepoInitResult {
+        req_id: String,
+        /// initialized | not_empty | error
+        status: String,
+        head: Option<String>,
+        /// Références déjà présentes (not_empty) ou erreur.
+        output: String,
+    },
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -216,6 +250,9 @@ pub enum FromServer {
     RunCancel { run_id: String },
     #[serde(rename = "merge.request")]
     MergeRequest(MergeRequest),
+    /// v4 : premier commit d'un nouveau projet dans son dépôt vide.
+    #[serde(rename = "repo.init")]
+    RepoInit(RepoInit),
     /// Supprime un worktree devenu inutile (tâche fusionnée ou close).
     #[serde(rename = "worktree.remove")]
     WorktreeRemove { project_id: String, key: String },
@@ -307,6 +344,21 @@ mod tests {
         }
         let s = ToServer::UpdateStatus { version: "0.5.0".into(), from: "0.4.0".into(), phase: "probation".into(), error: None, until: Some(5) };
         assert_eq!(serde_json::to_string(&s).unwrap(), r#"{"type":"update.status","version":"0.5.0","from":"0.4.0","phase":"probation","error":null,"until":5}"#);
+    }
+
+    #[test]
+    fn parses_v4_repo_init() {
+        let j = r##"{"type":"repo.init","req_id":"i1","project_id":"nouveau","repo_url":"git@x:y.git","main_branch":"main","message":"Initialisation",
+            "author":{"name":"Sup","email":"sup@exemple.fr"},"files":[{"path":"README.md","content":"# N\n"},{"path":".stt/check","content":"exit 0\n","executable":true}]}"##;
+        match serde_json::from_str::<FromServer>(j).unwrap() {
+            FromServer::RepoInit(r) => {
+                assert_eq!((r.project_id.as_str(), r.files.len()), ("nouveau", 2));
+                assert!(!r.files[0].executable && r.files[1].executable);
+            }
+            _ => panic!("mauvais type"),
+        }
+        let s = ToServer::RepoInitResult { req_id: "i1".into(), status: "initialized".into(), head: Some("abc".into()), output: String::new() };
+        assert_eq!(serde_json::to_string(&s).unwrap(), r#"{"type":"repo.init.result","req_id":"i1","status":"initialized","head":"abc","output":""}"#);
     }
 
     #[test]
