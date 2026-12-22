@@ -1,6 +1,6 @@
 # Maquettes des écrans
 
-Les vingt-trois écrans du cockpit et de son application de bureau, en 1280 pixels de large : maquettes HTML pour six d’entre eux, captures du prototype et de l’application pour les autres, avec des données fictives. Le numéro de chaque écran est celui de sa famille de règles : l’écran 07 porte les règles `RG_07_01` et suivantes ; les écrans 20 à 22, ceux de l’application de bureau, portent la famille RG\_37 de la spec complète, et l’écran 23, le journal d’audit, la famille RG\_38. La [spec des écrans](ecrans/index.html) détaille pour chacun les repères numérotés, les commandes, les règles et les contrôles. Chaque écran affiche son code en petit dans son coin inférieur droit, dans les maquettes comme dans le prototype : `RG_19` pour l’Accueil.
+Les vingt-quatre écrans du cockpit et de son application de bureau, en 1280 pixels de large : maquettes HTML pour six d’entre eux, captures du prototype et de l’application pour les autres, avec des données fictives. Le numéro de chaque écran est celui de sa famille de règles : l’écran 07 porte les règles `RG_07_01` et suivantes ; les écrans 20 à 22, ceux de l’application de bureau, portent la famille RG\_37 de la spec complète, l’écran 23, le journal d’audit, la famille RG\_38, et l’écran 24, les prompts, la famille RG\_39. La [spec des écrans](ecrans/index.html) détaille pour chacun les repères numérotés, les commandes, les règles et les contrôles. Chaque écran affiche son code en petit dans son coin inférieur droit, dans les maquettes comme dans le prototype : `RG_19` pour l’Accueil.
 
 La barre du haut est commune à tous les écrans après la connexion : projet courant, fil d’Ariane, compteurs du jour, loupe de la palette de commandes, sélecteur de thème, cloche des notifications et menu du compte. La palette s’ouvre aussi par Ctrl+K (⌘K sur Mac) et donne toutes les commandes permises au rôle (`RG_00_18`) ; le sélecteur de thème (soleil, lune, écran) règle la même préférence que Mon compte (`RG_00_15`).
 
@@ -78,11 +78,11 @@ Figure 7. Équipe vue par Sarah : fil privé avec Léa, traces d’outils, zone 
 
 Lire dans le fil ce que produisent les personas — Markdown, diagrammes, formules, tableaux de bord — et ouvrir à côté un document du dépôt ou un message, sans quitter la conversation. Les cartes portent les décisions et les revues.
 
-Route `/equipe` · rôle : Membres du projet · règles `RG_08` · 14 repères · capture du prototype.
+Route `/equipe` · rôle : Membres du projet · règles `RG_08` · 15 repères · capture du prototype.
 
 ![Écran 08, Conversation enrichie et visionneuse, avec le code RG_08 dans le coin inférieur droit](ecrans/img/visionneuse.webp)
 
-Figure 8. Fil Réunion : tableau de bord replié, cartes de revue et de décision ; à droite, le point du lot dans la visionneuse · capture du prototype.
+Figure 8. Fil Réunion : tableau de bord replié, cartes de revue et de décision ; à droite, le point du lot dans la visionneuse, avec les onglets des documents du fil et le bouton qui la replie · capture du prototype.
 
 ## 09 · Notifications
 
@@ -102,7 +102,7 @@ Route `/projets/:id/taches` · rôle : Tous les rôles · règles `RG_10` · 15 
 
 ![Écran 10, Tâches, kanban du projet, avec le code RG_10 dans le coin inférieur droit](ecrans/img/taches.webp)
 
-Figure 10. Kanban de STT Cockpit : le lot L1 issu du plan et le lot Demandes directes, tâches par état avec leur branche, la demande de fusion ouverte ou la fusion faite · capture du prototype.
+Figure 10. Kanban de STT Cockpit : le lot L1 issu du plan et le lot Demandes directes, tâches par état avec leur numéro, leur branche, la demande de fusion ouverte ou la fusion faite ; une carte se glisse d’une colonne à l’autre · capture du prototype.
 
 ## 11 · Consommation
 
@@ -188,11 +188,11 @@ Figure 18. Préférences : langue, thème d’affichage, thèmes de saisie copi�
 
 Montrer à la personne connectée les sujets en cours qui lui sont assignés, dans tous ses projets, et l’amener à travailler dessus. Un clic sur un sujet ouvre son fil de cadrage avec la cheffe de projet ; le plan validé devient un lot du kanban rattaché au sujet. Le superviseur et l’admin filtrent aussi sur les personnes de leurs projets. Page d’arrivée de tous les rôles après la connexion.
 
-Route `/accueil` · rôle : Utilisateur, superviseur et admin · règles `RG_19` · 13 repères · capture du prototype.
+Route `/accueil` · rôle : Utilisateur, superviseur et admin · règles `RG_19` · 16 repères · capture du prototype.
 
 ![Écran 19, Accueil, avec le code RG_19 dans le coin inférieur droit](ecrans/img/accueil.webp)
 
-Figure 19. Accueil vu par un admin, filtre « Toute l’équipe » : sujets à cadrer, en cadrage avec un plan à valider, en réalisation avec leur avancement ; dans la barre du haut, la loupe de la palette de commandes (Ctrl+K) et le sélecteur de thème · capture du prototype.
+Figure 19. Accueil vu par un admin, filtre « Toute l’équipe » : sujets à cadrer, en cadrage avec un plan à valider, en réalisation avec leur avancement ; dans la barre du haut, la loupe de la palette de commandes (Ctrl+K) et le sélecteur de thème ; en tête du menu de gauche, le bouton qui le replie en rail d’icônes · capture du prototype.
 
 ## 20 · Application de bureau
 
@@ -233,3 +233,13 @@ Route `/config/audit` · rôle : Admin · règles `RG_38` · 9 repères · captu
 ![Écran 23, Journal d’audit, avec le code RG_38 dans le coin inférieur droit](ecrans/img/audit.webp)
 
 Figure 23. Journal d’audit : filtres par famille d’actions, auteur et texte, copie en CSV, puis chaque entrée avec son heure, son auteur et son adresse, l’action, la cible et le détail avant → après · capture du cockpit en mode serveur.
+
+## 24 · Prompts
+
+Faire évoluer les prompts de l’équipe sans perdre la main : à la demande d’un humain, la cheffe de projet propose une nouvelle version des règles communes, du prompt de rôle ou des consignes d’une persona ; un admin la valide ou la refuse, et toute version précédente se rétablit.
+
+Route `/config/personas/prompts` · rôle : Admin · règles `RG_39` · 11 repères · capture du cockpit en mode serveur.
+
+![Écran 24, Prompts, avec le code RG_39 dans le coin inférieur droit](ecrans/img/prompts.webp)
+
+Figure 24. Prompts : les règles communes et chaque persona, la proposition de Camille à valider avec ses différences, le prompt en service, puis les versions avec leur raison, les différences d’une version et « Rétablir » · capture du cockpit en mode serveur.
