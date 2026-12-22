@@ -422,7 +422,7 @@ const SRV_WIRED = ['accueil', 'equipe', 'taches', 'projets', 'projet', 'acces', 
 const SRV_TASK = { 'a-faire': 'a-faire', prete: 'a-faire', 'en-cours': 'en-cours', 'en-revue': 'revue', terminee: 'fait', bloquee: 'bloquee', echec: 'echec', annulee: 'annule' };
 /** État de la demande de fusion d'une tâche (S3), pour le kanban et sa fiche. */
 const SRV_MERGE = { ouverte: ['revue ouverte', 'warn'], 'revue-approuvee': ['relue, à valider', 'warn'], 'revue-validee': ['revue validée, fusion attendue', 'warn'],
-  'a-fusionner': ['fusion demandée', 'warn'], 'en-cours': ['fusion en cours', 'warn'], fusionnee: ['fusionnée', 'off'], conflit: ['conflit', 'bad'], 'tests-ko': ['vérification en échec', 'bad'], erreur: ['erreur de fusion', 'bad'] };
+  'a-autoriser': ['fusion à autoriser', 'warn'], refusee: ['fusion refusée', 'bad'], 'a-fusionner': ['fusion autorisée', 'warn'], 'en-cours': ['fusion en cours', 'warn'], fusionnee: ['fusionnée', 'off'], conflit: ['conflit', 'bad'], 'tests-ko': ['vérification en échec', 'bad'], erreur: ['erreur de fusion', 'bad'] };
 const SRV_PLAN = { proposee: 'propose', validee: 'en-cours', refusee: 'refuse', remplacee: 'remplacee' };
 const SRV_ACCESS = { 'read-only': 'lecture', 'docs-only': 'docs', write: 'ecriture' };
 const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
@@ -2630,6 +2630,7 @@ app.component('team-view', {
     const hasBlocks = m => window.STTRich && STTRich.hasBlocks(m.text);
     function viewMsg(m) { openViewer({ src: 'msg', proj: proj.value, key: cur.value, id: m.id }); }
     function viewDoc(d) { openViewer({ src: 'doc', proj: d.proj, branch: d.branch, path: d.path }); }
+    const dialog = ref(null);
     function cardAct(m, i, a, k) {
       const u = meUser.value, first = u.name.split(' ')[0];
       if (a.act === 'open-doc') return viewDoc(a.arg);
@@ -2638,7 +2639,15 @@ app.component('team-view', {
       if (m.cardDone[i]) return;
       if (SRV.on) {
         // RG_34_08 : une réponse par carte, enregistrée par le serveur ; choose y écrit le message, et la persona répond.
-        srvTry(() => SRVX.api(`/messages/${m.id}/cards/${i}`, { body: { action: k } })).then(r => { if (r) srvAnswered(m.id, i, r.answer); });
+        const send = () => srvTry(() => SRVX.api(`/messages/${m.id}/cards/${i}`, { body: { action: k } })).then(r => { if (r) srvAnswered(m.id, i, r.answer); });
+        // RG_33_14 : venant du DP, une carte de revue ou de fusion fusionne la branche ; le geste est confirmé d'abord.
+        const t = a.act === 'merge' ? SRV.tasks[a.arg?.task_id] : null, pr = t && store.projects.find(x => x.id === t.project_id);
+        if (t && t.branch && t.commits && pr && canManage(pr)) {
+          dialog.value = { title: a.label, ok: a.label, run: send,
+            text: `La branche ${t.branch} (${t.commits} commit${t.commits > 1 ? 's' : ''}) sera fusionnée dans ${pr.branch || 'la branche principale'} : une machine du parc la fusionne, après la vérification du dépôt, puis la pousse.` };
+          return;
+        }
+        send();
         return;
       }
       if (a.act === 'merge') {
@@ -2658,7 +2667,7 @@ app.component('team-view', {
     const meUser = computed(() => store.users.find(u => u.id === uid.value));
     const myVars = computed(() => ptVars(promptTheme(meUser.value)));
     const timeStr = t => new Date(t).toLocaleTimeString(LOCALE[meUser.value?.prefs?.lang] || 'fr-FR', { hour: '2-digit', minute: '2-digit' });
-    return { SRV, curT, openTaskCard, ST_LABEL, SRV_TASK, curS, curSInfo, SUJET_ST, tall, open_, CLAMP, viewer, mp, richMsg, hasBlocks, viewMsg, viewDoc, cardAct, proj, RK, isR, meUser, myVars, store, cur, curP, msgs, team, myThreads, unread, mine, pending, run, runFor, stateOf, open, stop, author, parts, msgBox, plan, validate, refuse, goPlan, P: P_, ENGINES, clock, fmtTok, fmtDur, timeStr, SVG };
+    return { SRV, curT, openTaskCard, ST_LABEL, SRV_TASK, curS, curSInfo, SUJET_ST, tall, open_, CLAMP, viewer, mp, richMsg, hasBlocks, viewMsg, viewDoc, cardAct, dialog, proj, RK, isR, meUser, myVars, store, cur, curP, msgs, team, myThreads, unread, mine, pending, run, runFor, stateOf, open, stop, author, parts, msgBox, plan, validate, refuse, goPlan, P: P_, ENGINES, clock, fmtTok, fmtDur, timeStr, SVG };
   },
   template: `<div class="team" :class="{viewing: !!viewer}">
   <div class="card team-list" aria-label="Équipe">
@@ -2755,6 +2764,7 @@ app.component('team-view', {
       </div>
     </div>
   </aside>
+  <confirm-dialog v-if="dialog" :d="dialog" @close="dialog=null"/>
 </div>`,
 });
 
@@ -4303,8 +4313,8 @@ app.component('tasks-view', {
     const br = w => (w.srv ? srvBranch(w.srv) : taskBranch(w.t.project || w.plan?.project || projId.value, w.t.id));
     // Mode serveur : les fils du projet sont lus pour « Ouvrir le fil » ; diff, reprise et relance propres à la fiche.
     if (SRV.on) srvLoadThreads(projId.value);
-    const diff = ref(null), rw = reactive({ id: null, note: '' }), retryTo = ref('');
-    watch(open, () => { diff.value = null; rw.id = null; rw.note = ''; retryTo.value = ''; });
+    const diff = ref(null), rw = reactive({ id: null, note: '' }), rf = reactive({ id: null, note: '' }), retryTo = ref('');
+    watch(open, () => { diff.value = null; rw.id = null; rw.note = ''; rf.id = null; rf.note = ''; retryTo.value = ''; });
     async function loadDiff(w) {
       if (diff.value?.id === w.id) { diff.value = null; return; }
       const r = await srvTry(() => SRVX.api(`/tasks/${w.id}/diff`));
@@ -4317,6 +4327,7 @@ app.component('tasks-view', {
     const canClose = w => !!w.srv && canManage(prOf(w) || {}) && !['en-cours', 'terminee', 'annulee'].includes(w.srv.status);
     const reviewable = w => w.srv?.status === 'en-revue' && [null, 'ouverte', 'revue-approuvee'].includes(w.srv.merge_state);
     const depsOf = w => (w.srv?.deps || []).map(id => SRV.tasks[id]).filter(Boolean);
+    const canMerge = w => { const b = br(w), pr = store.projects.find(x => x.id === (b?.proj || projId.value)); return !!(pr && canManage(pr)); };
     async function srvAct(w, a) {
       const id = w.id, t = w.t, call = (path, body, ok) => srvTry(() => SRVX.api(`/tasks/${id}/${path}`, { body: body || {} }), ok).then(r => { if (r?.task) srvPutTask({ ...SRV.tasks[r.task.id], ...r.task }); return r; });
       if (a === 'thread') { const k = threadKeyOf(w); if (k) { setProject(w.srv.project_id); store.ui.thread[store.session] = k; location.hash = 'equipe'; } return; }
@@ -4324,12 +4335,26 @@ app.component('tasks-view', {
         const to = retryTo.value && retryTo.value !== t.persona ? retryTo.value : undefined;
         return call('retry', to ? { assignee: to } : {}, `${P(to || t.persona)?.prenom || 'La persona'} reprend « ${t.titre} ».`);
       }
+      // RG_33_14 : une fusion n'est jamais lancée sans l'accord explicite du DP ; son geste direct est confirmé d'abord.
+      const s = w.srv, into = prOf(w)?.branch || 'la branche principale', commits = `${s.commits} commit${s.commits > 1 ? 's' : ''}`;
+      const confirmMerge = (title, ok, run) => { dialog.value = { title, ok, run,
+        text: `La branche ${s.branch} (${commits}) sera fusionnée dans ${into} : une machine du parc la fusionne, après la vérification du dépôt, puis la pousse.` }; };
       if (a === 'approve') {
-        const r = await call('review', { action: 'validate' });
-        if (r) toast(r.task.merge_state === 'revue-validee' ? 'Revue validée : le superviseur du projet fusionnera la branche.' : r.task.status === 'terminee' ? 'Revue validée : tâche terminée.' : 'Revue validée : fusion demandée.', 'good');
+        const go = async () => {
+          const r = await call('review', { action: 'validate' });
+          if (r) toast(r.task.merge_state === 'revue-validee' ? 'Revue validée : le superviseur du projet fusionnera la branche.' : r.task.status === 'terminee' ? 'Revue validée : tâche terminée.' : 'Revue validée, fusion autorisée.', 'good');
+        };
+        if (s.commits && canMerge(w)) confirmMerge('Valider la revue et fusionner', 'Valider et fusionner', go);
+        else return go();
         return;
       }
-      if (a === 'merge') return call('merge', {}, 'Fusion demandée : une machine du parc la fait et vérifie le dépôt.');
+      if (a === 'authorize') return call('merge', {}, 'Fusion autorisée : une machine du parc la fait et vérifie le dépôt.');
+      if (a === 'merge') { confirmMerge(['conflit', 'tests-ko', 'erreur'].includes(s.merge_state) ? 'Relancer la fusion' : 'Fusionner la branche', 'Fusionner', () => call('merge', {}, 'Fusion autorisée : une machine du parc la fait et vérifie le dépôt.')); return; }
+      if (a === 'refuse') {
+        const r = await call('merge', { action: 'refuse', note: rf.note }, 'Fusion refusée : la branche reste en revue.');
+        if (r) { rf.id = null; rf.note = ''; }
+        return;
+      }
       if (a === 'launch' || a === 'backlog') {
         const go = () => srvTry(() => SRVX.api(`/tasks/${id}/move`, { body: { to: a === 'launch' ? 'en-cours' : 'a-faire' } })).then(r => {
           if (!r) return; srvPutTask({ ...SRV.tasks[r.task.id], ...r.task }); toast(r.note, 'good');
@@ -4345,7 +4370,13 @@ app.component('tasks-view', {
         return;
       }
       if (a === 'cancel') dialog.value = { title: 'Annuler la tâche', text: `« ${t.titre} » passe en Annulée. Une exécution en cours est arrêtée proprement.`, ok: 'Annuler la tâche', danger: true, run: () => call('cancel', {}, 'Tâche annulée.') };
-      if (a === 'close') dialog.value = { title: 'Clore la tâche à la main', text: `« ${t.titre} » passe en Terminée sans nouvelle exécution, par exemple après une vérification hors du cockpit.`, ok: 'Clore la tâche', run: () => call('close', {}, 'Tâche close.') };
+      if (a === 'close') {
+        const open = s.branch && s.commits && s.merge_state !== 'fusionnee';
+        dialog.value = { title: 'Clore la tâche à la main', danger: !!open,
+          text: `« ${t.titre} » passe en Terminée sans nouvelle exécution, par exemple après une vérification hors du cockpit.`
+            + (open ? ` Sa branche ${s.branch} (${s.commits} commit${s.commits > 1 ? 's' : ''}) ne sera pas fusionnée dans ${prOf(w)?.branch || 'la branche principale'} : tu pourras la fusionner plus tard depuis la fiche.` : ''),
+          ok: open ? 'Clore sans fusionner' : 'Clore la tâche', run: () => call('close', {}, open ? 'Tâche close, branche non fusionnée.' : 'Tâche close.') };
+      }
     }
     function exploreBranch(w) {
       const b = br(w); if (!b) return;
@@ -4371,6 +4402,8 @@ app.component('tasks-view', {
     const pilote = computed(() => store.projects.find(x => x.id === projId.value)?.launch === 'pilote');
     // Fiche : lancer une tâche du backlog, ou l'y remettre (mêmes gestes que le glisser-déposer).
     const canLaunch = w => !!w.srv && canAct(w) && w.srv.origin === 'plan' && w.srv.status === 'a-faire';
+    // Tâche close à la main sans fusion : sa branche attend encore (badge « non fusionnée », « Fusionner » dans la fiche).
+    const unmerged = w => !!w.srv && w.srv.status === 'terminee' && !!w.srv.branch && w.srv.commits > 0 && !['fusionnee', 'a-fusionner', 'en-cours'].includes(w.srv.merge_state);
     const canBacklog = w => !!w.srv && canAct(w) && w.srv.origin === 'plan' && (w.srv.status === 'prete' || w.srv.status === 'en-cours' || (w.srv.status === 'a-faire' && !w.srv.held && !pilote.value));
     /** Colonnes où la tâche peut être déposée, selon son statut et les droits du compte ; « En revue » n'en fait jamais partie. */
     function targets(w) {
@@ -4460,8 +4493,8 @@ app.component('tasks-view', {
     const running = w => (w.srv ? (w.srv.status === 'en-cours' && w.srv.started_at ? { start: w.srv.started_at } : null) : w.t.status === 'en-cours' && runs[w.t.persona]);
     const fmtDate = t => new Date(t).toLocaleString(LOCALE[me.value.prefs.lang] || 'fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     const toLead = () => { store.ui.thread[store.session] = threadKey(store.session, lead()?.id || 'camille'); };
-    return { SRV, SRV_MERGE, SRV_TASK, diff, rw, retryTo, loadDiff, threadKeyOf, canRetry, canClose, reviewable, depsOf, pilote, canLaunch, canBacklog, targets, drag, dragStart, dragOver, dragLeave, dragEnd, dropOn, colOf,
-      canMerge: w => { const b = br(w), pr = store.projects.find(x => x.id === (b?.proj || projId.value)); return !!(pr && canManage(pr)); }, projId, projName, br, exploreBranch, WT_STATE, toLead, store, lotF, pF, mine, q, open, dialog, tasks, lots, list, col, lotStats, cur, canCancel, act, running, fmtDate, COLS, ST_LABEL, P, active, teamOf, fmtTok, fmtDur, clock, SVG };
+    return { SRV, SRV_MERGE, SRV_TASK, diff, rw, rf, retryTo, loadDiff, threadKeyOf, canRetry, canClose, reviewable, depsOf, pilote, canLaunch, canBacklog, unmerged, targets, drag, dragStart, dragOver, dragLeave, dragEnd, dropOn, colOf,
+      canMerge, projId, projName, br, exploreBranch, WT_STATE, toLead, store, lotF, pF, mine, q, open, dialog, tasks, lots, list, col, lotStats, cur, canCancel, act, running, fmtDate, COLS, ST_LABEL, P, active, teamOf, fmtTok, fmtDur, clock, SVG };
   },
   template: `<div :class="{embedded}">
   <div class="between" v-if="embedded" style="margin-top:16px"><p class="sub" style="margin:0">Kanban du projet : {{ tasks.length }} tâches, {{ tasks.filter(w=>w.t.status==='en-cours').length }} en cours, {{ tasks.filter(w=>w.t.status==='revue').length }} en revue. Chaque tâche lancée dans le projet y est rattachée : plans validés et demandes directes aux personas.</p>
@@ -4496,7 +4529,7 @@ app.component('tasks-view', {
           <span v-if="running(w)" class="badge good live"><span class="dot"></span>{{ Math.max(0, Math.round((clock - running(w).start)/1000)) }} s</span>
           <span v-else-if="k==='bloque'" class="badge" :class="w.t.status==='echec' ? 'bad' : w.t.status==='bloquee' ? 'warn' : 'off'">{{ ST_LABEL[w.t.status] }}</span>
           <span v-else-if="w.t.wait" class="badge" :class="w.t.wait==='prête' ? 'info' : 'off'">{{ w.t.wait }}</span></span>
-        <span v-if="br(w)" class="tbr" :title="br(w).branch"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg><span class="mono ell">{{ br(w).branch.split('/').slice(2).join('/') || br(w).branch }}</span><span v-if="br(w).merged" class="badge off">fusionnée</span><span v-else-if="br(w).wt && br(w).wt.pr && br(w).wt.state==='revue'" class="badge warn">PR #{{ br(w).wt.pr }}</span><span v-else-if="br(w).ms" class="badge" :class="SRV_MERGE[br(w).ms][1]">{{ SRV_MERGE[br(w).ms][0] }}</span></span>
+        <span v-if="br(w)" class="tbr" :title="br(w).branch"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg><span class="mono ell">{{ br(w).branch.split('/').slice(2).join('/') || br(w).branch }}</span><span v-if="br(w).merged" class="badge off">fusionnée</span><span v-else-if="br(w).wt && br(w).wt.pr && br(w).wt.state==='revue'" class="badge warn">PR #{{ br(w).wt.pr }}</span><span v-else-if="unmerged(w)" class="badge warn">non fusionnée</span><span v-else-if="br(w).ms" class="badge" :class="SRV_MERGE[br(w).ms][1]">{{ SRV_MERGE[br(w).ms][0] }}</span></span>
         <span class="lot-tag">{{ w.lot }}</span>
       </button>
       <p v-if="!col(k).length" class="empty" style="padding:14px 6px">Aucune tâche.</p>
@@ -4518,8 +4551,9 @@ app.component('tasks-view', {
     <div v-if="cur.srv && br(cur)"><span class="label">Branche et worktree</span>
       <div class="mono ell">{{ br(cur).branch }}</div>
       <div class="help" style="margin:0">{{ br(cur).commits }} commit{{ br(cur).commits > 1 ? 's' : '' }} · {{ br(cur).files.length }} fichier{{ br(cur).files.length > 1 ? 's' : '' }}<template v-if="br(cur).wt.path"> · worktree {{ br(cur).wt.path }}</template><template v-if="br(cur).wt.machine"> sur {{ br(cur).wt.machine }}</template>
-        <template v-if="br(cur).ms"> · <span class="badge" :class="SRV_MERGE[br(cur).ms][1]">{{ SRV_MERGE[br(cur).ms][0] }}</span></template></div>
-      <pre v-if="br(cur).note" class="srv-note">{{ br(cur).note }}</pre>
+        <template v-if="unmerged(cur)"> · <span class="badge warn">non fusionnée</span></template><template v-else-if="br(cur).ms"> · <span class="badge" :class="SRV_MERGE[br(cur).ms][1]">{{ SRV_MERGE[br(cur).ms][0] }}</span></template></div>
+      <pre v-if="br(cur).note" class="srv-note">{{ br(cur).ms === 'refusee' ? 'Raison du refus : ' + br(cur).note : br(cur).note }}</pre>
+      <p v-if="br(cur).ms === 'a-autoriser'" class="help" style="margin:6px 0 0">{{ cur.srv.merged_by_persona ? (P(cur.srv.merged_by_persona)?.prenom || cur.srv.merged_by_persona) + ' demande la fusion' : 'La fusion est demandée' }} : elle attend l’autorisation du superviseur du projet ou d’un admin{{ canMerge(cur) ? ', donc la tienne' : '' }}.</p>
       <div class="row" style="gap:8px;margin-top:8px"><button v-if="br(cur).commits" class="btn sm" @click="loadDiff(cur)" :aria-expanded="!!(diff && diff.id===cur.id)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" v-html="SVG.git"></svg>{{ diff && diff.id===cur.id ? 'Masquer les changements' : 'Voir les changements' }}</button>
         <button v-if="br(cur).commits" class="btn sm ghost" @click="exploreBranch(cur)">Explorer la branche</button></div>
       <div v-if="diff && diff.id===cur.id" class="srv-diff">
@@ -4532,6 +4566,9 @@ app.component('tasks-view', {
     <div v-else-if="cur.srv && !['a-faire','annule'].includes(cur.t.status)"><span class="label">Branche et worktree</span><p class="help" style="margin:0">{{ cur.t.direct ? 'Demande directe : la réponse reste dans le fil, sans livrable commité.' : 'Persona en lecture seule : pas de branche, son travail est dans son rapport et son fil.' }}</p></div>
     <div v-if="cur.srv && canRetry(cur)"><label class="label" for="tk-retry">Relancer avec</label>
       <select id="tk-retry" class="input" style="width:auto" v-model="retryTo"><option value="">{{ P(cur.t.persona)?.prenom || cur.t.persona }} (même persona, même fil)</option><option v-for="p in teamOf(cur.srv.project_id).filter(p => p.id !== cur.t.persona)" :key="p.id" :value="p.id">{{ p.prenom }} · {{ p.role }}</option></select></div>
+    <div v-if="cur.srv && rf.id===cur.id"><label class="label" for="tk-refuse">Pourquoi tu refuses la fusion (facultatif)</label>
+      <textarea id="tk-refuse" class="input" rows="3" v-model="rf.note" placeholder="Ce qui manque, ou quand la fusionner"></textarea>
+      <div class="help">La branche reste en revue, sans être fusionnée ; la raison va dans le fil de la tâche. Tu pourras la fusionner plus tard, la renvoyer en reprise ou la clore.</div></div>
     <div v-if="cur.srv && rw.id===cur.id"><label class="label" for="tk-rework">Ce qu’il faut corriger</label>
       <textarea id="tk-rework" class="input" rows="4" v-model="rw.note" placeholder="Ce qui ne va pas, ce que tu attends à la place"></textarea>
       <div class="help">{{ P(cur.t.persona)?.prenom }} reprend la tâche sur la même branche, avec tes corrections ; la revue repassera ensuite.</div></div>
@@ -4551,8 +4588,14 @@ app.component('tasks-view', {
         <button v-else class="btn" @click="act(cur, 'rework')">Envoyer en reprise</button>
         <button class="btn primary" @click="act(cur, 'approve')">{{ cur.srv.commits && canMerge(cur) ? 'Valider et fusionner' : 'Valider la revue' }}</button>
       </template>
-      <button v-else-if="cur.srv.status==='en-revue' && cur.srv.merge_state==='revue-validee' && canMerge(cur)" class="btn primary" @click="act(cur, 'merge')">Fusionner</button>
+      <template v-else-if="cur.srv.status==='en-revue' && cur.srv.merge_state==='a-autoriser' && canMerge(cur)">
+        <button v-if="rf.id!==cur.id" class="btn" @click="rf.id = cur.id">Refuser la fusion</button>
+        <button v-else class="btn danger" @click="act(cur, 'refuse')">Confirmer le refus</button>
+        <button class="btn primary" @click="act(cur, 'authorize')">Autoriser la fusion</button>
+      </template>
+      <button v-else-if="cur.srv.status==='en-revue' && ['revue-validee','refusee'].includes(cur.srv.merge_state) && canMerge(cur)" class="btn primary" @click="act(cur, 'merge')">Fusionner</button>
       <button v-else-if="cur.srv.status==='en-revue' && ['conflit','tests-ko','erreur'].includes(cur.srv.merge_state) && canMerge(cur)" class="btn primary" @click="act(cur, 'merge')">Relancer la fusion</button>
+      <button v-else-if="unmerged(cur) && canMerge(cur)" class="btn primary" @click="act(cur, 'merge')">Fusionner</button>
       <button v-if="canClose(cur)" class="btn" @click="act(cur, 'close')">Clore à la main</button>
       <button v-if="!['terminee','annulee'].includes(cur.srv.status) && canCancel(cur)" class="btn danger" @click="act(cur, 'cancel')">Annuler la tâche</button>
     </template>
@@ -4610,7 +4653,7 @@ app.component('srv-usage-view', {
         myH: sum(human.value.filter(x => x.user === myId), x => x.ms) + sum(manual.value.filter(x => x.user === myId), x => x.ms) };
     });
     // RG_26_09 : attente de décision moyenne, en tout et par type de demande.
-    const WAIT_KINDS = { plan: 'plans', question: 'questions', revue: 'revues' };
+    const WAIT_KINDS = { plan: 'plans', question: 'questions', revue: 'revues', fusion: 'fusions' };
     const waits = computed(() => {
       const d = decisions.value, n = sum(d, x => x.n), avg = list => { const k = sum(list, x => x.n); return k ? sum(list, x => x.wait_ms) / k : null; };
       return { n, avg: avg(d), by: Object.keys(WAIT_KINDS).map(k => ({ k, label: WAIT_KINDS[k], n: sum(d.filter(x => x.kind === k), x => x.n), avg: avg(d.filter(x => x.kind === k)) })).filter(x => x.n) };
@@ -5118,7 +5161,7 @@ const AUDIT_ACTIONS = {
   'projet.restaure': ['Projet restauré', 'good'], 'projet.supprime': ['Projet supprimé', 'bad'],
   'release.publiee': ['Version publiée', 'good'], 'release.promue': ['Version promue', 'good'], 'release.retiree': ['Version retirée', 'bad'],
   'release.politique': ['Politique de mise à jour', 'warn'], 'release.deploiement': ['Déploiement lancé', ''],
-  'fil.consulte': ['Fil privé consulté', 'warn'], 'consommation.exportee': ['Consommation exportée', ''], 'tache.fusionnee': ['Branche fusionnée', 'good'],
+  'fil.consulte': ['Fil privé consulté', 'warn'], 'consommation.exportee': ['Consommation exportée', ''], 'tache.fusionnee': ['Branche fusionnée', 'good'], 'tache.fusion-refusee': ['Fusion refusée', 'warn'],
 };
 const AUDIT_FAMILIES = [['', 'Toutes les actions'], ['compte.', 'Comptes'], ['invitation.', 'Invitations'], ['profil.', 'Profils'], ['persona.', 'Personas'], ['personas.', 'Personas : import, export'],
   ['projet.', 'Projets'], ['tache.', 'Fusions'], ['machine.', 'Machines'], ['release.', 'Releases'], ['reglages.', 'Réglages'], ['fil.', 'Fils privés lus'], ['consommation.', 'Consommation']];

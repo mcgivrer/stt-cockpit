@@ -117,7 +117,10 @@ try:
         (work / 'docs/export.md').write_text('# Export\n\nUne ligne par mois et par persona.\n')
         git(work, 'add', '-A'); git(work, 'commit', '--quiet', '-m', 'feat(T1): colonne persona'); git(work, 'push', '--quiet', 'origin', branch)
         runner.report(t1['run_id'], 'T1', FakeRunner.git(branch, ['src/export.rs', 'docs/export.md']))
-        runner.merge_request()  # la fusion part, sans réponse : le worktree reste en service
+        # Le DP (ici un admin) autorise la fusion (RG_33_14) ; elle part, sans réponse : le worktree reste en service.
+        tk = until(lambda: next((t for t in api('/projects/stt-cockpit/tasks', adm)['tasks'] if t['code'] == 'T1' and t['merge_state'] == 'a-autoriser'), None))
+        api(f"/tasks/{tk['id']}/merge", adm, {})
+        runner.merge_request()
 
         # 5. Worktrees : la tâche, sa branche, son dernier commit ; « Explorer » ouvre la branche dans l'explorateur.
         s.get_by_role('button', name='Relire').click()

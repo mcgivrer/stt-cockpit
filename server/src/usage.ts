@@ -28,7 +28,7 @@ const LEVER_MIN_MS = 60_000;
 
 /** Ce que le compte a au premier plan quand il bat : une tâche ou un plan, et s'il en fait la revue. */
 export interface Focus { task_id?: string | null; plan_id?: string | null; review?: boolean }
-export type DecisionKind = 'plan' | 'question' | 'revue';
+export type DecisionKind = 'plan' | 'question' | 'revue' | 'fusion';
 export interface ManualEntry { id: string; user_id: string; project_id: string | null; lot_id: string | null; day: string; ms: number; label: string; created_at: number }
 
 /** Indicateurs d'un lot de plan, sur toute sa durée. */
@@ -123,7 +123,7 @@ export class UsageBoard {
     this.db.prepare('DELETE FROM human_time WHERE lot_id = ?').run(from);
   }
 
-  /** RG_26_05, decision_wait : une demande (plan, question d'une persona, revue) a eu sa réponse. */
+  /** RG_26_05, decision_wait : une demande (plan, question d'une persona, revue, autorisation de fusion) a eu sa réponse. */
   decision(userId: string | null, projectId: string, lotId: string, kind: DecisionKind, askedAt: number, at = now()): void {
     this.db
       .prepare('INSERT INTO decisions (user_id, project_id, lot_id, kind, asked_at, answered_at, wait_ms) VALUES (?,?,?,?,?,?,?)')

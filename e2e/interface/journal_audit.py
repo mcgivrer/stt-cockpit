@@ -79,8 +79,10 @@ try:
         f.select_option('select[aria-label="Famille d’actions"]', 'projet.')
         proj = rows.filter(has_text='Projet créé')
         check(until(lambda: proj.count() == 1 and proj.locator('.audit-diff').count() == 0), 'plus de deux champs : le détail se replie')
-        proj.get_by_role('button', name='8 champs à la création').click()
-        check(until(lambda: proj.locator('.audit-diff dt').count() == 8 and proj.locator('.audit-diff', has_text='superviseur').count() == 1), 'création d’un projet : ses huit champs, dont le superviseur')
+        # Neuf champs depuis le kanban piloté : le mode de lancement des tâches s'y ajoute.
+        proj.get_by_role('button', name='9 champs à la création').click()
+        check(until(lambda: proj.locator('.audit-diff dt').count() == 9 and proj.locator('.audit-diff', has_text='superviseur').count() == 1
+                    and proj.locator('.audit-diff', has_text='lancement des tâches').count() == 1), 'création d’un projet : ses neuf champs, dont le superviseur et le lancement')
         f.screenshot(path=str(V.out / '4-projet-cree.png'))
         f.select_option('select[aria-label="Famille d’actions"]', '')
         f.fill('input[aria-label="Rechercher dans le journal"]', 'Ana Lopez')
