@@ -444,6 +444,18 @@ Les tâches se déplacent d'une colonne à l'autre, à la souris, et la cheffe d
 
 ![Fusion à autoriser, dans la fiche de la tâche](avancement/fusion-a-autoriser.webp)
 
+### Visionneuse à onglets et panneaux repliables
+
+- **Onglets** : les documents du fil en vrais onglets dans la visionneuse, au clavier compris.
+- **Visionneuse repliable** depuis son en-tête : une bande à droite du fil, ou une pastille sur téléphone.
+- **Menu de gauche repliable** depuis son en-tête, en rail d'icônes, gardé au rechargement.
+
+![Visionneuse à onglets, menu replié en rail d'icônes](avancement/visionneuse-onglets.webp)
+
+![Visionneuse repliée en bande à droite du fil](avancement/visionneuse-repliee.webp)
+
+- **Vérification** : `e2e/interface/visionneuse_panneaux.py` (27 contrôles) · décisions [visionneuse et panneaux](lots-serveur.md#décisions-prises-pour-la-visionneuse-et-les-panneaux-repliables) · spec HTML : [Visionneuse](spec/ecrans/index.html#visionneuse)
+
 ## Étapes restantes
 
 Toutes les étapes prévues sont faites : chaque écran du prototype travaille sur le serveur. Restent les points ouverts ci-dessous.

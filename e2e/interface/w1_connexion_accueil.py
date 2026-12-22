@@ -55,7 +55,8 @@ try:
         pg.screenshot(path=str(OUT / '1-premier-demarrage.png'))
         pg.fill('#su-name', 'Frédéric D.'); pg.fill('#su-email', 'fred@exemple.fr'); pg.fill('#su-pwd', PWD); pg.fill('#su-pwd2', PWD)
         pg.get_by_role('button', name='Créer le compte admin').click()
-        check(until(lambda: pg.get_by_role('heading', name='Bonjour Frédéric').count() == 1), 'compte admin créé, connecté, accueil affiché')
+        # Premier compte : hachage du mot de passe et première connexion du direct, lents sur une petite machine.
+        check(until(lambda: pg.get_by_role('heading', name='Bonjour Frédéric').count() == 1, 30), 'compte admin créé, connecté, accueil affiché')
         check(pg.locator('.srv-live.en-ligne').count() == 1 or until(lambda: pg.locator('.srv-live.en-ligne').count() == 1), 'événements en direct : « en direct »')
 
         # Équipe et projet créés par l'API (les écrans Projets et Utilisateurs ne sont pas encore branchés).
@@ -77,7 +78,7 @@ try:
         p2.get_by_role('button', name='Se connecter').click()
         check(until(lambda: 'Identifiant ou mot de passe incorrect' in p2.locator('form').inner_text()), 'mauvais mot de passe : refusé')
         p2.fill('#lg-pwd', PWD); p2.get_by_role('button', name='Se connecter').click()
-        check(until(lambda: p2.get_by_role('heading', name='Bonjour Ana').count() == 1), 'Ana connectée')
+        check(until(lambda: p2.get_by_role('heading', name='Bonjour Ana').count() == 1, 30), 'Ana connectée')
         check(until(lambda: p2.get_by_text('Export CSV de la consommation').count() > 0), 'son sujet, venu du serveur, est à l’accueil')
         check(p2.locator('.bell .nb').inner_text() == '1', 'la cloche compte 1 non lue (sujet confié)')
         until(lambda: p2.locator('.srv-live.en-ligne').count() == 1)
