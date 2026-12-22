@@ -151,7 +151,15 @@ sequenceDiagram
 
 ## Démarrer
 
-Prérequis : Node ≥ 22.18 (le serveur exécute ses `.ts` directement ; `nvm use` lit `.nvmrc`, et `npm install` s'arrête net sur un Node plus ancien), Rust stable.
+Prérequis : Node ≥ 22.18 (le serveur exécute ses `.ts` directement ; `nvm use` lit `.nvmrc`, et `npm install` s'arrête net sur un Node plus ancien), Rust stable. Sur Debian, Ubuntu (WSL compris) ou macOS, un script installe ce qui manque, puis les dépendances npm et les crates :
+
+```sh
+bash scripts/install-deps.sh           # Node (nvm), npm ci, Rust (rustup), cargo fetch
+bash scripts/install-deps.sh --check   # puis npm test, tsc et cargo test
+bash scripts/install-deps.sh --all     # avec l'application de bureau (WebKitGTK, Node embarqué) et les tests de l'interface (Playwright)
+```
+
+Ou à la main :
 
 ```sh
 npm install
@@ -201,7 +209,7 @@ Les runners se mettent à jour seuls depuis l'écran Releases des runners. Une �
 `desktop/` demande WebKitGTK sous Linux (`libwebkit2gtk-4.1-dev`) ; elle est donc hors du workspace Cargo racine.
 
 ```sh
-bash scripts/setup-desktop-linux.sh      # Debian, Ubuntu ou WSL : prérequis, npm install, Node embarqué
+bash scripts/install-deps.sh --desktop  # Debian, Ubuntu, WSL ou macOS : prérequis, dépendances, Node embarqué
 npm run desktop:dev                      # l'application en développement
 npm run desktop:build                    # paquet .deb
 ```

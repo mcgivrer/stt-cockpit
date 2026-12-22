@@ -31,9 +31,11 @@ Le script télécharge l'archive de `nodejs.org/dist/v<version>/`, vérifie sa s
 Sur Debian ou Ubuntu (22.04 ou plus récent), et sous Windows dans WSL 2 avec Ubuntu :
 
 ```sh
-bash scripts/setup-desktop-linux.sh            # prérequis, npm install, Node embarqué
-bash scripts/setup-desktop-linux.sh --build    # et le paquet .deb
+bash scripts/install-deps.sh --desktop         # prérequis, dépendances npm et cargo, Node embarqué
+bash scripts/install-deps.sh --build-desktop   # et le paquet .deb
 ```
+
+`scripts/setup-desktop-linux.sh` (et son `--build`) reste un raccourci de ces deux commandes. Le même script prépare un Mac (outils en ligne de commande de Xcode, nvm, rustup).
 
 Le serveur embarqué est un regroupement (`resources/server/server.mjs`) : après une mise à jour du dépôt, il faut le refaire, sinon l'application garde l'ancien serveur et refuse les runners récents (« Protocole 3 non pris en charge (serveur : 2) »). `npm run desktop:dev`, `desktop:build` et `build:all` le refont d'eux-mêmes.
 
@@ -43,7 +45,7 @@ Le script n'installe que ce qui manque, et peut se relancer :
 - **Node** : la version de `.nvmrc` avec nvm, à côté du Node du système, qui reste en place.
 - **Rust** : stable, avec rustup.
 
-Il lance ensuite `npm install` et `npm run desktop:prepare`. Sans accès à nodejs.org, le sidecar prend une copie du Node local. Ensuite :
+Il lance ensuite `npm ci`, `cargo fetch` (workspace racine et application) et `npm run desktop:prepare`. Sans accès à nodejs.org, le sidecar prend une copie du Node local. Ensuite :
 
 ```sh
 npm run desktop:dev      # application en développement ; refait d'abord le serveur regroupé

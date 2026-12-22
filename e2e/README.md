@@ -29,7 +29,8 @@ Scripts lancés à la main, hors `npm test` : ils demandent un navigateur (Playw
 - `interface/connexion_planete.py` : écran de connexion, trois formats (grand écran, écran court, téléphone). La planète est entière, sous le logo et au-dessus du titre. La souris la prend (curseur main), glisser la fait tourner et l'incline, et un geste hors de la planète ne la prend pas. Sur téléphone, la mention passe sous les icônes. WebGL logiciel (SwiftShader) : quelques minutes ici. Captures sous `stt-planete/`.
 
 ```sh
-pip install playwright websockets && playwright install chromium
+bash scripts/install-deps.sh --e2e     # Python (.venv), Playwright, websockets, Chromium et ses bibliothèques
+source .venv/bin/activate              # ou, sans le script : pip install playwright websockets && playwright install chromium
 python3 e2e/interface/w1_connexion_accueil.py
 python3 e2e/interface/w2_fils_equipe.py
 python3 e2e/interface/w3_taches.py
