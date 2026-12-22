@@ -155,7 +155,7 @@ Prérequis : Node ≥ 22.18 (le serveur exécute ses `.ts` directement ; `nvm us
 
 ```sh
 npm install
-npm test                               # serveur : 152 tests (runner Rust compris s'il est compilé)
+npm test                               # serveur : 158 tests (runner Rust compris s'il est compilé)
 npm run server                         # http://127.0.0.1:7420 ; au premier lancement, la page crée le compte admin
 
 cargo build -p stt-runner

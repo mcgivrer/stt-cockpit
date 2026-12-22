@@ -456,6 +456,18 @@ Les tâches se déplacent d'une colonne à l'autre, à la souris, et la cheffe d
 
 - **Vérification** : `e2e/interface/visionneuse_panneaux.py` (27 contrôles) · décisions [visionneuse et panneaux](lots-serveur.md#décisions-prises-pour-la-visionneuse-et-les-panneaux-repliables) · spec HTML : [Visionneuse](spec/ecrans/index.html#visionneuse)
 
+### Prompts versionnés
+
+- **À la demande du DP**, la cheffe de projet propose une nouvelle version des règles communes, du prompt de rôle ou des consignes d'une persona.
+- **Un admin valide ou refuse**, depuis la carte du fil ou l'écran Prompts, qui montre le diff ; valider crée une nouvelle version et une nouvelle session.
+- **Chaque version est gardée**, avec son auteur et sa raison, et se rétablit en nouvelle version.
+
+![Écran Prompts : proposition à valider et son diff](avancement/prompts-proposition.webp)
+
+![Versions du prompt de Léa : différences et rétablissement](avancement/prompts-versions.webp)
+
+- **Vérification** : `server/test/prompts.test.ts` (6 tests), `e2e/interface/prompts_versions.py` (25 contrôles) · décisions [prompts versionnés](lots-serveur.md#décisions-prises-pour-les-prompts-versionnés)
+
 ## Étapes restantes
 
 Toutes les étapes prévues sont faites : chaque écran du prototype travaille sur le serveur. Restent les points ouverts ci-dessous.

@@ -802,3 +802,28 @@ kbd { font: 600 11px/1 var(--mono, ui-monospace, monospace); padding: 3px 6px; b
 /* SSO Google et GitHub (écran 16) */
 .sso-settings { display: contents; }
 .sso-p .sso-form { padding: 12px 0 0; }
+
+/* ---------- prompts versionnés (RG_30_18 à RG_30_21) ---------- */
+.pv { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; margin-top: 16px; align-items: start; }
+.pv-list { padding: 8px; display: grid; gap: 2px; position: sticky; top: 0; }
+.pv-t { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); text-align: left; min-height: 48px; }
+.pv-t:hover { background: rgba(255, 255, 255, .03); color: var(--text); }
+:root[data-ui=light] .pv-t:hover { background: rgba(16, 24, 48, .04); }
+.pv-t.on { background: var(--surface-2); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+.pv-hash { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 8px; background: var(--surface-3); color: var(--accent); font-weight: 700; }
+.pv-tt { flex: 1; min-width: 0; display: grid; }
+.pv-tt small { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-tv { display: grid; justify-items: end; gap: 3px; font-size: 11.5px; flex: none; }
+.pv-main { display: grid; gap: 14px; min-width: 0; }
+.pv-prop { display: grid; gap: 10px; box-shadow: inset 3px 0 0 var(--warn); scroll-margin-top: 12px; }
+.pv-diff, .pv-text { border: 1px solid var(--border); border-radius: 8px; max-height: 440px; margin-top: 10px; background: var(--bg-2); }
+.pv-prop .pv-diff { margin-top: 0; }
+.pv-diff .ln .g { width: 28px; text-align: center; padding-right: 6px; }
+.pv-add { color: var(--good); font-weight: 600; } .pv-del { color: var(--bad); font-weight: 600; }
+.pv-vers { display: grid; margin-top: 8px; }
+.pv-v, .pv-d { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--border); }
+.pv-d { grid-template-columns: 96px minmax(0, 1fr); }
+.pv-v.cur > .mono { color: var(--accent); font-weight: 700; }
+.pv-vn { display: grid; min-width: 0; } .pv-vn .muted { font-size: 12px; }
+.pv-vd { grid-column: 1 / -1; }
+@media (max-width: 900px) { .pv { grid-template-columns: minmax(0, 1fr); } .pv-list { position: static; } }

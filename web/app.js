@@ -415,12 +415,12 @@ function toast(text, kind = '') { const t = { id: Math.random(), text, kind }; t
    les données de la démo. Hors serveur, rien ne change : c'est la démo du prototype. */
 const SRVX = window.STTServer || null;
 const SRV = reactive({ on: false, info: null, live: 'off', loading: false, error: '', link: null, settings: { user_enroll: false, require_2fa_admins: false }, mfa: null, catalog: null,
-  ssoCode: null, ssoError: '', ssoTested: null, mfaPending: null, usageTick: 0, releasesTick: 0, auditNew: null, tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
+  ssoCode: null, ssoError: '', ssoTested: null, mfaPending: null, usageTick: 0, releasesTick: 0, auditNew: null, prompts: null, tasks: {}, lots: {}, plans: {}, machines: [], ...srvThreadState() });
 /** État des fils (W2) : fils connus par id, id par clé du prototype, exécutions en cours, projets chargés, consommation, fichiers lus. */
 function srvThreadState() { return { threads: {}, keys: {}, runs: {}, loaded: {}, asked: {}, msgs: {}, usage: null, files: {}, repo: {}, dir: null }; }
 const SRV_UI = 'stt-cockpit-serveur-v1';
 /** Écrans branchés sur le serveur ; les autres attendent la suite du lot W. */
-const SRV_WIRED = ['accueil', 'equipe', 'taches', 'projets', 'projet', 'acces', 'compte', 'machines', 'personas', 'persona', 'consommation', 'releases', 'audit'];
+const SRV_WIRED = ['accueil', 'equipe', 'taches', 'projets', 'projet', 'acces', 'compte', 'machines', 'personas', 'persona', 'consommation', 'releases', 'audit', 'prompts'];
 const SRV_TASK = { 'a-faire': 'a-faire', prete: 'a-faire', 'en-cours': 'en-cours', 'en-revue': 'revue', terminee: 'fait', bloquee: 'bloquee', echec: 'echec', annulee: 'annule' };
 /** État de la demande de fusion d'une tâche (S3), pour le kanban et sa fiche. */
 const SRV_MERGE = { ouverte: ['revue ouverte', 'warn'], 'revue-approuvee': ['relue, à valider', 'warn'], 'revue-validee': ['revue validée, fusion attendue', 'warn'],
@@ -502,6 +502,8 @@ function srvPersonaBody(f, raw = {}) {
     icone: { id: f.icon, couleur: f.color },
   });
   if (f.extra?.trim()) body.consignes = f.extra.trim(); else delete body.consignes;
+  // Prompt de rôle propre (RG_30_19) : il suit le modèle de rôle ; changer de modèle revient au prompt du pack.
+  if (raw?.prompt && body.prompt !== raw.prompt) delete body.prompt_text;
   return body;
 }
 /** Machines où une fiche peut tourner : moteur disponible d'après la sonde, placement respecté. */
@@ -527,7 +529,14 @@ function srvSujet(x) {
 function srvNotif(n) {
   const uid = n.user_id, l = n.link || {};
   return { id: n.id, at: n.created_at, level: n.level, title: n.title, text: n.text, hash: l.screen || 'accueil', tab: l.tab, project: n.project_id, sujet: l.sujet_id, task: l.task_id,
-    srvThread: l.thread_id, read: n.read_at ? { [uid]: true } : {}, audience: uid, srv: true };
+    srvThread: l.thread_id, prompt: l.prompt_id, read: n.read_at ? { [uid]: true } : {}, audience: uid, srv: true };
+}
+/** Prompts versionnés (admins) : relus après une proposition, une décision, un rétablissement ou une fiche modifiée. */
+let srvPromptsT = 0;
+function srvLoadPrompts() {
+  if (me_()?.role !== 'admin') return;
+  clearTimeout(srvPromptsT);
+  srvPromptsT = setTimeout(() => SRVX.api('/prompts').then(r => { SRV.prompts = r; }).catch(() => {}), 150);
 }
 function srvUpsert(list, item, key = 'id') { const i = list.findIndex(x => x[key] === item[key]); if (i < 0) list.push(item); else list[i] = item; return item; }
 
@@ -562,14 +571,17 @@ async function srvHydrate(quiet = false) {
     const admin = me.role === 'admin';
     // RG_29_15 : un admin sans second facteur, quand le réglage l'exige, n'a pas les routes d'admin (403 mfa_required).
     const asAdmin = (path, empty) => (admin ? SRVX.api(path).catch(e => { if (e.code === 'mfa_required') return empty; throw e; }) : Promise.resolve(empty));
-    const [projects, personas, sujets, notes, machines, users, settings, catalog] = await Promise.all([
+    const [projects, personas, sujets, notes, machines, users, settings, catalog, prompts] = await Promise.all([
       SRVX.api('/projects'), SRVX.api('/personas?archived=1'), SRVX.api('/sujets?assignee=all&state=tous'), SRVX.api('/notifications'), SRVX.api('/machines'),
       asAdmin('/users', { users: [] }), SRVX.api('/settings'),
       // Éditeur des personas (admins) : modèles de rôle, prompts et prénoms du pack du serveur.
       asAdmin('/personas/catalog', null),
+      // RG_30_18 : prompts versionnés et propositions de la cheffe de projet (admins).
+      asAdmin('/prompts', null),
     ]);
     SRV.settings = settings.settings;
     SRV.catalog = catalog;
+    SRV.prompts = prompts;
     users.users.forEach((u, i) => srvUpsert(store.users, srvUser(u, i)));
     store.personas.splice(0, store.personas.length, ...personas.personas.map(srvPersona));
     store.projects.splice(0, store.projects.length, ...projects.projects.map(srvProject));
@@ -717,7 +729,8 @@ function srvEvent(ev) {
     case 'machine.removed': { const i = SRV.machines.findIndex(m => m.uuid === ev.uuid); if (i >= 0) SRV.machines.splice(i, 1); break; }
     case 'release.updated': SRV.releasesTick++; break;
     case 'audit.created': SRV.auditNew = ev.entry; break;
-    case 'persona.updated': srvUpsert(store.personas, srvPersona(ev.persona)); break;
+    case 'prompts.updated': srvLoadPrompts(); break;
+    case 'persona.updated': srvUpsert(store.personas, srvPersona(ev.persona)); if (SRV.prompts) srvLoadPrompts(); break;
     case 'notification.created': {
       if (store.notifs.some(n => n.id === ev.notification.id)) break;
       const n = srvNotif(ev.notification);
@@ -1253,7 +1266,7 @@ function simulateCadrage(s, key, text, kickoff) {
 }
 function openViewer(v) { const u = me_(); if (u) store.ui.viewer[u.id] = Object.assign({ mode: 'rendu', full: false }, v); }
 const CARD_KIND = { decision: ['Décision', 'info'], alerte: ['Alerte', 'warn'], info: ['Information', 'info'], revue: ['Revue', 'warn'], tache: ['Tâche', 'info'], livrable: ['Livrable', 'good'], echec: ['Échec', 'bad'] };
-const PERSONA_ACTS = ['choose', 'goto'], SYSTEM_ACTS = ['choose', 'goto', 'open-doc', 'merge'], GOTO = ['accueil', 'equipe', 'taches', 'consommation', 'projet', 'projets', 'compte'];
+const PERSONA_ACTS = ['choose', 'goto'], SYSTEM_ACTS = ['choose', 'goto', 'open-doc', 'merge', 'prompt'], GOTO = ['accueil', 'equipe', 'taches', 'consommation', 'projet', 'projets', 'compte', 'prompts'];
 function cleanCard(c, trusted) {
   if (!c || typeof c !== 'object') return null;
   const str = (v, n) => String(v ?? '').slice(0, n), kind = CARD_KIND[c.kind] ? c.kind : 'info';
@@ -1477,10 +1490,11 @@ const app = createApp({
     const narrow = () => matchMedia('(max-width: 900px)').matches;
     function toggleSide() { store.ui.sideMin = !store.ui.sideMin; }
     const navTip = label => (sideMin.value ? label : null);
+    const promptsPending = computed(() => (SRV.prompts?.proposals || []).filter(x => x.status === 'proposee').length);
     const me = computed(() => store.users.find(u => u.id === store.session));
     const isAdmin = computed(() => me.value?.role === 'admin');
-    const ADMIN = ['personas', 'persona', 'machines', 'acces', 'releases', 'audit'];
-    const view0 = computed(() => (ADMIN.includes(route.value) && !isAdmin.value ? 'interdit' : ['accueil', 'projets', 'projet', 'equipe', 'taches', 'consommation', 'personas', 'persona', 'machines', 'releases', 'acces', 'audit', 'compte'].includes(route.value) ? route.value : 'accueil'));
+    const ADMIN = ['personas', 'persona', 'machines', 'acces', 'releases', 'audit', 'prompts'];
+    const view0 = computed(() => (ADMIN.includes(route.value) && !isAdmin.value ? 'interdit' : ['accueil', 'projets', 'projet', 'equipe', 'taches', 'consommation', 'personas', 'persona', 'machines', 'releases', 'acces', 'audit', 'prompts', 'compte'].includes(route.value) ? route.value : 'accueil'));
     // Mode serveur : un écran pas encore branché attend la suite du lot W.
     const view = computed(() => (SRV.on && view0.value !== 'interdit' && !SRV_WIRED.includes(view0.value) ? 'attente' : view0.value));
     const mq = matchMedia('(prefers-color-scheme: light)'); const sysLight = ref(mq.matches); mq.addEventListener?.('change', e => (sysLight.value = e.matches));
@@ -1491,7 +1505,7 @@ const app = createApp({
       document.documentElement.dataset.ui = light ? 'light' : 'dark'; uiTheme.value = light ? 'light' : 'dark';
     }, { immediate: true });
     watch(() => me.value?.prefs?.lang, l => { document.documentElement.lang = l || 'fr'; }, { immediate: true });
-    const crumbs = { accueil: ['', 'Accueil'], projets: ['', 'Projets'], projet: ['Projets › ', 'Projet'], equipe: ['', 'Équipe'], personas: ['Configuration › ', 'Personas'], persona: ['Configuration › Personas › ', 'Éditeur'], machines: ['', 'Machines'], acces: ['Configuration › ', 'Utilisateurs et accès'], compte: ['', 'Mon compte'], taches: ['', 'Tâches'], consommation: ['', 'Consommation'], releases: ['Configuration › ', 'Releases des runners'], audit: ['Configuration › ', 'Journal d’audit'], interdit: ['', 'Accès refusé'] };
+    const crumbs = { accueil: ['', 'Accueil'], projets: ['', 'Projets'], projet: ['Projets › ', 'Projet'], equipe: ['', 'Équipe'], personas: ['Configuration › ', 'Personas'], persona: ['Configuration › Personas › ', 'Éditeur'], machines: ['', 'Machines'], acces: ['Configuration › ', 'Utilisateurs et accès'], compte: ['', 'Mon compte'], taches: ['', 'Tâches'], consommation: ['', 'Consommation'], releases: ['Configuration › ', 'Releases des runners'], audit: ['Configuration › ', 'Journal d’audit'], prompts: ['Configuration › Personas › ', 'Prompts'], interdit: ['', 'Accès refusé'] };
     const meter = computed(() => store.usage);
     function logout() { userMenu.value = false; notifOpen.value = false; if (SRV.on) { srvLogout(); return; } store.session = null; }
     const notifOpen = ref(false), nTab = ref('toutes');
@@ -1526,6 +1540,7 @@ const app = createApp({
       if (n.sujet) store.ui.openSujet = n.sujet;
       if (n.task) store.ui.openTask = n.task;
       if (n.srvThread) store.ui.srvOpenThread = n.srvThread;
+      if (n.prompt) store.ui.openPrompt = n.prompt;
       n.read = n.read || {}; n.read[me.value.id] = true; notifOpen.value = false;
       if (n.project && visibleProjects(me.value).some(p => p.id === n.project)) setProject(n.project);
       if (n.thread) store.ui.thread[me.value.id] = n.thread;
@@ -1565,6 +1580,7 @@ const app = createApp({
         add('Aller à', 'go-releases', 'Releases des runners', 'release', () => go('releases'), { kw: 'versions mise à jour déploiement' });
         add('Aller à', 'go-acces', 'Utilisateurs et accès', 'lock', () => go('acces'), { kw: 'comptes rôles invitations demandes' });
         if (SRV.on) add('Aller à', 'go-audit', 'Journal d’audit', 'audit', () => go('audit'), { kw: 'audit traces historique qui a fait quoi sécurité' });
+        if (SRV.on) add('Aller à', 'go-prompts', 'Prompts des personas', 'edit', () => go('prompts'), { kw: 'versions règles communes consignes propositions valider rétablir', hint: promptsPending.value ? `${promptsPending.value} à valider` : '' });
       }
       // Créer
       if (projs.value.length) add('Créer', 'new-sujet', 'Nouveau sujet', 'plus', () => { intent('nouveau-sujet'); go('accueil'); }, { kw: 'besoin cadrer demande' });
@@ -1684,7 +1700,7 @@ const app = createApp({
     const projName = computed(() => curProject()?.name || '');
     const needsProj = computed(() => ['equipe', 'taches', 'consommation', 'projet'].includes(view.value) && !curProj.value);
     const lateMachines = computed(() => store.machines.filter(m => m.version !== store.releases.channels[m.channel]).length);
-    const SCREEN_RG = { accueil: 19, projets: 3, taches: 10, consommation: 11, personas: 12, persona: 13, machines: 14, releases: 15, acces: 16, audit: 38 };
+    const SCREEN_RG = { accueil: 19, projets: 3, taches: 10, consommation: 11, personas: 12, persona: 13, machines: 14, releases: 15, acces: 16, audit: 38, prompts: 39 };
     const screenCode = computed(() => {
       const rg = n => 'RG_' + String(n).padStart(2, '0');
       if (!me.value) return rg(['login', 'mfa'].includes(screenUi.login) ? 1 : 2);
@@ -1695,7 +1711,7 @@ const app = createApp({
       if (v === 'compte') return rg(screenUi.compteSec);
       return SCREEN_RG[v] ? rg(SCREEN_RG[v]) : '';
     });
-    return { sideMin, toggleSide, navTip, palette, paletteKey, paletteGroups, shown, openPalette, closePalette, runCmd, paletteKeyDown, UI_MODES, modeOpen, uiMode, modeTitle, toggleModes, setUiMode, modeKey, uiTheme, pwa, installApp, applyUpdate, installHelp, aboutOpen, runnerCard, screenCode, mySujets, notifOpen, nTab, unreadN, shownNotifs, readAll, openNotif, projLabel, relTime, projs, curProj, projName, needsProj, setProject, openTasks, lot, lateMachines, store, route, go, drawer, userMenu, dialog, me, isAdmin, view, view0, crumbs, meter, logout, switchTo, resetDemo, toasts, ai, SVG, LOGO, fmtTok, fmtDur, active, SRV };
+    return { sideMin, toggleSide, navTip, promptsPending, palette, paletteKey, paletteGroups, shown, openPalette, closePalette, runCmd, paletteKeyDown, UI_MODES, modeOpen, uiMode, modeTitle, toggleModes, setUiMode, modeKey, uiTheme, pwa, installApp, applyUpdate, installHelp, aboutOpen, runnerCard, screenCode, mySujets, notifOpen, nTab, unreadN, shownNotifs, readAll, openNotif, projLabel, relTime, projs, curProj, projName, needsProj, setProject, openTasks, lot, lateMachines, store, route, go, drawer, userMenu, dialog, me, isAdmin, view, view0, crumbs, meter, logout, switchTo, resetDemo, toasts, ai, SVG, LOGO, fmtTok, fmtDur, active, SRV };
   },
   template: `
 <login-screen v-if="!me || (SRV.on && SRV.link)"/>
@@ -1714,6 +1730,7 @@ const app = createApp({
       <template v-if="isAdmin">
         <div class="nav-title">Configuration</div>
         <a href="#personas" :class="{on: view0==='personas' || view0==='persona'}" :title="navTip('Personas')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.personas"></svg><span class="nl">Personas</span><span class="count">{{ active().length }}</span></a>
+        <a v-if="SRV.on" href="#prompts" :class="{on: view0==='prompts'}" :title="navTip('Prompts')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.edit"></svg><span class="nl">Prompts</span><span class="count" v-if="promptsPending" style="color:var(--warn)" :title="promptsPending + ' à valider'">{{ promptsPending }}</span></a>
         <a href="#releases" :class="{on: view0==='releases'}" :title="navTip('Releases des runners')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.release"></svg><span class="nl">Releases des runners</span><span class="count" v-if="lateMachines" style="color:var(--warn)">{{ lateMachines }}</span></a>
         <a href="#acces" :class="{on: view0==='acces'}" style="order:0" :title="navTip('Utilisateurs et accès')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.lock"></svg><span class="nl">Utilisateurs et accès</span><span class="count" v-if="store.users.some(u=>u.status==='demande')" style="color:var(--warn)">{{ store.users.filter(u=>u.status==='demande').length }}</span></a>
         <a v-if="SRV.on" href="#audit" :class="{on: view0==='audit'}" :title="navTip('Journal d’audit')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.audit"></svg><span class="nl">Journal d’audit</span></a>
@@ -1806,6 +1823,8 @@ const app = createApp({
       <machines-view v-else-if="view==='machines'"/>
       <access-view v-else-if="view==='acces'"/>
       <srv-audit-view v-else-if="view==='audit' && SRV.on"/>
+      <srv-prompts-view v-else-if="view==='prompts' && SRV.on"/>
+      <div v-else-if="view==='prompts'" class="card pad forbidden"><h1 class="h1">Prompts</h1><p class="sub">Les versions des prompts vivent sur le serveur. Ouvre le cockpit depuis un serveur pour les consulter.</p><p><a class="btn" href="#accueil">Revenir à l’accueil</a></p></div>
       <div v-else-if="view==='audit'" class="card pad forbidden"><h1 class="h1">Journal d’audit</h1><p class="sub">Le journal d’audit vit sur le serveur : il trace les actions réelles des comptes. Ouvre le cockpit depuis un serveur pour le consulter.</p><p><a class="btn" href="#accueil">Revenir à l’accueil</a></p></div>
       <account-view v-else-if="view==='compte'" :key="me.id"/>
       <tasks-view v-else-if="view==='taches'" :key="curProj"/>
@@ -2161,7 +2180,7 @@ app.component('msg-card', {
   <b class="mc-t">{{ card.title }}</b>
   <p v-if="card.text" class="mc-x">{{ card.text }}</p>
   <dl v-if="card.fields.length" class="mc-f"><template v-for="(f,i) in card.fields" :key="i"><dt>{{ f[0] }}</dt><dd class="mono">{{ f[1] }}</dd></template></dl>
-  <div v-if="card.actions.length" class="mc-a"><button v-for="(a,i) in card.actions" :key="i" class="btn sm" :class="{primary: a.primary && !done}" :disabled="!!done && (a.act==='choose' || a.act==='merge')" @click="$emit('act', a, i)">{{ a.label }}</button></div>
+  <div v-if="card.actions.length" class="mc-a"><button v-for="(a,i) in card.actions" :key="i" class="btn sm" :class="{primary: a.primary && !done}" :disabled="!!done && ['choose','merge','prompt'].includes(a.act)" @click="$emit('act', a, i)">{{ a.label }}</button></div>
   <div v-if="done" class="mc-done"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" v-html="SVG.check"></svg>{{ done }}</div>
 </div>`,
 });
@@ -2693,6 +2712,12 @@ app.component('team-view', {
         // RG_34_08 : une réponse par carte, enregistrée par le serveur ; choose y écrit le message, et la persona répond.
         const send = () => srvTry(() => SRVX.api(`/messages/${m.id}/cards/${i}`, { body: { action: k } })).then(r => { if (r) srvAnswered(m.id, i, r.answer); });
         // RG_33_14 : venant du DP, une carte de revue ou de fusion fusionne la branche ; le geste est confirmé d'abord.
+        // RG_30_19 : valider une nouvelle version de prompt se confirme aussi.
+        if (a.act === 'prompt') {
+          dialog.value = { title: 'Valider la nouvelle version', ok: 'Valider la version', run: send,
+            text: 'Le prompt change pour les prochains messages : la persona concernée (toute l’équipe pour les règles communes) ouvre une nouvelle session. La version actuelle reste dans l’historique de l’écran Prompts, où elle se rétablit.' };
+          return;
+        }
         const t = a.act === 'merge' ? SRV.tasks[a.arg?.task_id] : null, pr = t && store.projects.find(x => x.id === t.project_id);
         if (t && t.branch && t.commits && pr && canManage(pr)) {
           dialog.value = { title: a.label, ok: a.label, run: send,
@@ -3330,7 +3355,7 @@ app.component('persona-editor', {
           <label style="flex:1"><span class="help" style="margin:0 0 3px;display:block">$ / jour</span><input class="input" type="number" min="1" v-model.number="f.budget.usdDay"></label>
           <label style="flex:1"><span class="help" style="margin:0 0 3px;display:block">$ / tâche</span><input class="input" type="number" min="0.1" step="0.5" v-model.number="f.budget.usdTask"></label></div>
         <div class="help">Exécution coupée au dépassement, alerte à 80 %.</div></div>
-      <div class="span2"><div class="between"><div><span class="label" style="margin:0">Prompt de rôle</span><div class="help" style="margin-top:3px">_commun.md + {{ f.roleKey }}.md{{ f.extra ? ', avec des consignes propres' : ', sans modification' }}</div></div>
+      <div class="span2"><div class="between"><div><span class="label" style="margin:0">Prompt de rôle</span><div class="help" style="margin-top:3px">Règles communes + {{ orig && orig.srv && orig.srv.prompt_text ? 'prompt de rôle propre, validé dans Prompts' : f.roleKey + '.md' }}{{ f.extra ? ', avec des consignes propres' : ', sans modification' }}<template v-if="SRV.on && orig"> · <a href="#prompts" @click="store.ui.openPrompt = null">versions du prompt</a></template></div></div>
         <div class="row"><button class="btn sm ghost" @click="showFull=!showFull">{{ showFull ? 'Masquer' : 'Voir' }} le prompt assemblé</button><button class="btn sm" @click="showPrompt=!showPrompt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" v-html="SVG.edit"></svg>Modifier le prompt</button></div></div>
         <textarea v-if="showPrompt" class="input prompt-box" style="margin-top:10px" v-model="f.extra" placeholder="Consignes propres à cette persona, ajoutées au prompt du rôle."></textarea>
         <div v-if="showFull" class="codebox" style="margin-top:10px">{{ fullPrompt }}</div></div>
@@ -5214,8 +5239,9 @@ const AUDIT_ACTIONS = {
   'release.publiee': ['Version publiée', 'good'], 'release.promue': ['Version promue', 'good'], 'release.retiree': ['Version retirée', 'bad'],
   'release.politique': ['Politique de mise à jour', 'warn'], 'release.deploiement': ['Déploiement lancé', ''],
   'fil.consulte': ['Fil privé consulté', 'warn'], 'consommation.exportee': ['Consommation exportée', ''], 'tache.fusionnee': ['Branche fusionnée', 'good'], 'tache.fusion-refusee': ['Fusion refusée', 'warn'],
+  'prompt.valide': ['Prompt validé', 'good'], 'prompt.refuse': ['Prompt refusé', 'warn'], 'prompt.retabli': ['Prompt rétabli', 'warn'],
 };
-const AUDIT_FAMILIES = [['', 'Toutes les actions'], ['compte.', 'Comptes'], ['invitation.', 'Invitations'], ['profil.', 'Profils'], ['persona.', 'Personas'], ['personas.', 'Personas : import, export'],
+const AUDIT_FAMILIES = [['', 'Toutes les actions'], ['compte.', 'Comptes'], ['invitation.', 'Invitations'], ['profil.', 'Profils'], ['persona.', 'Personas'], ['personas.', 'Personas : import, export'], ['prompt.', 'Prompts'],
   ['projet.', 'Projets'], ['tache.', 'Fusions'], ['machine.', 'Machines'], ['release.', 'Releases'], ['reglages.', 'Réglages'], ['fil.', 'Fils privés lus'], ['consommation.', 'Consommation']];
 const AUDIT_FIELDS = { name: 'nom', role: 'rôle', status: 'état', email: 'e-mail', members: 'membres', supervisor: 'superviseur', repo_url: 'dépôt', main_branch: 'branche principale', launch_mode: 'lancement des tâches',
   slots: 'emplacements', reserved: 'réservée', labels: 'étiquettes', channel: 'canal', pinned_version: 'version épinglée', owner: 'compte', user_enroll: 'enrôlement par les utilisateurs',
@@ -5223,7 +5249,7 @@ const AUDIT_FIELDS = { name: 'nom', role: 'rôle', status: 'état', email: 'e-ma
   require_2fa_admins: 'second facteur exigé des admins', password_users: 'mot de passe des utilisateurs', auto_create: 'création automatique', default_role: 'rôle par défaut',
   google_enabled: 'Google actif', google_client_id: 'Google : client ID', google_cle: 'Google : secret', google_domains: 'Google : domaines',
   github_enabled: 'GitHub actif', github_client_id: 'GitHub : client ID', github_cle: 'GitHub : secret', github_orgs: 'GitHub : organisations' };
-const AUDIT_KINDS = { compte: 'Compte', invitation: 'Invitation', persona: 'Persona', projet: 'Projet', machine: 'Machine', release: 'Version', canal: 'Canal', reglages: 'Réglages', fil: 'Fil', tache: 'Tâche', consommation: 'Consommation' };
+const AUDIT_KINDS = { compte: 'Compte', invitation: 'Invitation', persona: 'Persona', prompt: 'Prompt', projet: 'Projet', machine: 'Machine', release: 'Version', canal: 'Canal', reglages: 'Réglages', fil: 'Fil', tache: 'Tâche', consommation: 'Consommation' };
 function auditValue(v) {
   if (v === null || v === undefined || v === '') return '—';
   if (v === true) return 'oui';
@@ -5240,6 +5266,161 @@ function auditChanges(e) {
   }));
 }
 
+/* ---------- prompts versionnés (RG_30_18 à RG_30_21, admins) ---------- */
+/** Diff ligne à ligne (plus longue sous-suite commune) ; les plages inchangées se replient autour des changements. */
+function promptDiff(a, b, ctx = 3) {
+  const A = String(a ?? '').split('\n'), B = String(b ?? '').split('\n'), n = A.length, m = B.length;
+  const L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const all = [];
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && A[i] === B[j]) { all.push({ c: '', g: '', s: A[i] }); i++; j++; }
+    else if (j < m && (i === n || L[i][j + 1] >= L[i + 1][j])) all.push({ c: 'add', g: '+', s: B[j++] });
+    else all.push({ c: 'del', g: '−', s: A[i++] });
+  }
+  const show = all.map(() => false);
+  all.forEach((x, k) => { if (x.c) for (let d = -ctx; d <= ctx; d++) if (k + d >= 0 && k + d < all.length) show[k + d] = true; });
+  const lines = []; let hidden = 0;
+  const fold = () => { if (hidden) lines.push({ c: 'hunk', g: '', s: `… ${hidden} ligne${hidden > 1 ? 's' : ''} inchangée${hidden > 1 ? 's' : ''}` }); hidden = 0; };
+  all.forEach((x, k) => { if (show[k]) { fold(); lines.push(x); } else hidden++; });
+  fold();
+  return { lines, add: all.filter(x => x.c === 'add').length, del: all.filter(x => x.c === 'del').length };
+}
+const PROMPT_PART = { regles: 'règles communes', role: 'prompt de rôle', consignes: 'consignes propres' };
+const PROMPT_STATUS = { proposee: ['à valider', 'warn'], validee: ['validée', 'good'], refusee: ['refusée', 'bad'], remplacee: ['remplacée', 'off'] };
+app.component('srv-prompts-view', {
+  setup() {
+    const data = computed(() => SRV.prompts);
+    const sel = ref(null), vers = ref(null), diffOf = ref(null), busy = ref(false), dialog = ref(null);
+    const refuse = reactive({ id: null, note: '' });
+    const pending = computed(() => (data.value?.proposals || []).filter(x => x.status === 'proposee'));
+    // Prompt d'une persona tel que le moteur le reçoit : prompt de rôle, puis ses consignes propres.
+    const compose = (role, consignes) => (consignes ? `${String(role).trimEnd()}\n\n## Consignes propres\n\n${consignes}` : String(role));
+    const targets = computed(() => {
+      const d = data.value; if (!d) return [];
+      const n = id => pending.value.filter(x => x.target === id).length;
+      return [{ id: 'commun', label: 'Règles communes', sub: 'toute l’équipe', version: d.common.version, pending: n('commun') },
+        ...d.personas.map(p => ({ id: p.id, label: p.name, sub: p.role + (p.own_role ? ' · prompt propre' : ''), version: p.version, pending: n(p.id), persona: P(p.id) }))];
+    });
+    // À l'ouverture : la première cible qui a une proposition à valider, sinon les règles communes.
+    const cur = computed(() => targets.value.find(t => t.id === sel.value) || targets.value.find(t => t.pending) || targets.value[0] || null);
+    const curText = computed(() => {
+      const d = data.value, t = cur.value; if (!d || !t) return '';
+      if (t.id === 'commun') return d.common.text;
+      const p = d.personas.find(x => x.id === t.id);
+      return p ? compose(p.role_text, p.consignes) : '';
+    });
+    const curPending = computed(() => pending.value.filter(x => x.target === cur.value?.id));
+    const decided = computed(() => (data.value?.proposals || []).filter(x => x.status !== 'proposee' && x.target === cur.value?.id).slice(0, 8));
+    const label = pp => (pp.target === 'commun' ? 'Règles communes' : `${P(pp.target)?.prenom || pp.target} · ${PROMPT_PART[pp.part]}`);
+    const userName = id => store.users.find(u => u.id === id)?.name || 'un compte supprimé';
+    const diffs = computed(() => Object.fromEntries(curPending.value.map(pp => [pp.id, promptDiff(pp.base, pp.text)])));
+    async function loadVersions() {
+      const t = cur.value; vers.value = null; diffOf.value = null;
+      if (!t) return;
+      const r = await srvTry(() => SRVX.api(`/prompts/${encodeURIComponent(t.id)}/versions`));
+      if (r && cur.value?.id === t.id) vers.value = r;
+    }
+    watch(() => [cur.value?.id, cur.value?.version], loadVersions, { immediate: true });
+    // Ouverte depuis une notification : la cible de la proposition, et la proposition en vue.
+    watch(() => [store.ui.openPrompt, data.value], () => {
+      const id = store.ui.openPrompt; if (!id || !data.value) return;
+      const pp = data.value.proposals.find(x => x.id === id);
+      if (pp) sel.value = pp.target;
+      store.ui.openPrompt = null;
+      nextTick(() => document.getElementById('pp-' + id)?.scrollIntoView({ block: 'start' }));
+    }, { immediate: true });
+    const vText = v => (cur.value?.id === 'commun' ? v.text : compose(v.text, v.consignes));
+    const vDiff = computed(() => { const v = vers.value?.versions.find(x => x.version === diffOf.value); return v ? promptDiff(vText(v), curText.value) : null; });
+    const who = t => (t.id === 'commun' ? 'toute l’équipe ouvre' : `${t.label} ouvre`);
+    async function decide(pp, action) {
+      busy.value = true;
+      const r = await srvTry(() => SRVX.api(`/prompts/proposals/${pp.id}`, { body: { action, note: action === 'refuse' ? refuse.note : '' } }));
+      busy.value = false;
+      if (!r) return;
+      toast(action === 'refuse' ? `${label(pp)} : proposition refusée.` : `${label(pp)} : version ${r.proposal.version} en service.`, 'good');
+      refuse.id = null; refuse.note = '';
+      srvLoadPrompts();
+    }
+    function validate(pp) {
+      dialog.value = { title: 'Valider la nouvelle version', ok: 'Valider la version', run: () => decide(pp, 'validate'),
+        text: `${label(pp)} : ${who(cur.value)} une nouvelle session au prochain message. La version actuelle reste dans l’historique, où elle se rétablit.` };
+    }
+    function restore(v) {
+      const t = cur.value;
+      dialog.value = { title: `Rétablir la version ${v.version}`, ok: 'Rétablir',
+        text: `Le texte de la version ${v.version} devient une nouvelle version${t.id === 'commun' ? ' des règles communes' : ` du prompt de ${t.label}`}, et ${who(t)} une nouvelle session au prochain message. Rien n’est effacé : la version actuelle reste dans l’historique.`,
+        run: async () => {
+          const r = await srvTry(() => SRVX.api(`/prompts/${encodeURIComponent(t.id)}/versions/${v.version}/restore`, { body: {} }));
+          if (r) { toast(`Version ${v.version} rétablie : c’est maintenant la version ${r.version}.`, 'good'); srvLoadPrompts(); }
+        } };
+    }
+    function openThread(pp) { if (pp.project_id) setProject(pp.project_id); store.ui.srvOpenThread = pp.thread_id; location.hash = 'equipe'; }
+    const fmt = t => new Date(t).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return { data, sel, vers, diffOf, busy, dialog, refuse, pending, targets, cur, curText, curPending, decided, label, userName, diffs, vDiff, decide, validate, restore, openThread, fmt, relTime, P, PROMPT_STATUS, store };
+  },
+  template: `<div>
+  <h1 class="h1">Prompts</h1>
+  <p class="sub">À ta demande, la cheffe de projet propose une nouvelle version des règles communes ou du prompt d’une persona ; un admin la valide ou la refuse. Chaque version garde le texte reçu par le moteur, et toute version précédente se rétablit.</p>
+  <div v-if="!data" class="card pad empty">Chargement des prompts…</div>
+  <div v-else class="pv">
+    <nav class="card pv-list" aria-label="Prompts de l’équipe">
+      <button v-for="t in targets" :key="t.id" class="pv-t" :class="{on: cur && t.id===cur.id}" :aria-current="cur && t.id===cur.id ? 'true' : null" @click="sel=t.id">
+        <p-icon v-if="t.persona" :p="t.persona" :size="28"/><span v-else class="pv-hash" aria-hidden="true">#</span>
+        <span class="pv-tt"><b>{{ t.label }}</b><small>{{ t.sub }}</small></span>
+        <span class="pv-tv"><span v-if="t.pending" class="badge warn">{{ t.pending }} à valider</span><span class="mono muted">v{{ t.version }}</span></span>
+      </button>
+    </nav>
+    <section v-if="cur" class="pv-main">
+      <article v-for="pp in curPending" :key="pp.id" :id="'pp-' + pp.id" class="card pad pv-prop" :aria-label="'Proposition à valider : ' + label(pp)">
+        <div class="between"><div class="row nw" style="gap:8px"><span class="badge warn">à valider</span><b>{{ label(pp) }}</b></div><span class="muted" style="font-size:12.5px">{{ relTime(pp.created_at) }}</span></div>
+        <p class="t2" style="margin:0">{{ pp.summary || 'Sans résumé.' }}</p>
+        <div class="help" style="margin:0">Proposée par {{ P(pp.proposed_by)?.prenom || 'la cheffe de projet' }}{{ pp.requested_by ? ' à la demande de ' + userName(pp.requested_by) : '' }} · <span class="pv-add">+{{ diffs[pp.id].add }}</span> <span class="pv-del">−{{ diffs[pp.id].del }}</span> lignes</div>
+        <div class="code pv-diff" role="region" aria-label="Différences avec la version en service" tabindex="0"><div v-for="(l,i) in diffs[pp.id].lines" :key="i" class="ln" :class="l.c"><span class="g">{{ l.g }}</span><span class="s">{{ l.s }}</span></div></div>
+        <div v-if="refuse.id===pp.id"><label class="label" :for="'pr-' + pp.id">Pourquoi tu refuses (facultatif)</label>
+          <textarea :id="'pr-' + pp.id" class="input" rows="3" v-model="refuse.note" placeholder="La raison va dans le fil de la demande"></textarea></div>
+        <div class="row" style="justify-content:flex-end;gap:8px">
+          <span v-if="pp.thread_id && pp.requested_by !== store.session" class="help" style="margin:0 auto 0 0">Demandée dans le fil privé de {{ userName(pp.requested_by) }}, qui y verra ta décision.</span>
+          <button v-if="pp.thread_id && pp.requested_by === store.session" class="btn ghost" @click="openThread(pp)">Ouvrir le fil</button>
+          <button v-if="refuse.id!==pp.id" class="btn" @click="refuse.id=pp.id; refuse.note=''">Refuser</button>
+          <button v-else class="btn danger" :disabled="busy" @click="decide(pp, 'refuse')">Confirmer le refus</button>
+          <button class="btn primary" :disabled="busy" @click="validate(pp)">Valider la version</button>
+        </div>
+      </article>
+      <div class="card pad">
+        <div class="between"><b>{{ cur.label }} · version {{ cur.version }} en service</b><span class="help" style="margin:0">{{ cur.id==='commun' ? (cur.version ? 'Règles validées dans le cockpit, ajoutées avant le prompt de chaque persona' : 'Règles du pack, ajoutées avant le prompt de chaque persona') : 'Prompt de rôle, puis consignes propres ; les règles communes passent avant' }}</span></div>
+        <div class="code pv-text" role="region" :aria-label="'Texte en service : ' + cur.label" tabindex="0"><div v-for="(l,i) in curText.split('\\n')" :key="i" class="ln"><span class="n">{{ i + 1 }}</span><span class="s">{{ l }}</span></div></div>
+      </div>
+      <div class="card pad">
+        <b>Versions</b>
+        <p class="help" style="margin:4px 0 0">Rétablir une version en crée une nouvelle, qui reprend son texte ; rien n’est effacé.</p>
+        <div v-if="!vers" class="help">Chargement…</div>
+        <div v-else class="pv-vers">
+          <div v-for="v in vers.versions" :key="v.version" class="pv-v" :class="{cur: v.version===vers.current}">
+            <span class="mono">v{{ v.version }}</span>
+            <span class="pv-vn"><span class="t2">{{ v.note || '—' }}</span><span class="muted">{{ v.created_at ? fmt(v.created_at) + (v.by_user ? ' · ' + userName(v.by_user) : '') : 'pack' }}</span></span>
+            <span v-if="v.version===vers.current" class="badge good">en service</span>
+            <span v-else class="row nw" style="gap:6px"><button class="btn sm ghost" :aria-expanded="String(diffOf===v.version)" @click="diffOf = diffOf===v.version ? null : v.version">{{ diffOf===v.version ? 'Masquer' : 'Différences' }}</button><button class="btn sm" @click="restore(v)">Rétablir</button></span>
+            <div v-if="diffOf===v.version && vDiff" class="pv-vd">
+              <div class="help" style="margin:0 0 6px">De la version {{ v.version }} à la version en service : <span class="pv-add">+{{ vDiff.add }}</span> <span class="pv-del">−{{ vDiff.del }}</span> lignes</div>
+              <div class="code pv-diff"><div v-for="(l,i) in vDiff.lines" :key="i" class="ln" :class="l.c"><span class="g">{{ l.g }}</span><span class="s">{{ l.s }}</span></div><div v-if="!vDiff.add && !vDiff.del" class="ln"><span class="g"></span><span class="s">Même texte que la version en service.</span></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div v-if="decided.length" class="card pad">
+        <b>Propositions tranchées</b>
+        <div class="pv-vers"><div v-for="pp in decided" :key="pp.id" class="pv-d">
+          <span class="badge" :class="PROMPT_STATUS[pp.status][1]">{{ PROMPT_STATUS[pp.status][0] }}</span>
+          <span class="pv-vn"><span class="t2">{{ pp.summary || label(pp) }}</span><span class="muted">{{ label(pp) }} · {{ fmt(pp.decided_at || pp.created_at) }}{{ pp.decided_by ? ' · ' + userName(pp.decided_by) : '' }}{{ pp.version ? ' · version ' + pp.version : '' }}{{ pp.note ? ' · « ' + pp.note + ' »' : '' }}</span></span>
+        </div></div>
+      </div>
+    </section>
+  </div>
+  <confirm-dialog v-if="dialog" :d="dialog" @close="dialog=null"/>
+</div>`,
+});
 app.component('srv-audit-view', {
   setup() {
     const rows = ref([]), next = ref(null), actors = ref([]), err = ref(''), busy = ref(false), loaded = ref(false), open = ref(null);

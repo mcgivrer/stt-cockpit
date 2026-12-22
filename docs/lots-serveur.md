@@ -89,6 +89,37 @@ Lot livré par la PR #11, complétée à la demande du DP (2026-12-22) : toute f
   - `RG_10_30` : badge « non fusionnée » et « Fusionner » dans la fiche d'une tâche close sans fusion ; « Clore sans fusionner » le dit ;
   - `RG_10_31` : « Autoriser la fusion » et « Refuser la fusion » dans la fiche, badges « fusion à autoriser » et « fusion refusée ».
 
+## Décisions prises pour les prompts versionnés
+
+Demandé par le DP (2026-12-22) : sur sa demande, la cheffe de projet met à jour les prompts des personas ; une nouvelle version est créée, et une version précédente se rétablit.
+
+- **Ce qui se modifie** (choix du DP : tout, règles communes comprises) :
+  - les règles communes, ajoutées avant le prompt de chaque persona ;
+  - le prompt de rôle d'une persona : à sa première modification, il devient propre à la persona (`prompt_text` dans la fiche, à la place du fichier du pack) ;
+  - les consignes propres d'une persona.
+- **La cheffe de projet propose, sur demande seulement** :
+  - nouveau champ `prompt_changes` de sa sortie structurée (ou d'un bloc JSON), 3 propositions au plus : `{target: "commun" | id de persona, part: "regles" | "role" | "consignes", text: le texte complet, summary}` ;
+  - seulement en réponse au message d'un humain : une exécution lancée par le serveur (compte rendu de tâche, lancement piloté) ne propose rien, et le fil le dit (colonne `runs.human`) ;
+  - quand le message parle de prompt, de consigne ou de règle, son contexte reçoit les règles communes en service et le prompt des personas nommées (toute l'équipe si aucune ne l'est), pour proposer un texte complet ;
+  - chaque proposition est vérifiée : cible et partie cohérentes, persona active, texte non vide (sauf des consignes vides, qui les retirent), longueur, texte différent de celui en service. Le fil donne le bilan, avec la raison des refus ;
+  - une nouvelle proposition pour la même cible remplace celle qui attendait.
+- **Un admin valide ou refuse** (choix du DP : les admins seulement, puisque les personas servent à tous les projets) :
+  - les admins sont prévenus (« Prompt à valider ») ; une carte dans le fil de la demande propose « Valider la version », après confirmation ;
+  - l'écran Prompts (Configuration › Personas › Prompts) montre la proposition et son diff ligne à ligne, avec « Valider la version » et « Refuser » (raison facultative, écrite dans le fil) ;
+  - une proposition dont le texte en service a changé entre-temps ne se valide pas (409 `stale`) : la cheffe de projet doit la refaire sur le nouveau texte ;
+  - valider crée une nouvelle version : celle de la fiche pour une persona, qui ouvre une nouvelle session (RG_30_14) ; une version des règles communes, après laquelle toutes les personas ouvrent une nouvelle session (les sessions gardées sont oubliées).
+- **Versions** : chaque version garde le texte tel que le moteur le reçoit (prompt de rôle et consignes, ou règles communes), sa date, son auteur et sa raison : « proposée par Camille à la demande de …, validée par … », « fiche modifiée », « rétablie depuis la version … ». Une modification dans l'éditeur de la fiche en crée une aussi. Les fiches d'avant ce lot ont leur version en service notée à la première modification ; la version 0 des règles communes est celle du pack.
+- **Rétablir** une version précédente (admins) en crée une nouvelle, qui reprend son texte : rien n'est effacé. Pour une persona, le prompt du pack revient si la version rétablie l'utilisait et qu'il n'a pas changé depuis ; sinon son texte devient le prompt propre.
+- **Écran Prompts** (RG_39), réservé aux admins, avec le nombre de propositions à valider dans le menu : les règles communes et chaque persona, la proposition en attente et son diff, le texte en service, les versions (différences avec la version en service, « Rétablir ») et les propositions tranchées. Il s'ouvre sur la cible qui a une proposition. « Ouvrir le fil » ne sert qu'aux demandes de l'admin lui-même ; pour celles d'un autre compte, l'écran dit dans quel fil elle a été faite, sans l'ouvrir (lire le fil privé d'un autre reste un geste tracé, RG_07_12).
+- **Journal d'audit** : `prompt.valide`, `prompt.refuse`, `prompt.retabli` (famille « Prompts »).
+- Migration 22 : `prompt_versions`, `prompt_proposals`, `runs.human`. Schéma de fiche : `prompt_text`, 20 000 caractères au plus.
+- **Nouvelles règles**, numérotées à la suite (à porter dans la spec) :
+  - `RG_30_18` : sur demande d'un humain, la cheffe de projet propose une nouvelle version des règles communes, du prompt de rôle ou des consignes d'une persona ;
+  - `RG_30_19` : un admin valide (nouvelle version, nouvelle session) ou refuse ; une proposition périmée ne se valide pas ;
+  - `RG_30_20` : chaque version du prompt est gardée, avec son texte, son auteur et sa raison ;
+  - `RG_30_21` : rétablir une version en crée une nouvelle ;
+  - `RG_39_01` à `RG_39_05` : l'écran Prompts (liste des cibles, proposition et diff, texte en service, versions, propositions tranchées).
+
 ## Décisions prises pour la visionneuse et les panneaux repliables
 
 Demandé par le DP (2026-12-22), lot sans changement côté serveur.
